@@ -1152,6 +1152,12 @@ pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, h
         heap,
         VmSlot::ObjectLiteralProto.entry(),
     );
+    set_static_method_impl(
+        object_fn,
+        "__toPropertyKey__",
+        heap,
+        VmSlot::ToPropertyKey.entry(),
+    );
     for (name, slot) in [
         ("defineProperty", VmSlot::ObjectDefineProperty),
         ("defineProperties", VmSlot::ObjectDefineProperties),

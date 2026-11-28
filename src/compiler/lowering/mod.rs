@@ -2976,7 +2976,7 @@ impl<'a> JSASTLower<'a> {
             }
             Expression::ComputedMemberExpression(member) => {
                 let object = self.lower_expression(&member.object);
-                let index = self.lower_expression(&member.expression);
+                let index = self.lower_computed_key(&member.expression);
                 self.builder.delete_index(object, index)
             }
             // `delete someIdentifier` — bindings are not deletable here.
@@ -3064,8 +3064,8 @@ impl<'a> JSASTLower<'a> {
             }
             SimpleAssignmentTarget::ComputedMemberExpression(member) => {
                 let object = self.lower_expression(&member.object);
-                let index = self.lower_expression(&member.expression);
-                let current = self.builder.index_get(object, index);
+                let index = self.lower_computed_key(&member.expression);
+                let current = self.builder.index_get(object.clone(), index.clone());
                 let (old_num, new_val) = self.lower_update_step(current, op);
                 self.builder.index_set(object, index, new_val);
                 if update.prefix { new_val } else { old_num }
@@ -3250,12 +3250,14 @@ impl<'a> JSASTLower<'a> {
             AssignmentTarget::ComputedMemberExpression(member) => {
                 // Evaluate the reference base first, then the RHS (spec order).
                 let object = self.lower_expression(&member.object);
-                let index = self.lower_expression(&member.expression);
+                // 规范顺序：键表达式先求值，但 ToPropertyKey 要等 RHS 之后。
+                let raw_index = self.lower_expression(&member.expression);
                 let rhs = self.lower_expression(&assign.right);
+                let index = self.lower_property_key_value(raw_index);
                 let value = if assign.operator == AssignmentOperator::Assign {
                     rhs
                 } else {
-                    let current = self.builder.index_get(object, index);
+                    let current = self.builder.index_get(object.clone(), index.clone());
                     self.compound_binop(assign.operator, current, rhs)
                         .unwrap_or(rhs)
                 };
@@ -3381,7 +3383,7 @@ impl<'a> JSASTLower<'a> {
                 }
                 Expression::ComputedMemberExpression(computed_member) => {
                     let object = self.lower_expression(&computed_member.object);
-                    let prop = self.lower_expression(&computed_member.expression);
+                    let prop = self.lower_computed_key(&computed_member.expression);
                     let method = self.builder.index_get(object, prop);
                     (method, object)
                 }
@@ -3416,7 +3418,7 @@ impl<'a> JSASTLower<'a> {
             }
             Expression::ComputedMemberExpression(computed_member) => {
                 let object = self.lower_expression(&computed_member.object);
-                let prop = self.lower_expression(&computed_member.expression);
+                let prop = self.lower_computed_key(&computed_member.expression);
                 return self.builder.call_property_dynamic(object, prop, args);
             }
             _ => {}
@@ -3473,7 +3475,7 @@ impl<'a> JSASTLower<'a> {
                     return self.builder.index_get(super_proto, index);
                 }
                 let object = self.lower_expression(&computed.object);
-                let index = self.lower_expression(&computed.expression);
+                let index = self.lower_computed_key(&computed.expression);
                 self.builder.index_get(object, index)
             }
             Expression::PrivateFieldExpression(_) => {
@@ -3567,7 +3569,12 @@ impl<'a> JSASTLower<'a> {
     /// expression happens to be a literal) is evaluated here, in source order.
     fn lower_member_key(&mut self, key: &PropertyKey<'_>, computed: bool) -> MemberKey {
         if computed {
-            return MemberKey::Dynamic(self.lower_property_key_expression(key));
+            let value = self.lower_property_key_expression(key);
+            let object_fn = self.builder.load_external_variable("Object".to_string());
+            let key = self
+                .builder
+                .call_property(object_fn, "__toPropertyKey__", vec![value]);
+            return MemberKey::Dynamic(key);
         }
         match key {
             PropertyKey::StaticIdentifier(id) => MemberKey::Static(id.name.to_string()),
@@ -3577,6 +3584,20 @@ impl<'a> JSASTLower<'a> {
             }
             _ => MemberKey::Dynamic(self.lower_property_key_expression(key)),
         }
+    }
+
+    /// 计算属性访问 / 赋值 / 删除用的键：ES 要先 ToPropertyKey（函数对象
+    /// 要跑 Function.prototype.toString），不能把对象直接当键。
+    fn lower_computed_key(&mut self, expr: &Expression<'_>) -> Value {
+        let value = self.lower_expression(expr);
+        self.lower_property_key_value(value)
+    }
+
+    /// 对已经求值出的键做 ToPropertyKey（赋值场景下必须等 RHS 求值完再做）。
+    fn lower_property_key_value(&mut self, value: Value) -> Value {
+        let object_fn = self.builder.load_external_variable("Object".to_string());
+        self.builder
+            .call_property(object_fn, "__toPropertyKey__", vec![value])
     }
 
     /// `target[key] = value`, or `target.name = value` for a static key.

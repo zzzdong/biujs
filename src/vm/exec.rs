@@ -1390,6 +1390,97 @@ impl VM {
         Ok(target)
     }
 
+    /// `CreateListFromArrayLike` 的可观察版本：length 与每个下标都走
+    /// `[[Get]]`（Proxy 的 `get` trap、getter 可抛）。
+    fn json_array_like_elements(
+        &mut self,
+        val: &Value,
+        module: &Module,
+    ) -> Result<Vec<Value>, RuntimeError> {
+        let length_key = PropertyKey::well_known("length").expect("well-known name");
+        let len = self.get_member(val, &length_key, module)?;
+        let n = len.to_number();
+        if !n.is_finite() || n < 0.0 {
+            return Ok(Vec::new());
+        }
+        let n = (n.min((1u64 << 24) as f64)) as usize;
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let key = PropertyKey::element(&mut self.heap, i as u64);
+            out.push(self.get_member(val, &key, module)?);
+        }
+        Ok(out)
+    }
+
+    /// `EnumerableOwnProperties` 的可观察版本，供 JSON.stringify 使用。
+    fn json_enumerable_keys(
+        &mut self,
+        value: &Value,
+        module: &Module,
+    ) -> Result<Vec<(PropertyKey, String)>, RuntimeError> {
+        let keys_value = match self.proxy_static_trap("Reflect.ownKeys", &[value.clone()], module)? {
+            Some(result) => result,
+            None => {
+                let keys = match value {
+                    Value::Object(o) => o.borrow().own_keys(),
+                    _ => Vec::new(),
+                };
+                let values = keys
+                    .iter()
+                    .map(|key| match key {
+                        PropertyKey::Str(atom) => {
+                            let text = self.heap.resolve(*atom).to_string();
+                            Value::string(&text)
+                        }
+                        PropertyKey::Symbol(id) => crate::builtins::symbol_value_by_id(*id),
+                        PropertyKey::Index(i) => Value::string(&i.to_string()),
+                    })
+                    .collect::<Vec<_>>();
+                Value::Object(self.heap.alloc(Object::Array(
+                    crate::vm::object::ArrayObject::from_vec(values),
+                )))
+            }
+        };
+        let items = self.array_like_elements(&keys_value).unwrap_or_default();
+        let mut out = Vec::new();
+        for item in items {
+            let key = match item {
+                Value::String(text) => PropertyKey::intern(&mut self.heap, &text),
+                Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
+                _ => continue,
+            };
+            let key_name = match &key {
+                PropertyKey::Str(atom) => self.heap.resolve(*atom).to_string(),
+                PropertyKey::Index(i) => i.to_string(),
+                PropertyKey::Symbol(_) => continue,
+            };
+            let key_value = match &key {
+                PropertyKey::Str(atom) => Value::string(&self.heap.resolve(*atom).to_string()),
+                PropertyKey::Index(i) => Value::string(&i.to_string()),
+                PropertyKey::Symbol(_) => continue,
+            };
+            let enumerable = if let Some(desc) = self.proxy_static_trap(
+                "Reflect.getOwnPropertyDescriptor",
+                &[value.clone(), key_value],
+                module,
+            )? {
+                if desc.is_undefined() {
+                    continue;
+                }
+                let key = PropertyKey::intern(&mut self.heap, "enumerable");
+                self.get_member(&desc, &key, module)?.to_boolean()
+            } else if let Value::Object(o) = value {
+                o.borrow().property_get(&key).is_some_and(|d| d.enumerable)
+            } else {
+                false
+            };
+            if enumerable {
+                out.push((key, key_name));
+            }
+        }
+        Ok(out)
+    }
+
     /// ES 25.5.2 `JSON.stringify(value[, replacer[, space]])`.
     ///
     /// The traversal has to run in the VM: `toJSON` and `replacer` are user
@@ -1409,9 +1500,9 @@ impl VM {
         let mut property_list: Option<Vec<String>> = None;
         if replacer.is_callable() {
             replacer_fn = Some(replacer.clone());
-        } else if matches!(&replacer, Value::Object(o) if o.borrow().kind() == ObjectKind::Array) {
+        } else if self.is_array_including_proxies(&replacer, module)? {
             let mut list: Vec<String> = Vec::new();
-            for item in self.array_like_elements(&replacer).unwrap_or_default() {
+            for item in self.json_array_like_elements(&replacer, module)? {
                 let name = match &item {
                     Value::String(s) => Some(s.to_string()),
                     Value::Number(n) => Some(crate::builtins::number_to_string(*n)),
@@ -1559,8 +1650,8 @@ impl VM {
             Value::Number(n) => Ok(Some(crate::builtins::json_number(*n))),
             // A function is not serializable, even when boxed as an object.
             Value::Object(obj_ref) if obj_ref.borrow().kind() == ObjectKind::Function => Ok(None),
-            Value::Object(obj_ref) => {
-                if obj_ref.borrow().kind() == ObjectKind::Array {
+            Value::Object(_) => {
+                if self.is_array_including_proxies(&value, module)? {
                     self.json_serialize_array(
                         &value,
                         gap,
@@ -1616,7 +1707,7 @@ impl VM {
                 .iter()
                 .map(|name| (PropertyKey::intern(&mut self.heap, name), name.clone()))
                 .collect(),
-            None => crate::builtins::own_enumerable_string_keys(&mut self.heap, value),
+            None => self.json_enumerable_keys(value, module)?,
         };
         let mut partial = Vec::new();
         for (key, name) in keys {
@@ -1663,7 +1754,7 @@ impl VM {
         indent.push_str(gap);
         let inner = indent.clone();
 
-        let len = self.array_like_elements(value).map(|v| v.len()).unwrap_or(0);
+        let len = self.json_array_like_elements(value, module)?.len();
         let mut partial = Vec::new();
         for index in 0..len {
             let key = PropertyKey::element(&mut self.heap, index as u64);

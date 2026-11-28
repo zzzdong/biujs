@@ -913,7 +913,7 @@ impl Builtins {
         // 可能回调、还要 `new C(len)`，实现在 VM。八个具体构造器经
         // `[[Prototype]]` 继承即可，不必各自再登记一份。
         use crate::vm::native::VmSlot;
-        set_static_method_impl(&ta_ctor, "from", heap, VmSlot::TypedArrayFrom.entry());
+        set_static_method_arity_impl(&ta_ctor, "from", heap, 1, VmSlot::TypedArrayFrom.entry());
         set_static_method_impl(&ta_ctor, "of", heap, VmSlot::TypedArrayOf.entry());
         let ta_ctor_gc = match &ta_ctor {
             Value::Object(g) => *g,
@@ -2029,6 +2029,28 @@ pub(crate) fn set_static_method_impl(
         crate::vm::object::NativeFunctionObject::new(&full).with_entry(entry),
     ))));
     let _ = obj_ref.borrow_mut().define_property(heap, key, desc);
+}
+
+pub(crate) fn set_static_method_arity_impl(
+    obj: &Value,
+    name: &str,
+    heap: &mut Heap,
+    arity: usize,
+    entry: crate::vm::native::NativeEntry,
+) {
+    set_static_method_impl(obj, name, heap, entry);
+    let Value::Object(obj_ref) = obj else {
+        return;
+    };
+    let key = PropertyKey::intern(heap, name);
+    let method = obj_ref.borrow().property_get(&key).map(|d| d.value);
+    if let Some(Value::Object(fn_ref)) = method {
+        let _ = fn_ref.borrow_mut().define_property(
+            heap,
+            PropertyKey::well_known("length").expect("well-known name"),
+            PropertyDescriptor::data_descriptor(Value::Number(arity as f64)),
+        );
+    }
 }
 
 pub fn set_static_method<F>(obj: &Value, name: &str, heap: &mut Heap, _f: F)

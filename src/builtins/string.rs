@@ -738,13 +738,14 @@ pub fn string_substring(obj: &Value, args: &[Value]) -> Result<Value, RuntimeErr
     let s = super::string_receiver(obj)?;
     let units = crate::vm::utf16::units(&s);
     let len = units.len();
-    let start = if args.is_empty() {
+    // ES 21.1.3.19：undefined 等价于省略 —— start 取 0，end 取 length。
+    let start = if args.is_empty() || matches!(args[0], Value::Undefined) {
         0
     } else {
         let n = super::to_number_throwing(&args[0])?;
         to_substring_bound(n, len)
     };
-    let end = if args.len() < 2 {
+    let end = if args.len() < 2 || matches!(args[1], Value::Undefined) {
         len
     } else {
         let n = super::to_number_throwing(&args[1])?;

@@ -227,20 +227,25 @@ impl VM {
                 let own: Vec<(PropertyKey, bool)> = borrowed
                     .own_keys()
                     .into_iter()
-                    .filter_map(|key| {
-                        borrowed
+                    .map(|key| {
+                        let enumerable = borrowed
                             .property_get(&key)
-                            .filter(|desc| desc.enumerable)
-                            .map(|_| (key, false))
+                            .is_some_and(|desc| desc.enumerable);
+                        (key, enumerable)
                     })
                     .collect();
                 (own, borrowed.get_prototype().map(Value::Object))
             };
-            for (key, _) in own {
+            for (key, enumerable) in own {
+                // 所有自有键都进 seen：不可枚举的自有属性会遮蔽原型上的同名
+                // 可枚举属性（for-in-order）。
                 if seen.iter().any(|k| *k == key) {
                     continue;
                 }
                 seen.push(key.clone());
+                if !enumerable {
+                    continue;
+                }
                 keys.push(match key {
                     PropertyKey::Str(atom) => {
                         let text = self.heap.resolve(atom).to_string();

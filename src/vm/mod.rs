@@ -2541,14 +2541,32 @@ impl VM {
         this_arg: &Value,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
+        // ES 22.2.2.1：mapfn 的可调用性检查在读取 source.iterator 之前。
+        if !mapfn.is_undefined() && !mapfn.is_callable() {
+            return Err(RuntimeError::TypeError(
+                "TypedArray.from: mapfn is not callable".to_string(),
+            ));
+        }
         let mut items: Vec<Value> = Vec::new();
-        let iter = self.make_iterator(source.clone(), module)?;
-        loop {
-            let (value, done) = self.iterator_next(iter.clone(), None, module)?;
-            if done {
-                break;
+        // IsArrayLike：先读 length（getter 可抛），有 length 就走下标路径，
+        // 否则才取 @@iterator。
+        let length = self.get_member(source, &PropertyKey::well_known("length").expect("well-known name"), module)?;
+        let array_like = !length.is_undefined();
+        if array_like {
+            let len = crate::builtins::to_length_throwing(&length)?;
+            for i in 0..len {
+                let key = PropertyKey::element(&mut self.heap, i as u64);
+                items.push(self.get_member(source, &key, module)?);
             }
-            items.push(value);
+        } else {
+            let iter = self.make_iterator(source.clone(), module)?;
+            loop {
+                let (value, done) = self.iterator_next(iter.clone(), None, module)?;
+                if done {
+                    break;
+                }
+                items.push(value);
+            }
         }
         if mapfn.is_callable() {
             let mut acc = self.roots();

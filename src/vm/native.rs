@@ -182,6 +182,7 @@ pub(crate) enum VmSlot {
     ErrorToString,
     ForInKeys,
     ObjectLiteralProto,
+    ToPropertyKey,
     NumberCtor,
     FunctionToString,
     ObjectSeal,
@@ -603,6 +604,12 @@ impl VmSlot {
                 vm.object_literal_proto(args)
             });
         }
+        if matches!(self, VmSlot::ToPropertyKey) {
+            return NativeEntry::Vm(|vm, _this, args, module| {
+                let value = args.first().cloned().unwrap_or(Value::Undefined);
+                vm.to_property_key_value(&value, module)
+            });
+        }
         if matches!(self, VmSlot::NumberCtor) {
             return NativeEntry::Vm(|vm, _this, args, module| vm.number_call(args, module));
         }
@@ -965,6 +972,7 @@ impl VmSlot {
             | VmSlot::ErrorToString
             | VmSlot::ForInKeys
             | VmSlot::ObjectLiteralProto
+            | VmSlot::ToPropertyKey
             | VmSlot::NumberCtor
             | VmSlot::FunctionToString
             | VmSlot::ObjectSeal
