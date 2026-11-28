@@ -141,11 +141,24 @@ impl Codegen {
                         self.codes
                             .push(Instr::InitLexical { name: name, value: value });
                     }
-                    Instruction::SetFunctionName { func, name } => {
+                    Instruction::SetFunctionName {
+                        func,
+                        name,
+                        prefix,
+                    } => {
                         let func = self.gen_operand(func);
                         let name = self.gen_operand(name);
-                        self.codes
-                            .push(Instr::SetFunctionName { func: func, name: name });
+                        if let Some(prefix) = prefix {
+                            let prefix = self.gen_operand(prefix);
+                            self.codes.push(Instr::SetFunctionNamePrefixed {
+                                func,
+                                name,
+                                prefix,
+                            });
+                        } else {
+                            self.codes
+                                .push(Instr::SetFunctionName { func, name });
+                        }
                     }
                     Instruction::LoadEnv { dst, name } => {
                         let dst = self.gen_operand(dst);

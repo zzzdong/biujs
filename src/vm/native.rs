@@ -181,6 +181,7 @@ pub(crate) enum VmSlot {
     MatchAll,
     ErrorToString,
     ForInKeys,
+    ObjectLiteralProto,
     NumberCtor,
     FunctionToString,
     ObjectSeal,
@@ -188,6 +189,7 @@ pub(crate) enum VmSlot {
     NumberToFixed,
     NumberToExponential,
     NumberToPrecision,
+    NumberToString,
     ObjectValues,
     ObjectEntries,
     ObjectGetOwnPropertyDescriptors,
@@ -596,6 +598,11 @@ impl VmSlot {
         if matches!(self, VmSlot::ForInKeys) {
             return NativeEntry::Vm(|vm, _this, args, _module| vm.for_in_keys(args));
         }
+        if matches!(self, VmSlot::ObjectLiteralProto) {
+            return NativeEntry::Vm(|vm, _this, args, _module| {
+                vm.object_literal_proto(args)
+            });
+        }
         if matches!(self, VmSlot::NumberCtor) {
             return NativeEntry::Vm(|vm, _this, args, module| vm.number_call(args, module));
         }
@@ -615,6 +622,11 @@ impl VmSlot {
         if matches!(self, VmSlot::NumberToPrecision) {
             return NativeEntry::Vm(|vm, this, args, module| {
                 vm.number_format_host("toPrecision", this, args, module)
+            });
+        }
+        if matches!(self, VmSlot::NumberToString) {
+            return NativeEntry::Vm(|vm, this, args, module| {
+                vm.number_to_string_host(this, args, module)
             });
         }
         if matches!(self, VmSlot::ObjectValues) {
@@ -952,6 +964,7 @@ impl VmSlot {
             | VmSlot::MatchAll
             | VmSlot::ErrorToString
             | VmSlot::ForInKeys
+            | VmSlot::ObjectLiteralProto
             | VmSlot::NumberCtor
             | VmSlot::FunctionToString
             | VmSlot::ObjectSeal
@@ -959,6 +972,7 @@ impl VmSlot {
             | VmSlot::NumberToFixed
             | VmSlot::NumberToExponential
             | VmSlot::NumberToPrecision
+            | VmSlot::NumberToString
             | VmSlot::ObjectValues
             | VmSlot::ObjectEntries
             | VmSlot::ObjectGetOwnPropertyDescriptors

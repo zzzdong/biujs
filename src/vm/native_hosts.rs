@@ -125,6 +125,52 @@ impl VM {
         Ok(Value::Number(crate::builtins::to_number_throwing(&primitive)?))
     }
 
+    /// 对象字面量 `__proto__: value` 的原型设置：不经过
+    /// `Object.prototype.__proto__` 访问器；非对象/非 null 的值静默忽略。
+    pub(crate) fn object_literal_proto(
+        &mut self,
+        args: &[Value],
+    ) -> Result<Value, RuntimeError> {
+        let Some(target) = args.first() else {
+            return Ok(Value::Undefined);
+        };
+        let proto = args.get(1).cloned().unwrap_or(Value::Undefined);
+        if !matches!(proto, Value::Object(_) | Value::Null) {
+            return Ok(Value::Undefined);
+        }
+        crate::builtins::call_static_method(
+            "Object.setPrototypeOf",
+            &[target.clone(), proto],
+            &mut self.heap,
+        )?;
+        Ok(Value::Undefined)
+    }
+
+    /// `Number.prototype.toString(radix)`：radix 的 ToInteger 可跑用户代码，
+    /// 必须在 NaN/Infinity 检查之前完成。
+    pub(crate) fn number_to_string_host(
+        &mut self,
+        this: &Value,
+        args: &[Value],
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        let n = crate::builtins::require_number(this)?;
+        let arg = args.first().filter(|v| !v.is_undefined());
+        let radix = match arg {
+            None => 10,
+            Some(_) => self.to_integer_or_infinity_arg(arg, 10, module)?,
+        };
+        if radix != 10 && !(2..=36).contains(&radix) {
+            return Err(RuntimeError::RangeError(
+                "toString() radix argument must be between 2 and 36".to_string(),
+            ));
+        }
+        Ok(Value::string(&crate::builtins::number_to_string_radix(
+            n,
+            radix as u32,
+        )))
+    }
+
     /// `Number.prototype.toFixed/toExponential/toPrecision`：参数转换必须
     /// 先跑真 `ToIntegerOrInfinity`（对象参数的 `valueOf` / `@@toPrimitive`
     /// 可抛），转换完成才检查 this 的 NaN/Infinity。
@@ -2054,9 +2100,15 @@ impl VM {
                     if e.is_undefined() || matches!(e, Value::Null) {
                         continue;
                     }
-                    let method_value = self.get_member(e, &locale_key, module)?;
-                    let piece = self.invoke(&method_value, e.clone(), &[], module)?;
-                    out.push_str(&crate::builtins::to_string_throwing(&piece)?);
+                    // 元素恒为 Number 原语：属性访问要先装箱成一个 Number
+                    // wrapper，否则 `[[Get]]` 查不到 Number.prototype 上被
+                    // 用户覆盖的 toLocaleString。
+                    let boxed = crate::builtins::to_object(&mut self.heap, e)?;
+                    let method_value = self.get_member(&boxed, &locale_key, module)?;
+                    let piece = self.invoke(&method_value, boxed, &[], module)?;
+                    // ToString(piece) 可能是用户对象的 toString/valueOf。
+                    let primitive = self.to_primitive(&piece, "string", module)?;
+                    out.push_str(&crate::builtins::to_string_throwing(&primitive)?);
                 }
                 return Ok(Some(Value::string(&out)));
             }

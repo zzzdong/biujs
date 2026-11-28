@@ -968,6 +968,7 @@ define_instrs! {
         MakeRest { dst: w, from: n }
     ;
 // ── arity 3 ──
+        SetFunctionNamePrefixed { func: r, name: r, prefix: n },
         MakeRegExp { dst: w, source: n, flags: n },
         ClosureVar { name: n, value: r, fallback: n },
         AddC { dst: n, src: n, value: n } @Bookkeeping,
@@ -1041,6 +1042,9 @@ pub enum Opcode {
     /// set_function_name func, name — give a just-created function/class object
     /// its name (NamedEvaluation)
     SetFunctionName,
+    /// set_function_name_prefixed func, name, prefix — SetFunctionName with
+    /// a `"get "` / `"set "` prefix for computed-key accessors.
+    SetFunctionNamePrefixed,
     /// make_regexp dst, source, flags — build a RegExp object from a literal
     MakeRegExp,
     /// load_env dst, name
@@ -1265,6 +1269,7 @@ impl fmt::Display for Opcode {
             Opcode::MakeRegExp => write!(f, "make_regexp"),
             Opcode::DeclareLexical => write!(f, "declare_lexical"),
             Opcode::SetFunctionName => write!(f, "set_function_name"),
+            Opcode::SetFunctionNamePrefixed => write!(f, "set_function_name_prefixed"),
             Opcode::InitLexical => write!(f, "init_lexical"),
             Opcode::LoadEnv => write!(f, "load_env"),
             Opcode::Mov => write!(f, "mov"),
@@ -1970,8 +1975,9 @@ mod tests {
     fn kind_markers_cover_the_table() {
         // `MakeCell` 入表（闭包共享单元，见 `vm::EnvCell`）后是 91；
         // `MakeTemplate`（带标签模板的站点缓存）再 +1；
-        // `DefineOwn`（对象字面量的 `CreateDataPropertyOrThrow`）再 +1。
-        assert_eq!(Instr::ALL.len(), 93, "表里的指令条数");
+        // `DefineOwn`（对象字面量的 `CreateDataPropertyOrThrow`）再 +1；
+        // `SetFunctionNamePrefixed`（计算键访问器的 `get `/`set ` 前缀）再 +1。
+        assert_eq!(Instr::ALL.len(), 94, "表里的指令条数");
         assert_eq!(count_of(Kind::Call), 8, "Call* / New*");
         assert_eq!(count_of(Kind::Jump), 4, "Jump / BrIf / DelayedJump / ResumeExc");
         assert_eq!(count_of(Kind::Return), 2, "Ret / Halt");

@@ -1974,6 +1974,7 @@ pub fn new_function_object(
     name: &str,
     arity: usize,
     is_method: bool,
+    is_generator: bool,
 ) -> Value {
     let func_obj = FunctionObject::new(func_id, name);
     let obj_ref: Gc<Object> = heap.alloc(Object::Function(func_obj));
@@ -2009,21 +2010,56 @@ pub fn new_function_object(
         None => new_ordinary_object(heap),
     };
 
+    if is_generator {
+        for (target, tag) in [(&obj_ref, "GeneratorFunction")] {
+            let tag_key = crate::builtins::to_string_tag_symbol_key();
+            let _ = target.borrow_mut().define_property(
+                heap,
+                tag_key,
+                PropertyDescriptor {
+                    value: Value::string(tag),
+                    writable: false,
+                    enumerable: false,
+                    configurable: true,
+                    getter: None,
+                    setter: None,
+                },
+            );
+        }
+    }
+
     if !is_method && let Value::Object(ref proto_ref) = proto_obj {
-        // `F.prototype.constructor` — writable, non-enumerable, configurable.
-        proto_ref.borrow_mut().define_property(
-            heap,
-            crate::vm::property::PropertyKey::well_known("constructor").expect("well-known name"),
-            PropertyDescriptor {
-                value: Value::Function(func_id),
-                writable: true,
-                enumerable: false,
-                configurable: true,
-                getter: None,
-                setter: None,
-            },
-        )
-        .ok();
+        // ES 25.2.4.2：generator 的 `prototype` 是普通空对象，没有 constructor。
+        if is_generator {
+            let tag_key = crate::builtins::to_string_tag_symbol_key();
+            let _ = proto_ref.borrow_mut().define_property(
+                heap,
+                tag_key,
+                PropertyDescriptor {
+                    value: Value::string("Generator"),
+                    writable: false,
+                    enumerable: false,
+                    configurable: true,
+                    getter: None,
+                    setter: None,
+                },
+            );
+        }
+        if !is_generator {
+            proto_ref.borrow_mut().define_property(
+                heap,
+                crate::vm::property::PropertyKey::well_known("constructor").expect("well-known name"),
+                PropertyDescriptor {
+                    value: Value::Function(func_id),
+                    writable: true,
+                    enumerable: false,
+                    configurable: true,
+                    getter: None,
+                    setter: None,
+                },
+            )
+            .ok();
+        }
 
         // `F.prototype` itself — writable, non-enumerable, non-configurable.
         obj_ref
@@ -2812,7 +2848,9 @@ pub struct PromiseObject {
 
 impl PromiseObject {
     pub fn new(prototype: Option<Gc<Object>>, id: u64) -> Self {
-        let mut base = OrdinaryObject::with_class_name("Promise");
+        // ES：Promise 实例的 builtinTag 是 "Object"；"Promise" 来自原型上的
+        // @@toStringTag（见 builtins::Builtins::register）。
+        let mut base = OrdinaryObject::with_class_name("Object");
         base.set_prototype(prototype);
         Self {
             id,
@@ -2828,7 +2866,7 @@ impl PromiseObject {
     }
 }
 
-delegate_js_object!(PromiseObject, base, ObjectKind::Promise, "Promise");
+delegate_js_object!(PromiseObject, base, ObjectKind::Promise, "Object");
 
 /// The global object: an object whose properties *are* the script's globals.
 ///

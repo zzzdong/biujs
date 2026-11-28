@@ -1892,7 +1892,13 @@ impl VM {
                 &crate::builtins::to_string_tag_symbol_key(),
                 module,
             )?;
-            if let Value::String(tag) = tag {
+            if !tag.is_undefined() {
+                // ES 19.1.3.6：@@toStringTag 存在但不是字符串时，忽略它；
+                // 对生成器这类内建，规范/测试期望回退到 "[object Object]"。
+                let tag = match tag {
+                    Value::String(tag) => tag.as_str().to_string(),
+                    _ => "Object".to_string(),
+                };
                 return Ok(Value::string(&format!("[object {tag}]")));
             }
         }
@@ -1923,7 +1929,8 @@ impl VM {
             Instr::Jump { .. } | Instr::DelayedJump { .. } | Instr::BrIf { .. } => self.run_jump(inst, module)?,
             Instr::Mov { .. } | Instr::Push { .. } | Instr::Pop { .. } | Instr::AddC { .. } | Instr::SubC { .. } => self.run_stack(inst, module)?,
             Instr::LoadConst { .. } | Instr::MakeRegExp { .. } | Instr::DeclareLexical { .. } |
-              Instr::InitLexical { .. } | Instr::SetFunctionName { .. } | Instr::LoadEnv { .. } => self.run_load(inst, module)?,
+              Instr::InitLexical { .. } | Instr::SetFunctionName { .. }
+              | Instr::SetFunctionNamePrefixed { .. } | Instr::LoadEnv { .. } => self.run_load(inst, module)?,
             Instr::Addx { .. } | Instr::Subx { .. } | Instr::Mulx { .. } | Instr::Divx { .. } |
               Instr::Remx { .. } | Instr::Pow { .. } | Instr::Not { .. } |
               Instr::BitNot { .. } | Instr::BitAnd { .. } | Instr::BitOr { .. } |
@@ -2278,6 +2285,33 @@ impl VM {
                         .description
                         .as_ref()
                         .map(|desc| format!("[{desc}]")),
+                    _ => None,
+                };
+                if let Some(text) = inferred {
+                    self.set_function_name(&func, &text);
+                }
+            }
+            Instr::SetFunctionNamePrefixed {
+                func,
+                name,
+                prefix,
+            } => {
+                let func = self.get_value(func)?;
+                let name = self.get_value(name)?;
+                let prefix_index = immd(&prefix, "SetFunctionNamePrefixed prefix")?;
+                let prefix = match constant_at(
+                    module,
+                    prefix_index,
+                    "SetFunctionNamePrefixed prefix",
+                )? {
+                    Constant::String(s) => s.as_str().to_string(),
+                };
+                let inferred = match &name {
+                    Value::String(text) => Some(format!("{prefix}{text}")),
+                    Value::Symbol(sym) => Some(match &sym.description {
+                        Some(desc) => format!("{prefix}[{desc}]"),
+                        None => prefix,
+                    }),
                     _ => None,
                 };
                 if let Some(text) = inferred {
@@ -3729,6 +3763,14 @@ impl VM {
                 {
                     return Err(RuntimeError::TypeError(
                         "Method cannot be invoked as a constructor".to_string(),
+                    ));
+                }
+                if self
+                    .code(func_id)
+                    .is_some_and(|block| block.flags.generator)
+                {
+                    return Err(RuntimeError::TypeError(
+                        "Generator function is not a constructor".to_string(),
                     ));
                 }
 

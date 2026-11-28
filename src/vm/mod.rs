@@ -728,7 +728,7 @@ impl VM {
         func_id: u32,
         captured_vars: Vec<(String, EnvCell)>,
     ) -> Value {
-        let (name, arity, source, is_method) = self
+        let (name, arity, source, is_method, is_generator) = self
             .code(func_id)
             .map(|block| {
                 (
@@ -736,6 +736,7 @@ impl VM {
                     block.arity,
                     block.source.clone(),
                     block.flags.method,
+                    block.flags.generator,
                 )
             })
             .unwrap_or_default();
@@ -743,7 +744,7 @@ impl VM {
             self.function_sources.insert(func_id, Rc::from(source));
         }
         let obj =
-            crate::vm::object::new_function_object(&mut self.heap, func_id, &name, arity, is_method);
+            crate::vm::object::new_function_object(&mut self.heap, func_id, &name, arity, is_method, is_generator);
         if let Value::Object(ref obj_ref) = obj {
             let mut borrowed = obj_ref.borrow_mut();
             borrowed.set_prototype(Some(self.builtins.function_prototype));
@@ -758,7 +759,7 @@ impl VM {
         if let Some(v) = self.func_objs.get(&id) {
             return v.clone();
         }
-        let (name, arity, source, is_method) = self
+        let (name, arity, source, is_method, is_generator) = self
             .code(id)
             .map(|block| {
                 (
@@ -766,6 +767,7 @@ impl VM {
                     block.arity,
                     block.source.clone(),
                     block.flags.method,
+                    block.flags.generator,
                 )
             })
             .unwrap_or_default();
@@ -774,7 +776,7 @@ impl VM {
         }
         // `fn.length` / `fn.name` / `fn.prototype` are installed by the
         // constructor (non-writable, non-enumerable, configurable).
-        let obj = crate::vm::object::new_function_object(&mut self.heap, id, &name, arity, is_method);
+        let obj = crate::vm::object::new_function_object(&mut self.heap, id, &name, arity, is_method, is_generator);
         // Attach Function.prototype so `f.call`, `f.bind`, … resolve.
         if let Value::Object(ref obj_ref) = obj {
             obj_ref
@@ -6256,6 +6258,16 @@ pub(crate) fn promise_static_any(
             if is_method {
                 return Err(RuntimeError::TypeError(
                     "Method cannot be invoked as a constructor".to_string(),
+                ));
+            }
+            let is_generator = obj_ref
+                .borrow()
+                .as_function()
+                .and_then(|func| self.code(func.func_id))
+                .is_some_and(|block| block.flags.generator);
+            if is_generator {
+                return Err(RuntimeError::TypeError(
+                    "Generator function is not a constructor".to_string(),
                 ));
             }
         }

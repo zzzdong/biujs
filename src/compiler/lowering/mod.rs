@@ -1547,6 +1547,7 @@ impl<'a> JSASTLower<'a> {
                     self.emit_closure_vars(&captured);
                     let func_val = self.builder.make_func_obj(func_val);
                     let func_val = self.attach_super_proto(func_val, instance_super_proto.clone());
+                    self.rename_member_function(func_val.clone(), key, Some(*is_get));
                     let (getter, setter) = if *is_get {
                         (Some(func_val), None)
                     } else {
@@ -1576,6 +1577,7 @@ impl<'a> JSASTLower<'a> {
                     self.emit_closure_vars(&captured);
                     let func_val = self.builder.make_func_obj(func_val);
                     let func_val = self.attach_super_proto(func_val, static_super_proto.clone());
+                    self.rename_member_function(func_val.clone(), key, Some(*is_get));
                     let (getter, setter) = if *is_get {
                         (Some(func_val), None)
                     } else {
@@ -2217,6 +2219,13 @@ impl<'a> JSASTLower<'a> {
     /// the switch, `continue` propagates to the enclosing loop.
     fn lower_switch(&mut self, switch: &SwitchStatement<'_>) {
         let disc = self.lower_expression(&switch.discriminant);
+        // ES 14.12.11：整个 CaseBlock 共用一个块级词法环境。所有 case 里的
+        // `let`/`const`/`class` 从进入 switch 起就在 TDZ，且只在这个环境里。
+        self.symbols.enter_scope();
+        self.scope_depth += 1;
+        for case in &switch.cases {
+            self.hoist_lexical_bindings(&case.consequent, false);
+        }
         let after_blk = self.create_block("switch_after");
 
         let n = switch.cases.len();
@@ -2291,6 +2300,8 @@ impl<'a> JSASTLower<'a> {
 
         self.leave_loop_context();
         self.builder.switch_to_block(after_blk);
+        self.scope_depth -= 1;
+        self.symbols.leave_scope();
     }
 
     fn lower_for(&mut self, for_stmt: &ForStatement<'_>) {
@@ -3620,11 +3631,16 @@ impl<'a> JSASTLower<'a> {
     /// missing name beats a `TypeError` thrown while defining the member. The
     /// static-key path (the overwhelmingly common one) is exact.
     fn rename_member_function(&mut self, func_val: Value, key: &MemberKey, accessor: Option<bool>) {
-        if accessor.is_some() {
-            return;
-        }
         if let MemberKey::Dynamic(key_value) = key {
-            self.builder.set_function_name(func_val, key_value.clone());
+            match accessor {
+                Some(true) => self
+                    .builder
+                    .set_function_name_prefixed(func_val, key_value.clone(), "get "),
+                Some(false) => self
+                    .builder
+                    .set_function_name_prefixed(func_val, key_value.clone(), "set "),
+                None => self.builder.set_function_name(func_val, key_value.clone()),
+            }
         }
     }
 
@@ -3705,6 +3721,13 @@ impl<'a> JSASTLower<'a> {
                                 }
                                 None => getter,
                             };
+                            if let MemberKey::Dynamic(key_value) = &key {
+                                self.builder.set_function_name_prefixed(
+                                    getter.clone(),
+                                    key_value.clone(),
+                                    "get ",
+                                );
+                            }
                             let desc = self.accessor_descriptor(Some(getter), None, true);
                             self.define_member(object, &key, desc);
                         }
@@ -3719,6 +3742,13 @@ impl<'a> JSASTLower<'a> {
                                 }
                                 None => setter,
                             };
+                            if let MemberKey::Dynamic(key_value) = &key {
+                                self.builder.set_function_name_prefixed(
+                                    setter.clone(),
+                                    key_value.clone(),
+                                    "set ",
+                                );
+                            }
                             let desc = self.accessor_descriptor(None, Some(setter), true);
                             self.define_member(object, &key, desc);
                         }
@@ -3729,9 +3759,17 @@ impl<'a> JSASTLower<'a> {
                             // `ToPropertyKey` on it, and doing it twice would run
                             // the key's `toString` twice (`{ [k1]: fn }` pushed its
                             // log entry twice).
-                            let hint = match &key {
-                                MemberKey::Static(name) => self.name_hint(Some(name.clone())),
-                                MemberKey::Dynamic(value) => Some(value.clone()),
+                            let is_proto_key = matches!(&key, MemberKey::Static(name) if name == "__proto__")
+                                && !p.computed
+                                && !p.shorthand
+                                && !p.method;
+                            let hint = if is_proto_key {
+                                None
+                            } else {
+                                match &key {
+                                    MemberKey::Static(name) => self.name_hint(Some(name.clone())),
+                                    MemberKey::Dynamic(value) => Some(value.clone()),
+                                }
                             };
                             if p.method {
                                 self.pending_function_source = Some((p.span, true));
@@ -3754,9 +3792,14 @@ impl<'a> JSASTLower<'a> {
                             // 唯一的例外是 `__proto__`：它是 `Object.prototype` 上的
                             // 访问器，字面量里的 `__proto__: p` 必须走 `[[Set]]` 才能
                             // 改原型。
-                            let is_proto_key = matches!(&key, MemberKey::Static(name) if name == "__proto__");
                             if is_proto_key {
-                                self.set_member(object, &key, value);
+                                let object_fn =
+                                    self.builder.load_external_variable("Object".to_string());
+                                self.builder.call_property(
+                                    object_fn,
+                                    "__objectLiteralProto__",
+                                    vec![object, value],
+                                );
                             } else {
                                 self.create_data_member(object, &key, value);
                             }

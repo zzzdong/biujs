@@ -186,6 +186,9 @@ impl VM {
             return self.set_with_receiver(&target, key, value, receiver, module);
         };
         let key_value = Self::key_to_value(&mut self.heap, key);
+        // 不变量必须在 trap 之前采样：trap 自己改了 target 后，事后再读会把
+        // 合法修改误判成违规。
+        let target_desc = Self::proxy_target_descriptor(&target, key);
         let answer = self.invoke(
             &trap,
             handler,
@@ -194,7 +197,7 @@ impl VM {
         )?;
         // Invariant (step 21): a non-writable, non-configurable own data
         // property of the target cannot be reported as written.
-        if let Some(desc) = Self::proxy_target_descriptor(&target, key) {
+        if let Some(desc) = target_desc {
             if desc.is_data_descriptor() && !desc.writable && !desc.configurable {
                 if !value.strict_eq(&desc.value) {
                     return Err(RuntimeError::TypeError(format!(

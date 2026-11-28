@@ -672,6 +672,29 @@ impl Builtins {
     ) {
         use crate::vm::object::NativeFunctionObject;
 
+        // ES 只给部分内建原型定义 @@toStringTag。NativeError 子类原型
+        // 故意没有（TypeError 实例仍是 "[object Error]"）。
+        for (proto, tag) in [
+            (self.promise_prototype, "Promise"),
+            (self.weakmap_prototype, "WeakMap"),
+            (self.weakset_prototype, "WeakSet"),
+            (self.map_prototype, "Map"),
+            (self.set_prototype, "Set"),
+        ] {
+            let _ = proto.borrow_mut().define_property(
+                heap,
+                to_string_tag_symbol_key(),
+                PropertyDescriptor {
+                    value: Value::string(tag),
+                    writable: false,
+                    enumerable: false,
+                    configurable: true,
+                    getter: None,
+                    setter: None,
+                },
+            );
+        }
+
         let object_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
             NativeFunctionObject::new("Object"),
         )));
@@ -1971,10 +1994,10 @@ fn dispatch_value_of(obj: &Value) -> Result<Value, RuntimeError> {
 /// `impl Trace`，但与 `Ordinary` 的差别只有 `class_name` —— 而那恰好是
 /// `OrdinaryObject` 的默认值，所以这里直接建普通对象。20 个变体因此收敛到 19 个，
 /// 也少了一条"新增变体要记得手写 15 个方法"的路径。
-fn new_proto(heap: &mut Heap, parent: Option<Gc<Object>>, _class_name: &str) -> Gc<Object> {
-    heap.alloc(Object::Ordinary(
-        crate::vm::object::OrdinaryObject::with_optional_prototype(parent),
-    ))
+fn new_proto(heap: &mut Heap, parent: Option<Gc<Object>>, class_name: &'static str) -> Gc<Object> {
+    let obj = crate::vm::object::OrdinaryObject::with_optional_prototype(parent);
+    let _ = class_name;
+    heap.alloc(Object::Ordinary(obj))
 }
 
 // ─────────────────────────────────────────────────────────

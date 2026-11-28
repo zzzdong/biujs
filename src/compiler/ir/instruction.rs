@@ -223,6 +223,7 @@ pub enum Instruction {
     SetFunctionName {
         func: Value,
         name: Value,
+        prefix: Option<Value>,
     },
     /// Initialize a script-scope lexical binding — the one write the temporal
     /// dead zone permits.
@@ -622,7 +623,7 @@ impl Instruction {
                 (vec![*dst], vec![*source, *flags])
             }
             Instruction::DeclareLexical { name } => (vec![], vec![*name]),
-            Instruction::SetFunctionName { func, name } => (vec![], vec![*func, *name]),
+            Instruction::SetFunctionName { func, name, .. } => (vec![], vec![*func, *name]),
             Instruction::InitLexical { name, value } => (vec![], vec![*name, *value]),
             Instruction::LoadEnv { dst, .. } => (vec![*dst], vec![]),
             Instruction::Move { dst, src } => (vec![*dst], vec![*src]),
@@ -813,11 +814,15 @@ impl std::fmt::Display for Instruction {
                 write!(f, "make_regexp {dst}, {source}, {flags}")
             }
             Instruction::DeclareLexical { name } => write!(f, "declare_lexical {name}"),
-            Instruction::SetFunctionName { func, name } => {
-                write!(f, "set_function_name {func}, {name}")
-            }
             Instruction::InitLexical { name, value } => {
                 write!(f, "init_lexical {name}, {value}")
+            }
+            Instruction::SetFunctionName { func, name, prefix } => {
+                if let Some(prefix) = prefix {
+                    write!(f, "set_function_name {func}, {prefix} + {name}")
+                } else {
+                    write!(f, "set_function_name {func}, {name}")
+                }
             }
             Instruction::LoadEnv { dst, name } => {
                 write!(f, "{dst} = load_env {name}")

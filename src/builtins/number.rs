@@ -41,7 +41,7 @@ pub fn register_number_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         heap,
         "toString",
         1,
-        NativeEntry::Heap(|_h, t, a| number_to_string_with_radix(t, a)),
+        crate::vm::native::VmSlot::NumberToString.entry(),
     );
 }
 

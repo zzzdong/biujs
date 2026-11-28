@@ -934,7 +934,7 @@ impl<'a> SSABuilder<'a> {
                 SSABuilder::rename_use(name, stacks);
                 SSABuilder::rename_use(value, stacks);
             }
-            Instruction::SetFunctionName { func, name } => {
+            Instruction::SetFunctionName { func, name, .. } => {
                 SSABuilder::rename_use(func, stacks);
                 SSABuilder::rename_use(name, stacks);
             }
