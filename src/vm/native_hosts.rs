@@ -1893,6 +1893,7 @@ impl VM {
             let segment = self.get_member(&raw, &key, module)?;
             // `ToString(Get(raw, nextKey))`：Symbol 段是 TypeError
             // （`nextkey-is-symbol-throws`）。
+            let segment = self.to_primitive(&segment, "string", module)?;
             out.push_str(&crate::builtins::to_string_throwing(&segment)?);
             // 9.e：**最后一段之后立刻返回** —— 末尾不再插替换值，多余的替换值
             // 被忽略（`substitutions-are-limited-to-template-raw-length`：三个替换值
@@ -1901,7 +1902,8 @@ impl VM {
                 return Ok(Value::string(&out));
             }
             if let Some(sub) = substitutions.get(index as usize) {
-                out.push_str(&crate::builtins::to_string_throwing(sub)?);
+                let sub = self.to_primitive(sub, "string", module)?;
+                out.push_str(&crate::builtins::to_string_throwing(&sub)?);
             }
         }
         Ok(Value::string(&out))
@@ -1948,6 +1950,10 @@ impl VM {
             // `join(separator)` 的 `ToString` 对 Symbol 要抛，内建层用
             // `to_js_string()` 静默产生 "Symbol(s)"。
             "join",
+            // fromIndex 的 ToIntegerOrInfinity 可跑用户代码；长度已在上面快照。
+            "indexOf",
+            "lastIndexOf",
+            "includes",
             // `slice` / `subarray` 的结果要走 `TypedArraySpeciesCreate`，
             // 而且 begin/end 的 ToInteger 是可观察操作，内建层做不到。
             "slice",
@@ -1975,6 +1981,26 @@ impl VM {
             }
             (len, els)
         };
+        if matches!(method, "indexOf" | "lastIndexOf" | "includes") {
+            let default = if method == "lastIndexOf" {
+                len as i64 - 1
+            } else {
+                0
+            };
+            let from = self.to_integer_or_infinity_arg(args.get(1), default, module)?;
+            let mut dispatch_args = args.to_vec();
+            if dispatch_args.len() < 2 {
+                dispatch_args.push(Value::Undefined);
+            }
+            dispatch_args[1] = Value::Number(from as f64);
+            return Ok(Some(crate::builtins::call_prototype_method_owned(
+                "TypedArray",
+                &mut self.heap,
+                receiver,
+                method,
+                &dispatch_args,
+            )?));
+        }
         if method == "slice" || method == "subarray" {
             let relative = |v: i64| -> usize {
                 if v < 0 {

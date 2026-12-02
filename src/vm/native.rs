@@ -185,6 +185,7 @@ pub(crate) enum VmSlot {
     ErrorToString,
     ForInKeys,
     ObjectLiteralProto,
+    RequireObjectCoercible,
     ObjectProtoToLocaleString,
     ErrorCtor(&'static str),
     ObjectProtoValueOf,
@@ -614,10 +615,11 @@ impl VmSlot {
         if let VmSlot::ErrorCtor(name) = self {
             return NativeEntry::ErrorCtor(name);
         }
-        if matches!(self, VmSlot::ObjectProtoToLocaleString) {
-            return NativeEntry::Vm(|vm, this, _args, _module| {
-                let boxed = crate::builtins::to_object(&mut vm.heap, this)?;
-                crate::builtins::call_prototype_method(&mut vm.heap, &boxed, "toLocaleString", &[])
+        if matches!(self, VmSlot::RequireObjectCoercible) {
+            return NativeEntry::Vm(|_vm, _this, args, _module| {
+                let value = args.first().cloned().unwrap_or(Value::Undefined);
+                crate::builtins::require_object_coercible(&value)?;
+                Ok(value)
             });
         }
         if matches!(self, VmSlot::ObjectProtoValueOf) {
@@ -1000,6 +1002,7 @@ impl VmSlot {
             | VmSlot::ErrorToString
             | VmSlot::ForInKeys
             | VmSlot::ObjectLiteralProto
+            | VmSlot::RequireObjectCoercible
             | VmSlot::ErrorCtor(_)
             | VmSlot::ObjectProtoToLocaleString
             | VmSlot::ObjectProtoValueOf

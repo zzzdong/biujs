@@ -1158,6 +1158,12 @@ pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, h
         heap,
         VmSlot::ToPropertyKey.entry(),
     );
+    set_static_method_impl(
+        object_fn,
+        "__requireObjectCoercible__",
+        heap,
+        VmSlot::RequireObjectCoercible.entry(),
+    );
     for (name, slot) in [
         ("defineProperty", VmSlot::ObjectDefineProperty),
         ("defineProperties", VmSlot::ObjectDefineProperties),

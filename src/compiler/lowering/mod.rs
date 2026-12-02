@@ -2976,7 +2976,7 @@ impl<'a> JSASTLower<'a> {
             }
             Expression::ComputedMemberExpression(member) => {
                 let object = self.lower_expression(&member.object);
-                let index = self.lower_computed_key(&member.expression);
+                let index = self.lower_computed_key_for(&member.expression, object.clone());
                 self.builder.delete_index(object, index)
             }
             // `delete someIdentifier` — bindings are not deletable here.
@@ -3064,7 +3064,7 @@ impl<'a> JSASTLower<'a> {
             }
             SimpleAssignmentTarget::ComputedMemberExpression(member) => {
                 let object = self.lower_expression(&member.object);
-                let index = self.lower_computed_key(&member.expression);
+                let index = self.lower_computed_key_for(&member.expression, object.clone());
                 let current = self.builder.index_get(object.clone(), index.clone());
                 let (old_num, new_val) = self.lower_update_step(current, op);
                 self.builder.index_set(object, index, new_val);
@@ -3253,6 +3253,14 @@ impl<'a> JSASTLower<'a> {
                 // 规范顺序：键表达式先求值，但 ToPropertyKey 要等 RHS 之后。
                 let raw_index = self.lower_expression(&member.expression);
                 let rhs = self.lower_expression(&assign.right);
+                // PutValue 在 RHS 之后才做 base 的 RequireObjectCoercible 与
+                // 键的 ToPropertyKey。
+                let object_fn = self.builder.load_external_variable("Object".to_string());
+                let _ = self.builder.call_property(
+                    object_fn,
+                    "__requireObjectCoercible__",
+                    vec![object.clone()],
+                );
                 let index = self.lower_property_key_value(raw_index);
                 let value = if assign.operator == AssignmentOperator::Assign {
                     rhs
@@ -3383,8 +3391,8 @@ impl<'a> JSASTLower<'a> {
                 }
                 Expression::ComputedMemberExpression(computed_member) => {
                     let object = self.lower_expression(&computed_member.object);
-                    let prop = self.lower_computed_key(&computed_member.expression);
-                    let method = self.builder.index_get(object, prop);
+                    let prop = self.lower_computed_key_for(&computed_member.expression, object.clone());
+                    let method = self.builder.index_get(object.clone(), prop);
                     (method, object)
                 }
                 _ => {
@@ -3418,7 +3426,7 @@ impl<'a> JSASTLower<'a> {
             }
             Expression::ComputedMemberExpression(computed_member) => {
                 let object = self.lower_expression(&computed_member.object);
-                let prop = self.lower_computed_key(&computed_member.expression);
+                let prop = self.lower_computed_key_for(&computed_member.expression, object.clone());
                 return self.builder.call_property_dynamic(object, prop, args);
             }
             _ => {}
@@ -3475,7 +3483,7 @@ impl<'a> JSASTLower<'a> {
                     return self.builder.index_get(super_proto, index);
                 }
                 let object = self.lower_expression(&computed.object);
-                let index = self.lower_computed_key(&computed.expression);
+                let index = self.lower_computed_key_for(&computed.expression, object.clone());
                 self.builder.index_get(object, index)
             }
             Expression::PrivateFieldExpression(_) => {
@@ -3590,6 +3598,21 @@ impl<'a> JSASTLower<'a> {
     /// 要跑 Function.prototype.toString），不能把对象直接当键。
     fn lower_computed_key(&mut self, expr: &Expression<'_>) -> Value {
         let value = self.lower_expression(expr);
+        self.lower_property_key_value(value)
+    }
+
+    /// 计算成员访问：基值先做 RequireObjectCoercible（null/undefined 的
+    /// TypeError 必须早于键的 ToPropertyKey）。
+    fn lower_computed_key_for(&mut self, expr: &Expression<'_>, object: Value) -> Value {
+        let value = self.lower_expression(expr);
+        let object_fn = self
+            .builder
+            .load_external_variable("Object".to_string());
+        let _ = self.builder.call_property(
+            object_fn,
+            "__requireObjectCoercible__",
+            vec![object],
+        );
         self.lower_property_key_value(value)
     }
 

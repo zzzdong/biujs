@@ -1,5 +1,5 @@
 module name=Some("main")
-constants 14:
+constants 15:
   c0 = "array"
   c1 = "object"
   c2 = "x"
@@ -12,11 +12,12 @@ constants 14:
   c9 = "configurable"
   c10 = "__superProto__"
   c11 = "defineProperty"
-  c12 = "__toPropertyKey__"
-  c13 = "length"
+  c12 = "__requireObjectCoercible__"
+  c13 = "__toPropertyKey__"
+  c14 = "length"
 functions 2:
-  fn 0: start=0 end=59 exit=none name="main" arity=0 flags=-
-    0: addc rsp, rsp, 27
+  fn 0: start=0 end=64 exit=none name="main" arity=0 flags=-
+    0: addc rsp, rsp, 29
     1: mov [rbp+0], undefined
     2: store_env 0, undefined
     3: mov [rbp+1], undefined
@@ -61,24 +62,29 @@ functions 2:
     42: store_env 1, [rbp+6]
     43: load_env [rbp+19], 0
     44: load_env [rbp+20], 3
-    45: push 1
+    45: push [rbp+19]
     46: call_method [rbp+20], 12, 1
     47: subc rsp, rsp, 1
     48: mov [rbp+21], rv
-    49: index_set [rbp+19], [rbp+21], 2
-    50: load_env [rbp+22], 1
-    51: call_method [rbp+22], 5, 0
-    52: subc rsp, rsp, 0
+    49: load_env [rbp+22], 3
+    50: push 1
+    51: call_method [rbp+22], 13, 1
+    52: subc rsp, rsp, 1
     53: mov [rbp+23], rv
-    54: load_env [rbp+24], 0
-    55: prop_get [rbp+25], [rbp+24], 13
-    56: addx [rbp+26], [rbp+23], [rbp+25]
-    57: mov rv, [rbp+26]
-    58: halt
-  fn 1: start=59 end=65 exit=64 name="" arity=0 flags=-
-    59: addc rsp, rsp, 3
-    60: arguments [rbp+0]
-    61: load_this [rbp+1]
-    62: prop_get [rbp+2], [rbp+1], 2
-    63: mov rv, [rbp+2]
-    64: ret
+    54: index_set [rbp+19], [rbp+23], 2
+    55: load_env [rbp+24], 1
+    56: call_method [rbp+24], 5, 0
+    57: subc rsp, rsp, 0
+    58: mov [rbp+25], rv
+    59: load_env [rbp+26], 0
+    60: prop_get [rbp+27], [rbp+26], 14
+    61: addx [rbp+28], [rbp+25], [rbp+27]
+    62: mov rv, [rbp+28]
+    63: halt
+  fn 1: start=64 end=70 exit=69 name="" arity=0 flags=-
+    64: addc rsp, rsp, 3
+    65: arguments [rbp+0]
+    66: load_this [rbp+1]
+    67: prop_get [rbp+2], [rbp+1], 2
+    68: mov rv, [rbp+2]
+    69: ret
