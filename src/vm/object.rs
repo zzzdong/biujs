@@ -2323,6 +2323,10 @@ pub struct PrimitiveWrapperObject {
 }
 
 impl PrimitiveWrapperObject {
+    pub fn primitive(&self) -> Value {
+        self.primitive.clone()
+    }
+
     pub fn new(primitive: Value, prototype: Option<Gc<Object>>) -> Self {
         let mut base = OrdinaryObject::new();
         if let Some(proto) = prototype {

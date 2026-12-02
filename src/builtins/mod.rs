@@ -482,8 +482,8 @@ pub use symbol::{
     SPECIES_SYMBOL_ID, SPLIT_SYMBOL_ID, SYMBOL_DESCRIPTION_NATIVE, TO_PRIMITIVE_SYMBOL_ID,
     TO_STRING_TAG_SYMBOL_ID, has_instance_symbol_key, is_concat_spreadable_symbol_key,
     match_symbol_key, register_symbol_value, replace_symbol_key, search_symbol_key,
-    species_symbol_key, split_symbol_key, symbol_description, symbol_value_by_id,
-    to_primitive_symbol_key, to_string_tag_symbol_key,
+    species_symbol_key, split_symbol_key, symbol_description, symbol_to_primitive,
+    symbol_value_by_id, to_primitive_symbol_key, to_string_tag_symbol_key,
 };
 
 // ─────────────────────────────────────────────────────────
@@ -725,7 +725,8 @@ impl Builtins {
         let mut error_ctor: Option<crate::vm::gc::Gc<Object>> = None;
         for (name, proto) in error_constructors {
             let fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(name),
+                NativeFunctionObject::new(name)
+                    .with_entry(VmSlot::ErrorCtor(name).entry()),
             )));
             // ES 20.5.6.2：%TypeError% 等 NativeError 构造器的 [[Prototype]]
             // 是 %Error%，不是 %Function.prototype%。

@@ -1039,7 +1039,7 @@ pub fn register_object_prototype(proto: &Gc<Object>, object_fn: &Value, heap: &m
         PropertyKey::well_known("toString").expect("well-known name"),
         desc,
     );
-    super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::LegacyProto("valueOf").entry());
+    super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::ObjectProtoValueOf.entry());
     // 闭包从不被调用（`set_prototype_method` 忽略它，真正走
     // `call_prototype_method` 的按名分派）；实现需要 heap，住在分派里。
     super::set_prototype_method_impl(proto, heap, "hasOwnProperty", crate::vm::native::VmSlot::LegacyProto("hasOwnProperty").entry());

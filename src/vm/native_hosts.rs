@@ -262,6 +262,39 @@ impl VM {
         ))
     }
 
+    /// `Error` / `TypeError` 等构造器：message 的 ToString 必须走真
+    /// ToPrimitive（Symbol 抛 TypeError，对象 valueOf/toString 可抛）。
+    pub(crate) fn error_ctor_host(
+        &mut self,
+        name: &'static str,
+        args: &[Value],
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        use crate::builtins::ErrorType;
+        let kind = match name {
+            "Error" => ErrorType::Error,
+            "TypeError" => ErrorType::TypeError,
+            "ReferenceError" => ErrorType::ReferenceError,
+            "RangeError" => ErrorType::RangeError,
+            "SyntaxError" => ErrorType::SyntaxError,
+            "URIError" => ErrorType::URIError,
+            "EvalError" => ErrorType::EvalError,
+            _ => ErrorType::Error,
+        };
+        let message = match args.first() {
+            None | Some(Value::Undefined) => Value::Undefined,
+            Some(value) => {
+                let primitive = self.to_primitive(value, "string", module)?;
+                Value::string(&crate::builtins::to_string_throwing(&primitive)?)
+            }
+        };
+        let mut call_args = vec![message];
+        if let Some(options) = args.get(1) {
+            call_args.push(options.clone());
+        }
+        crate::builtins::error_constructor(&mut self.heap, kind, &call_args)
+    }
+
     /// `Error.prototype.toString`（ES 20.5.3.4）：`name` / `message` 都通过
     /// 真 `[[Get]]` 读取（getter 可抛），`ToString` 对 Symbol 要抛。
     pub(crate) fn error_to_string_host(
@@ -269,21 +302,30 @@ impl VM {
         this: &Value,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        crate::builtins::require_object_coercible(this)?;
+        // ES 20.5.3.4：非 Object / null 的 this 直接 TypeError（不是 ToObject）。
+        if !matches!(this, Value::Object(_) | Value::Function(_)) {
+            return Err(RuntimeError::TypeError(
+                "Error.prototype.toString called on non-object".to_string(),
+            ));
+        }
         let boxed = crate::builtins::to_object(&mut self.heap, this)?;
         let name_key = PropertyKey::intern(&mut self.heap, "name");
         let msg_key = PropertyKey::intern(&mut self.heap, "message");
         let name_val = self.get_member(&boxed, &name_key, module)?;
         let msg_val = self.get_member(&boxed, &msg_key, module)?;
+        let to_string = |vm: &mut Self, value: &Value| -> Result<String, RuntimeError> {
+            let primitive = vm.to_primitive(value, "string", module)?;
+            crate::builtins::to_string_throwing(&primitive)
+        };
         let name = if name_val.is_undefined() {
             "Error".to_string()
         } else {
-            crate::builtins::to_string_throwing(&self.as_object_value(&name_val))?
+            to_string(self, &name_val)?
         };
         let msg = if msg_val.is_undefined() {
             String::new()
         } else {
-            crate::builtins::to_string_throwing(&self.as_object_value(&msg_val))?
+            to_string(self, &msg_val)?
         };
         Ok(Value::string(&match (name.is_empty(), msg.is_empty()) {
             (true, _) => msg,
@@ -1944,8 +1986,8 @@ impl VM {
             let begin = self.to_integer_or_infinity_arg(args.first(), 0, module)?;
             let end = self.to_integer_or_infinity_arg(args.get(1), len as i64, module)?;
             let begin = relative(begin);
-            let end = relative(end);
-            let count = end.saturating_sub(begin);
+            let end = relative(end).max(begin);
+            let count = end - begin;
             if method == "slice" {
                 let result = self.typed_array_species_create(receiver, count, module)?;
                 self.write_typed_array_elements(&result, &elements[begin..end]);

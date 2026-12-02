@@ -245,7 +245,7 @@ pub const SYMBOL_DESCRIPTION_NATIVE: &str = "__symbol_description__";
 pub fn register_symbol_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 
     super::set_prototype_method_impl(proto, heap, "toString", crate::vm::native::VmSlot::LegacyProto("toString").entry());
-    super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::LegacyProto("valueOf").entry());
+    super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::SymbolProtoValueOf.entry());
 
     // ES 20.4.3.3 `Symbol.prototype[@@toPrimitive]`：先 thisSymbolValue
     //（Symbol wrapper 解包），再原样返回那个 Symbol。
@@ -386,10 +386,14 @@ pub fn symbol_value_of(obj: &Value) -> Result<Value, RuntimeError> {
 
 /// `Symbol.prototype[@@toPrimitive]`：thisSymbolValue 后原样返回 Symbol。
 pub fn symbol_to_primitive(obj: &Value) -> Result<Value, RuntimeError> {
-    let value = if let Value::Object(_) = obj {
-        obj.to_primitive("default")
-    } else {
-        obj.clone()
+    // thisSymbolValue：直接读包装对象的 [[SymbolData]]。不能走 ToPrimitive，
+    // 否则会再次调用 @@toPrimitive 自己而无限递归。
+    let value = match obj {
+        Value::Object(obj_ref) => match &*obj_ref.borrow() {
+            crate::vm::gc::Object::PrimitiveWrapper(wrapper) => wrapper.primitive(),
+            _ => Value::Undefined,
+        },
+        other => other.clone(),
     };
     match value {
         Value::Symbol(_) => Ok(value),

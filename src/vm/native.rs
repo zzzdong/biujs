@@ -52,6 +52,8 @@ pub(crate) enum NativeEntry {
     VmCollection(CollectionOp),
     /// TypedArray 原型方法：方法名在注册期钉在函数对象上。
     VmTypedArray(&'static str),
+    /// Error 构造器：种类在注册期钉在函数对象上。
+    ErrorCtor(&'static str),
     /// 尚未迁移的原型方法：名字在注册期固定，调用期直接查纯内建表。
     LegacyProto(&'static str),
     /// 捕获状态的内建（`__bound__<id>` / `__revoke__<id>` 等的替代）。
@@ -101,6 +103,7 @@ impl NativeEntry {
             NativeEntry::VmSpecial(op) => vm.special_host(op, this, args, module),
             NativeEntry::VmCollection(op) => vm.collection_host(op, this, args, module),
             NativeEntry::VmTypedArray(name) => vm.typed_array_proto_host(name, this, args, module),
+            NativeEntry::ErrorCtor(name) => vm.error_ctor_host(name, args, module),
             NativeEntry::LegacyProto(name) => {
                 crate::builtins::call_prototype_method(&mut vm.heap, this, name, args)
             }
@@ -182,6 +185,10 @@ pub(crate) enum VmSlot {
     ErrorToString,
     ForInKeys,
     ObjectLiteralProto,
+    ObjectProtoToLocaleString,
+    ErrorCtor(&'static str),
+    ObjectProtoValueOf,
+    SymbolProtoValueOf,
     ToPropertyKey,
     NumberCtor,
     FunctionToString,
@@ -604,6 +611,27 @@ impl VmSlot {
                 vm.object_literal_proto(args)
             });
         }
+        if let VmSlot::ErrorCtor(name) = self {
+            return NativeEntry::ErrorCtor(name);
+        }
+        if matches!(self, VmSlot::ObjectProtoToLocaleString) {
+            return NativeEntry::Vm(|vm, this, _args, _module| {
+                let boxed = crate::builtins::to_object(&mut vm.heap, this)?;
+                crate::builtins::call_prototype_method(&mut vm.heap, &boxed, "toLocaleString", &[])
+            });
+        }
+        if matches!(self, VmSlot::ObjectProtoValueOf) {
+            return NativeEntry::Vm(|vm, this, _args, _module| {
+                // Object.prototype.valueOf does ToObject(this) and returns that
+                // object itself — primitives become wrappers.
+                crate::builtins::to_object(&mut vm.heap, this)
+            });
+        }
+        if matches!(self, VmSlot::SymbolProtoValueOf) {
+            return NativeEntry::Vm(|_vm, this, _args, _module| {
+                crate::builtins::symbol_to_primitive(this)
+            });
+        }
         if matches!(self, VmSlot::ToPropertyKey) {
             return NativeEntry::Vm(|vm, _this, args, module| {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
@@ -972,6 +1000,10 @@ impl VmSlot {
             | VmSlot::ErrorToString
             | VmSlot::ForInKeys
             | VmSlot::ObjectLiteralProto
+            | VmSlot::ErrorCtor(_)
+            | VmSlot::ObjectProtoToLocaleString
+            | VmSlot::ObjectProtoValueOf
+            | VmSlot::SymbolProtoValueOf
             | VmSlot::ToPropertyKey
             | VmSlot::NumberCtor
             | VmSlot::FunctionToString
