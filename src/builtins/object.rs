@@ -501,13 +501,11 @@ pub fn object_create(heap: &mut super::Heap, args: &[Value]) -> Result<Value, Ru
     // `undefined` means "none"; anything else must be an object (ES 19.1.2.2).
     if let Some(props) = args.get(1) {
         if !props.is_undefined() {
-            let props_ref = match props {
-                Value::Object(o) => *o,
-                _ => {
-                    return Err(RuntimeError::TypeError(
-                        "Object.create: properties must be an object".to_string(),
-                    ));
-                }
+            let boxed = super::to_object(heap, props)?;
+            let Value::Object(props_ref) = boxed else {
+                return Err(RuntimeError::TypeError(
+                    "Object.create: properties must be an object".to_string(),
+                ));
             };
             let keys: Vec<PropertyKey> = props_ref
                 .borrow()
@@ -788,9 +786,10 @@ pub fn object_define_properties(
             "Object.defineProperties: target is not an object".to_string(),
         ));
     };
-    // `Properties` must be an object (ES 19.1.2.3 step 2); null/undefined and
-    // primitives are a TypeError.
-    let Value::Object(props_ref) = props else {
+    // ES 19.1.2.3 step 2：Properties 走 ToObject —— 字符串等原语有索引属性，
+    // 只有 null/undefined 抛 TypeError。
+    let boxed = super::to_object(heap, props)?;
+    let Value::Object(props_ref) = boxed else {
         return Err(RuntimeError::TypeError(
             "Object.defineProperties: properties must be an object".to_string(),
         ));

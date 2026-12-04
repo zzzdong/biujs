@@ -2805,12 +2805,55 @@ impl VM {
             )));
         };
 
-        let mut current = obj_ref.borrow().get_prototype();
+        // 起点也要走 [[GetPrototypeOf]]：左值本身就是 Proxy 时 trap 必须触发。
+        let obj_value = Value::Object(obj_ref.clone());
+        let mut current = match &obj_value {
+            Value::Object(o) if o.borrow().is_proxy() => {
+                match self.proxy_trap(&obj_value, "getPrototypeOf", module)? {
+                    Some((target, handler, trap)) => {
+                        match self.invoke(&trap, handler, &[target], module)? {
+                            Value::Object(next) => Some(next),
+                            Value::Null => None,
+                            _ => {
+                                return Err(RuntimeError::TypeError(
+                                    "Object.getPrototypeOf returned a non-object".to_string(),
+                                ))
+                            }
+                        }
+                    }
+                    None => o.borrow().get_prototype(),
+                }
+            }
+            Value::Object(o) => o.borrow().get_prototype(),
+            _ => None,
+        };
         while let Some(proto_ref) = current {
             if Value::Object(proto_ref) == Value::Object(target_proto) {
                 return Ok(true);
             }
-            current = proto_ref.borrow().get_prototype();
+            // 沿原型链走要用 [[GetPrototypeOf]]，Proxy 的 getPrototypeOf trap
+            // 必须可观察（trap 抛错原样传播）。
+            let current_value = Value::Object(proto_ref);
+            current = match &current_value {
+                Value::Object(o) if o.borrow().is_proxy() => {
+                    match self.proxy_trap(&current_value, "getPrototypeOf", module)? {
+                        Some((target, handler, trap)) => {
+                            match self.invoke(&trap, handler, &[target], module)? {
+                                Value::Object(next) => Some(next),
+                                Value::Null => None,
+                                _ => {
+                                    return Err(RuntimeError::TypeError(
+                                        "Object.getPrototypeOf returned a non-object".to_string(),
+                                    ))
+                                }
+                            }
+                        }
+                        None => o.borrow().get_prototype(),
+                    }
+                }
+                Value::Object(o) => o.borrow().get_prototype(),
+                _ => None,
+            };
         }
         Ok(false)
     }

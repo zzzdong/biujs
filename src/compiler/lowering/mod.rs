@@ -2016,6 +2016,7 @@ impl<'a> JSASTLower<'a> {
             log::warn!("for-await not supported; treating as for-of");
         }
 
+        self.enter_for_head_scope(&for_of.left);
         let src = self.lower_expression(&for_of.right);
         let it = self.builder.make_iterator(src);
 
@@ -2033,12 +2034,6 @@ impl<'a> JSASTLower<'a> {
         self.builder.br_if(has_next, body_blk, close_blk);
 
         self.builder.switch_to_block(body_blk);
-        // The head's bindings are scoped to the loop (see `lower_for`).
-        self.symbols.enter_scope();
-        self.scope_depth += 1;
-        // The head's bindings are scoped to the loop (see `lower_for`).
-        self.symbols.enter_scope();
-        self.scope_depth += 1;
         self.bind_for_of_left(&for_of.left, item);
         self.lower_statement(&for_of.body);
         if !self.current_block_is_terminated() {
@@ -2056,6 +2051,7 @@ impl<'a> JSASTLower<'a> {
 
     /// `for (lhs in rhs) body` — desugared to for-of over `Object.keys(rhs)`.
     fn lower_for_in(&mut self, for_in: &ForInStatement<'_>) {
+        self.enter_for_head_scope(&for_in.left);
         let obj = self.lower_expression(&for_in.right);
         let object_fn = self.builder.load_external_variable("Object".to_string());
         let keys = self
@@ -2094,6 +2090,39 @@ impl<'a> JSASTLower<'a> {
         self.builder.switch_to_block(after_blk);
         self.scope_depth -= 1;
         self.symbols.leave_scope();
+    }
+
+    /// 为 for-in / for-of 的词法头绑定建立 TDZ 环境：在求值 `right` 之前，
+    /// `let`/`const` 名字必须已经存在但未初始化（`for (let x of [x])` 抛
+    /// ReferenceError），`var` 头没有这个环境。
+    fn enter_for_head_scope(&mut self, left: &ForStatementLeft<'_>) {
+        self.symbols.enter_scope();
+        self.scope_depth += 1;
+        let ForStatementLeft::VariableDeclaration(decl) = left else {
+            return;
+        };
+        if decl.kind == VariableDeclarationKind::Var {
+            return;
+        }
+        let mut names = Vec::new();
+        for declarator in &decl.declarations {
+            collect_binding_names(&declarator.id, &mut names);
+        }
+        let is_const = decl.kind == VariableDeclarationKind::Const;
+        for name in names {
+            if self.symbols.lookup_at(self.current_scope(), &name).is_some() {
+                continue;
+            }
+            let dst = self.builder.alloc();
+            self.builder
+                .assign(dst.clone(), Value::Primitive(Primitive::Undefined));
+            let binding = if is_const {
+                Variable::uninitialized_const(dst)
+            } else {
+                Variable::uninitialized(dst)
+            };
+            self.symbols.insert(name, binding);
+        }
     }
 
     /// Bind the `left` of a for-of/for-in head to `item`.

@@ -1340,18 +1340,25 @@ impl VM {
             }
             descriptors.push((key, desc));
         }
-        let extensible = if let Some(result) =
-            self.proxy_static_trap("Reflect.isExtensible", &[target.clone()], module)?
-        {
-            result.to_boolean()
-        } else if let Value::Object(obj_ref) = &target {
-            obj_ref.borrow().is_extensible()
-        } else {
-            false
-        };
         match method {
-            "isSealed" => Ok(Value::Bool(!extensible && all_sealed)),
-            "isFrozen" => Ok(Value::Bool(!extensible && all_frozen)),
+            "isSealed" | "isFrozen" => {
+                // getOwnPropertyDescriptors 不做 [[IsExtensible]] —— trap 不应
+                // 被观察到。
+                let extensible = if let Some(result) =
+                    self.proxy_static_trap("Reflect.isExtensible", &[target.clone()], module)?
+                {
+                    result.to_boolean()
+                } else if let Value::Object(obj_ref) = &target {
+                    obj_ref.borrow().is_extensible()
+                } else {
+                    false
+                };
+                Ok(Value::Bool(if method == "isSealed" {
+                    !extensible && all_sealed
+                } else {
+                    !extensible && all_frozen
+                }))
+            }
             _ => {
                 let mut result = crate::vm::object::OrdinaryObject::new();
                 for (key, desc) in descriptors {
@@ -1423,10 +1430,12 @@ impl VM {
                 PropertyKey::Symbol(id) => crate::builtins::symbol_value_by_id(*id),
                 PropertyKey::Index(i) => Value::string(&i.to_string()),
             };
+            // EnumerableOwnProperties 只产出字符串键；符号键一律跳过。
+            if matches!(name, Value::Symbol(_)) {
+                continue;
+            }
             if kind == "keys" {
-                if !matches!(name, Value::Symbol(_)) {
-                    out.push(name);
-                }
+                out.push(name);
                 continue;
             }
             let value = self.get_member(&source, &key, module)?;
