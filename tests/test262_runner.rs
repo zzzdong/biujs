@@ -610,9 +610,50 @@ const UNSUPPORTED_PATTERNS: &[&str] = &[
     "with(",
 ];
 
+/// Identifier-boundary search in the test *body* (metadata excluded), so a
+/// description mentioning `eval` does not skip an unrelated test.
+fn body_contains_identifier(source: &str, name: &str) -> bool {
+    let body = source.split_once("---*/").map(|(_, rest)| rest).unwrap_or(source);
+    let bytes = body.as_bytes();
+    let needle = name.as_bytes();
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    let mut i = 0;
+    while i + needle.len() <= bytes.len() {
+        if &bytes[i..i + needle.len()] == needle
+            && (i == 0 || !is_ident(bytes[i - 1]))
+            && (i + needle.len() == bytes.len() || !is_ident(bytes[i + needle.len()]))
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn should_skip(test: &Test) -> Option<String> {
     if !test.source.contains("/*---") {
         return Some("no test262 metadata".to_string());
+    }
+
+    // README §4 明确排除 eval / Function 构造器 / with / BigInt。文本 skip
+    // 模式之前只挡住 `eval(...)` 和带引号的 `Function("...")`，把「eval 当值」
+    // 和 `Function()` / `BigInt` 当值都漏了进来。
+    for name in ["eval", "BigInt", "BigInt64Array", "BigUint64Array"] {
+        if body_contains_identifier(&test.source, name) {
+            return Some(format!("out-of-scope identifier {name}"));
+        }
+    }
+    let body = test
+        .source
+        .split_once("---*/")
+        .map(|(_, rest)| rest)
+        .unwrap_or(&test.source);
+    if body.contains("Function(") {
+        return Some("out-of-scope Function constructor".to_string());
+    }
+    // ES2017 String padding：README 的目标是 ES6，test262 没有对应 feature tag。
+    if body.contains(".padStart(") || body.contains(".padEnd(") {
+        return Some("out-of-scope ES2017 String padding".to_string());
     }
 
     for flag in &test.desc.flags {
