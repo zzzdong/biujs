@@ -898,5 +898,9 @@ timeout / step-limit / memory：
 P0/P1 已于 2026-12-05 完成（见 `PLAN.md`）：P0 落地验收链路；P1 删除 TLS 原型表、
 修复全局 accessor 与完整性、新增双 VM 隔离测试；全量 17921/10655/422，无回退。
 
-下一批次从 **P2** 开始，按本手册 §6 的 2.1–2.8 逐步执行，一次只做 P2。
+P2 的 §6 步骤 2.1 已完成（2026-12-05）：逐函数 strict 落在 `FnFlags.strict`，
+`Module.strict` 删除，R3 解除 ignore；全量 17921/10655/422 无回退。
+
+P2 剩余（2.2–2.6）：早期错误遍历、lowering Result 化、ScopeTree/BindingId、
+per-iteration environment（R2）、全局/声明迁移。按根因分批实施、逐批验证提交。
 **不要同时修改 Value、FunctionCode 或 NativeSpec。**

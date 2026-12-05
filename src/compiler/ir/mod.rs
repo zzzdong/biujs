@@ -42,6 +42,8 @@ pub struct FuncSignature {
     pub is_derived_ctor: bool,
     /// 对象/类的方法（含 getter/setter）：不是构造器，也没有 `prototype`。
     pub is_method: bool,
+    /// 严格模式：自身 directive 或从外层函数继承（P2 §2.1）。
+    pub is_strict: bool,
     /// 函数源码片段（`Function.prototype.toString` 的来源；合成函数为 None）。
     pub source: Option<String>,
 }
@@ -56,6 +58,7 @@ impl FuncSignature {
             is_async: false,
             is_derived_ctor: false,
             is_method: false,
+            is_strict: false,
             source: None,
         }
     }
@@ -70,8 +73,15 @@ impl FuncSignature {
             is_async: false,
             is_derived_ctor: false,
             is_method: false,
+            is_strict: false,
             source: None,
         }
+    }
+
+    /// Mark the function as strict code (own directive or inherited).
+    pub fn as_strict(mut self) -> Self {
+        self.is_strict = true;
+        self
     }
 
     /// Mark the function as a generator (`function*`).

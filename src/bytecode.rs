@@ -22,6 +22,11 @@ pub struct FnFlags {
     pub derived_ctor: bool,
     /// 对象/类的方法（含 getter/setter）：没有 `prototype`，也不是构造器。
     pub method: bool,
+    /// 本函数体是严格代码：自身 directive 或外层严格继承而来。
+    ///
+    /// 以前只有脚本顶层一个 `Module.strict`，函数内的 `"use strict"` 无效；
+    /// 严格性属于**函数**，所以跟着 `CodeBlock` 走（P2 §2.1）。
+    pub strict: bool,
 }
 
 /// 一个函数的自包含描述。
@@ -84,12 +89,6 @@ pub struct Module {
     /// 配对的权威来源是 IR 的 `PopSeh { region }`（`region` = 区域身份块 id），
     /// `codegen` 解析成 pc 后放在这里。
     pub eh_regions: HashMap<u32, Vec<EhRegion>>,
-    /// 这个程序是不是**严格模式**（脚本首部的 `"use strict"` 指令）。
-    ///
-    /// 运行期只有一处需要它：`StoreEnv` 写到一个**不可解析**的名字时，严格模式下要
-    /// 抛 `ReferenceError`，而不是创建全局属性（ES 8.1.1.4 / 13.15）。
-    /// 逐函数级严格性仍未建模 —— 那是 Phase 3“strictness 是编译模式”的事。
-    pub strict: bool,
     /// 脚本**声明过**的名字（`var` / `let` / `const` / `class` / 函数声明）。
     ///
     /// `StoreEnv` 用它区分"写到一个已声明的绑定"与"写到一个不可解析的名字"：
@@ -171,7 +170,6 @@ impl Module {
         instructions: Vec<Instr>,
         eh_regions: HashMap<u32, Vec<EhRegion>>,
         templates: Vec<TemplateSite>,
-        strict: bool,
         declared_names: HashSet<String>,
     ) -> Self {
         Self {
@@ -181,7 +179,6 @@ impl Module {
             instructions,
             eh_regions,
             templates,
-            strict,
             declared_names,
             const_names: HashSet::new(),
             eh_index: OnceCell::new(),
@@ -1923,11 +1920,9 @@ mod tests {
             vec![],
             HashMap::new(),
             Vec::new(),
-            false,
             HashSet::new(),
         );
         assert_eq!(module.name, Some("test".to_string()));
-        assert!(!module.strict);
         assert!(module.constants.is_empty());
         assert!(module.code_blocks.is_empty());
         assert!(module.instructions.is_empty());
@@ -1952,7 +1947,6 @@ mod tests {
             vec![Instr::Halt {}],
             HashMap::new(),
             Vec::new(),
-            false,
             HashSet::new(),
         );
         let display = format!("{}", module);

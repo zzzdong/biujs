@@ -723,6 +723,15 @@ impl VM {
         self.current_code.as_ref()?.get(func_id as usize)
     }
 
+    /// 当前帧所属函数是否严格代码。严格性属于**函数**（自身 directive 或继承），
+    /// 编译期写进 `FnFlags.strict`，不再由整个模块共用一个 bool（P2 §2.1）。
+    fn current_strict(&self) -> bool {
+        // 顶层脚本帧的 `func` 是 `Undefined`（`open_script_frame`），但它就是
+        // main（func_id 0）—— 顶层 directive 写在它的 `FnFlags.strict` 上。
+        let id = self.current_function_id().unwrap_or(0);
+        self.code(id).is_some_and(|block| block.flags.strict)
+    }
+
     fn make_capturing_function_object(
         &mut self,
         func_id: u32,
@@ -7978,7 +7987,6 @@ mod tests {
             instructions,
             HashMap::new(),
             Vec::new(),
-            false,
             std::collections::HashSet::new(),
         )
     }

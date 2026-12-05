@@ -74,6 +74,13 @@ impl Compiler {
         // 3. Create IR unit and main function
         let mut unit = IrUnit::new();
         let main_sig = FuncSignature::new("main", vec![]);
+        // 顶层 directive 只决定 **main 函数** 的严格性；嵌套函数从自身 directive
+        // 或继承获得，逐函数存进 `FnFlags.strict`（P2 §2.1）。
+        let main_sig = if strict {
+            main_sig.as_strict()
+        } else {
+            main_sig
+        };
         let main_id = unit.declare_function(main_sig.clone());
         let mut main_func = IrFunction::new(main_id, main_sig);
 
@@ -107,6 +114,7 @@ impl Compiler {
                         r#async: func.signature.is_async,
                         derived_ctor: func.signature.is_derived_ctor,
                         method: func.signature.is_method,
+                        strict: func.signature.is_strict,
                     },
                     func.signature.source.clone().unwrap_or_default(),
                 )
@@ -218,7 +226,6 @@ impl Compiler {
             all_codes,
             eh_regions,
             unit.templates,
-            strict,
             declared_names,
         );
         // 脚本顶层不可变绑定的名字：`StoreEnv` 靠它拒绝嵌套函数对 `const` 的写入

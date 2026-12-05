@@ -3214,7 +3214,7 @@ impl VM {
                 // ES 12.5.4.1：`[[Delete]]` 答 false 时，**严格模式**抛 TypeError，
                 // sloppy 模式只是求值为 false。以前两种模式都静默返回 false，
                 // `"use strict"; delete Object.freeze(o).x` 因此不抛。
-                if !removed && module.strict {
+                if !removed && self.current_strict() {
                     return Err(RuntimeError::TypeError(format!(
                         "Cannot delete property '{}' of {}",
                         key.display(&self.heap),
@@ -3299,7 +3299,7 @@ impl VM {
                             // creates one, which is what REPL-style sources
                             // without a directive expect today.
                             let key = PropertyKey::intern(&mut self.heap, &name);
-                            if module.strict
+                            if self.current_strict()
                                 && !module.declared_names.contains(&name)
                                 && !self.state.globals.borrow().contains_key(&key)
                             {
@@ -3332,7 +3332,7 @@ impl VM {
                                         // 这一段才能去掉。
                                         let is_var_declaration = value.is_undefined()
                                             && module.declared_names.contains(&name);
-                                        if !is_var_declaration && module.strict {
+                                        if !is_var_declaration && self.current_strict() {
                                             return Err(RuntimeError::TypeError(format!(
                                                 "Cannot assign to read-only property '{name}'"
                                             )));

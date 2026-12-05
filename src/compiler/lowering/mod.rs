@@ -635,6 +635,9 @@ pub struct JSASTLower<'a> {
     /// collect_script_const_names）。define_global 用它决定一次声明写入是
     /// InitLexical（合法）而不是 StoreEnv（运行期会按常量赋值拒绝）。
     script_consts: std::collections::HashSet<String>,
+    /// 当前函数是否严格代码。脚本 lowerer 从顶层 directive 设置，嵌套函数
+    /// 从自身 directive 或本字段继承（strict 是可继承的，P2 §2.1）。
+    strict: bool,
     /// This function's own bindings that a **nested** function captures.
     ///
     /// They stop living in registers and start living in shared cells
@@ -694,6 +697,7 @@ impl<'a> JSASTLower<'a> {
             script_consts: std::collections::HashSet::new(),
             captured_locals: std::collections::HashSet::new(),
             in_param_default: false,
+            strict: false,
             pending_function_source: None,
             source,
         }
@@ -1083,6 +1087,10 @@ impl<'a> JSASTLower<'a> {
 
         // Lower directives (e.g. "use strict", or standalone string literals like "hello";)
         // oxc parses standalone string expression statements as Directive Prologues.
+        self.strict = program
+            .directives
+            .iter()
+            .any(|d| d.expression.value.as_str() == "use strict");
         let mut last_expr: Option<Value> = None;
         for directive in &program.directives {
             let val = self
@@ -4339,7 +4347,16 @@ impl<'a> JSASTLower<'a> {
         } else {
             func_sig
         };
-        let mut func_sig = FuncSignature { source, ..func_sig };
+        let func_strict = self.strict
+            || body
+                .directives
+                .iter()
+                .any(|d| d.expression.value.as_str() == "use strict");
+        let mut func_sig = FuncSignature {
+            source,
+            is_strict: func_strict,
+            ..func_sig
+        };
         if let Some((span, is_method)) = self.pending_function_source.take() {
             let raw = self.source_slice(span.start, span.end);
             let mut text = raw.trim_start();
@@ -4363,6 +4380,7 @@ impl<'a> JSASTLower<'a> {
 
         // Set up arrow function this capture if provided
         func_lower.arrow_this_var = captured_this;
+        func_lower.strict = func_strict;
 
         let entry = func_lower.create_block(name.clone().unwrap_or_else(|| "<fn>".to_string()));
         func_lower.builder.set_entry(entry);

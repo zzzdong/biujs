@@ -57,7 +57,6 @@ fn r2_block_closure_sees_later_write() {
 
 /// R3 — strict 不因模块级 directive 推导，函数内部未解析赋值抛 ReferenceError（P2）。
 #[test]
-#[ignore = "R3: strictness 只有模块级顶层 directive，P2 strict 前端后解除"]
 fn r3_strict_unresolved_assignment_throws_reference_error() {
     assert_eq!(
         eval_string(
