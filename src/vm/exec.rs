@@ -2048,7 +2048,7 @@ impl VM {
             Instr::LoadThis { .. } | Instr::LoadNewTarget { .. } |
               Instr::LoadCurrentFunction { .. } | Instr::MakeFuncObj { .. } |
               Instr::MakeArrowFuncObj { .. } | Instr::MakeCell { .. } | Instr::PopEnvCell { .. } |
-              Instr::ClosureVar { .. } | Instr::CallNative { .. } => self.run_function(inst, module)?,
+              Instr::DeclareGlobalVar { .. } | Instr::ClosureVar { .. } | Instr::CallNative { .. } => self.run_function(inst, module)?,
             Instr::Halt { .. } | Instr::Ret { .. } | Instr::ResumeExc { .. } => self.run_halt(inst, module)?,
         };
         if !handled {
@@ -3320,20 +3320,10 @@ impl VM {
                                 }
                                 Some(descriptor) => {
                                     if !descriptor.writable {
-                                        // ES `CreateGlobalVarBinding` 第 4 步：
-                                        // 名字已经存在时，`var` 声明**不写**。我们
-                                        // 的 IR 把提升写拼成了普通的 `StoreEnv
-                                        // undefined`，所以"给一个已存在的只读全局
-                                        // 写 undefined 且名字是本程序声明的 var"
-                                        // 判成声明而非赋值 —— `var NaN;` 即使在
-                                        // 严格模式也不能抛（ES5 `NaN` 不是关键字）。
-                                        //
-                                        // 待办：真正的区分要在 IR 里加一条
-                                        // `DeclareGlobalVar`（声明 vs 赋值），
-                                        // 这一段才能去掉。
-                                        let is_var_declaration = value.is_undefined()
-                                            && module.declared_names.contains(&name);
-                                        if !is_var_declaration && self.current_strict() {
+                                        // 声明与赋值已在 IR 层分开：hoisted `var`
+                                        // 走 `DeclareGlobalVar`（不覆盖已有只读属性），
+                                        // 到这里的一定是真正的赋值（P2 §2.6）。
+                                        if self.current_strict() {
                                             return Err(RuntimeError::TypeError(format!(
                                                 "Cannot assign to read-only property '{name}'"
                                             )));
@@ -4120,6 +4110,25 @@ impl VM {
                     Constant::String(s) => s.as_str(),
                 };
                 self.state.pop_env_cell(name);
+            }
+            Instr::DeclareGlobalVar { name } => {
+                let name_index = immd(&name, "DeclareGlobalVar name")?;
+                let name = match constant_at(module, name_index, "DeclareGlobalVar name")? {
+                    Constant::String(s) => s.as_str(),
+                };
+                let key = PropertyKey::intern(&mut self.heap, name);
+                // ES `CreateGlobalVarBinding`: 已存在的属性（哪怕是只读的
+                // `NaN` / `undefined`）保持原值，不会被 undefined 覆盖。
+                let mut globals = self.state.globals.borrow_mut();
+                globals.entry(key).or_insert_with(|| {
+                    // ES `CreateGlobalVarBinding`：var 声明创建的属性是
+                    // **不可配置**的（`delete globalThis.x` 是 no-op）。
+                    let mut descriptor = crate::vm::property::PropertyDescriptor::data_descriptor(
+                        Value::Undefined,
+                    );
+                    descriptor.configurable = false;
+                    descriptor
+                });
             }
             Instr::ClosureVar {
                 name,

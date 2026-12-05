@@ -2,8 +2,8 @@
 # 格式：suite<TAB>passed<TAB>skipped<TAB>failed
 # 最近更新：2026-12-05
 # guards: timeout 0 step-limit 0 memory 3 (TEST262_TIMEOUT_MS=15000 TEST262_STEP_LIMIT=0 TEST262_MEMORY_MB=384)
-language/statements/for-of	608	99	44
-language/statements/for-in	72	34	9
+language/statements/for-of	609	99	43
+language/statements/for-in	73	34	8
 language/expressions/assignment	340	116	29
 language/expressions/bitwise-xor	22	8	0
 language/expressions/conditional	18	4	0
@@ -43,7 +43,7 @@ language/expressions/this	2	4	0
 language/expressions/unsigned-right-shift	37	8	0
 language/statements/break	18	2	0
 language/statements/do-while	26	10	0
-language/statements/function	323	126	2
+language/statements/function	324	126	1
 language/statements/switch	53	54	4
 language/statements/while	25	13	0
 language/literals/string	53	20	0

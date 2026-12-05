@@ -1847,14 +1847,16 @@ impl<'a> JSASTLower<'a> {
                     } else {
                         self.builder.assign(dst, value);
                     }
-                    if is_var && self.at_script_var_scope() || !is_var && self.at_script_scope() {
+                    if is_var && self.at_script_var_scope() {
+                        // `var x = value` 的初始化仍是赋值；但 hoisted 声明已由
+                        // `DeclareGlobalVar` 建好，这里不会覆盖只读全局。
+                        self.define_global(&name, value);
+                    } else if !is_var && self.at_script_scope() {
                         self.define_global(&name, value);
                     }
-                } else if (is_var && self.at_script_var_scope())
-                    || (!is_var && self.at_script_scope())
-                {
-                    // `var x;` / `let x;` — publish the (undefined) binding so
-                    // nested reads resolve to undefined instead of ReferenceError.
+                } else if is_var && self.at_script_var_scope() {
+                    // `var x;` 的声明已由 hoist 指令完成，不必再写一次 undefined。
+                } else if !is_var && self.at_script_scope() {
                     self.define_global(&name, Value::Primitive(Primitive::Undefined));
                 } else if cell_backed && !is_var {
                     // `let x;` with no initializer still ends the dead zone.
@@ -1963,7 +1965,11 @@ impl<'a> JSASTLower<'a> {
                 }
                 self.insert_binding(&name, Variable::new(dst));
                 if self.at_script_var_scope() {
-                    self.define_global(&name, Value::Primitive(Primitive::Undefined));
+                    // 声明与赋值分开：提升的 `var` 用专门的指令创建全局属性，
+                    //不再伪装成一次 `StoreEnv undefined`（P2 §2.6）。
+                    let name_const = self.make_name_constant(&name);
+                    self.builder.declare_global_var(name_const);
+                    self.global_names.insert(name.clone());
                 }
             }
         }

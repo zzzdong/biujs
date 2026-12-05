@@ -9,7 +9,7 @@ functions 1:
   fn 0: start=0 end=15 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 7
     1: mov [rbp+0], undefined
-    2: store_env 0, undefined
+    2: declare_global_var 0
     3: load_const [rbp+1], 0
     4: make_regexp [rbp+2], 1, 2
     5: mov [rbp+3], [rbp+2]

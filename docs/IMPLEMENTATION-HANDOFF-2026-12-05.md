@@ -905,6 +905,11 @@ P2 的 R2 也已完成（2026-12-05）：块级被捕获的 `let` 在声明点�
 `PopEnvCell` 回收；函数级 captured local 仍在 prologue 建 cell；`for (let)` 头保持
 每轮 copy 语义（test262 `for/scope-body-lex-open` 钉住）。R2/R3 均已解除 ignore。
 
-P2 剩余（2.2–2.4、2.6）：早期错误遍历、lowering Result 化、ScopeTree/BindingId
-与运行期 Environment、全局/声明迁移。按根因分批实施、逐批验证提交。
+P2 的 2.2/2.3 早期错误补缺与 2.6 已完成（2026-12-05）：for-await 与顶层
+`new.target` 编译期拒绝；新增 `DeclareGlobalVar` 指令，hoisted `var` 创建不可配置
+全局属性且不再覆盖已有只读属性，`StoreEnv` 的 "undefined 猜测声明" 启发式删除。
+全量 17924/10655/419，无回退、改善 3 条。
+
+P2 剩余（2.3 全量、2.4）：lowering 全面 `Result` 化、ScopeTree/BindingId 与
+运行期 Environment。按根因分批实施、逐批验证提交。
 **不要同时修改 Value、FunctionCode 或 NativeSpec。**

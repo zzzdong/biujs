@@ -933,7 +933,8 @@ define_instrs! {
         IterClose { iter: r },
         RequireObjectCoercible { src: r },
         MakeCell { name: n },
-        PopEnvCell { name: n }
+        PopEnvCell { name: n },
+        DeclareGlobalVar { name: n }
     ;
 // ── arity 2 ──
         LoadConst { dst: w, index: n },
@@ -1206,6 +1207,8 @@ pub enum Opcode {
     MakeCell,
     /// pop_env_cell name — retire the innermost cell of `name` at a block exit
     PopEnvCell,
+    /// declare_global_var name — create a hoisted `var` global, no overwrite
+    DeclareGlobalVar,
     /// closure_var name, value, fallback — capture the *cell* named `name` for
     /// the next `Make*FuncObj`. With no cell in scope, `fallback` decides
     /// whether the operand value is copied into a fresh cell (a real local
@@ -1336,6 +1339,7 @@ impl fmt::Display for Opcode {
             Opcode::MakeArrowFuncObj => write!(f, "make_arrow_func_obj"),
             Opcode::MakeCell => write!(f, "make_cell"),
             Opcode::PopEnvCell => write!(f, "pop_env_cell"),
+            Opcode::DeclareGlobalVar => write!(f, "declare_global_var"),
             Opcode::ClosureVar => write!(f, "closure_var"),
             Opcode::Arguments => write!(f, "arguments"),
             Opcode::IterClose => write!(f, "iter_close"),
@@ -1975,8 +1979,9 @@ mod tests {
         // `MakeTemplate`（带标签模板的站点缓存）再 +1；
         // `DefineOwn`（对象字面量的 `CreateDataPropertyOrThrow`）再 +1；
         // `SetFunctionNamePrefixed`（计算键访问器的 `get `/`set ` 前缀）再 +1；
-        // `PopEnvCell`（块退出时回收共享 cell）再 +1。
-        assert_eq!(Instr::ALL.len(), 95, "表里的指令条数");
+        // `PopEnvCell`（块退出时回收共享 cell）再 +1；
+        // `DeclareGlobalVar`（var 声明与赋值分离）再 +1。
+        assert_eq!(Instr::ALL.len(), 96, "表里的指令条数");
         assert_eq!(count_of(Kind::Call), 8, "Call* / New*");
         assert_eq!(count_of(Kind::Jump), 4, "Jump / BrIf / DelayedJump / ResumeExc");
         assert_eq!(count_of(Kind::Return), 2, "Ret / Halt");

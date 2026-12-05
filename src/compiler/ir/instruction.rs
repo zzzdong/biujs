@@ -570,6 +570,11 @@ pub enum Instruction {
     PopEnvCell {
         name: Value,
     },
+    /// DeclareGlobalVar - create a global binding for a hoisted `var` without
+    /// overwriting an existing property (ES `CreateGlobalVarBinding`, P2 §2.6).
+    DeclareGlobalVar {
+        name: Value,
+    },
     /// ClosureVar - Capture the cell named `name` for the next Make*FuncObj.
     ///
     /// `fallback` says what to do when no cell of that name is in scope: with
@@ -806,6 +811,7 @@ impl Instruction {
             } => (vec![], vec![*name, *value]),
             Instruction::MakeCell { name } => (vec![], vec![*name]),
             Instruction::PopEnvCell { name } => (vec![], vec![*name]),
+            Instruction::DeclareGlobalVar { name } => (vec![], vec![*name]),
         }
     }
 }
@@ -1165,6 +1171,7 @@ impl std::fmt::Display for Instruction {
             }
             Instruction::MakeCell { name } => write!(f, "make_cell {name}"),
             Instruction::PopEnvCell { name } => write!(f, "pop_env_cell {name}"),
+            Instruction::DeclareGlobalVar { name } => write!(f, "declare_global_var {name}"),
         }
     }
 }

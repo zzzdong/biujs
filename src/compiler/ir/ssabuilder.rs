@@ -999,6 +999,7 @@ impl<'a> SSABuilder<'a> {
             }
             Instruction::MakeCell { .. } => {}
             Instruction::PopEnvCell { .. } => {}
+            Instruction::DeclareGlobalVar { .. } => {}
         }
     }
 

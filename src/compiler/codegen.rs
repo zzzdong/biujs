@@ -485,6 +485,10 @@ impl Codegen {
                         let name = name.to_operand();
                         self.codes.push(Instr::PopEnvCell { name: name });
                     }
+                    Instruction::DeclareGlobalVar { name } => {
+                        let name = name.to_operand();
+                        self.codes.push(Instr::DeclareGlobalVar { name: name });
+                    }
 
                     // Control Flow Instructions
                     Instruction::Return { value } => {
