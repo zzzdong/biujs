@@ -1,6 +1,6 @@
 //! P1 试点：自建堆 + `Gc<T>` Copy 句柄。
 //!
-//! 本模块是 `docs/PLAN.md` §P1 的**单文件试点**（步骤 0）：先把四处形状钉死 ——
+//! 本模块实现 `docs/GC-DESIGN.md` 描述的分块堆、精确根与非移动 mark-sweep：
 //! `Gc` 的 Copy 语义、分块不移动 arena 的地址稳定性、`Object` 枚举的转发、
 //! 以及"整堆释放" —— 再在步骤 1 里把 `Value::Object` 从
 //! `Gc<Object>` 整体切到这里。
@@ -1008,7 +1008,7 @@ mod tests {
     /// 实测（2026-10-12）：`Value` 16 B（原 24 B，P1 的核心收益）、`Gc` 8 B、
     /// `Object` **624 B**。624 的来源是唯一异常变体 `GeneratorObject` —— 它内联了
     /// `SuspendedFrame`（含 `[Value; 19]` = 304 B），其余变体都在 56–168 B。
-    /// 即"每个 `{}` 都为生成器付账"。见 `docs/REFACTOR-HEAP-GC.md` 阶段 A2。
+    /// 即"每个 `{}` 都为生成器付账"。见 `docs/GC-DESIGN.md` §4.1。
     #[test]
     fn object_size_stays_within_budget() {
         assert_eq!(std::mem::size_of::<Value>(), 16);

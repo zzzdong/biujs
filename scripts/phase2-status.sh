@@ -42,7 +42,7 @@ SNAP="docs/phase2-status.tsv"
                                      # 用例（内存守卫），而它们不是语义回退；384MB 与 2026-10-18
                                      # 基线逐套件一致。代价是同一批问题用例在内存守卫上更宽松，
                                      # 部分会落到 timeout 分类（随机器负载略漂）。见
-                                     # docs/ARCH-REVIEW-2026-10-24.md §1.2。
+                                     # docs/es6-conformance-phase2.md §8。
 # 整轮再套一层硬超时：护栏本身出问题时，至少不让脚本无限等下去。
 : "${TEST262_HARD_TIMEOUT:=1200}"
 export TEST262_TIMEOUT_MS TEST262_STEP_LIMIT TEST262_MEMORY_MB

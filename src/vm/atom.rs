@@ -5,7 +5,7 @@
 //! 属性键以前是 `Rc<String>`：每次 `PropertyKey::from_str("length")` 都要分配一个
 //! `String` + 一个 `Rc`，每次属性查找都要做字符串哈希与字符串比较。这是属性访问
 //! 路径上最大的单项开销（ChakraCore 用 `PropertyRecord` 做同一件事，见
-//! `docs/ARCH-REVIEW-2026-10-24.md` §3.8）。
+//! `docs/ARCH-REFACTOR-2026-12-05.md` §4.6）。
 //!
 //! # 设计
 //!

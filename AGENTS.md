@@ -1,7 +1,7 @@
 # AGENTS.md
 
 给在本仓库工作的 AI 代理（以及新接手的人）的操作手册。项目背景、现状数字、任务计划
-**不在这里复述**，看 `docs/` 下的三份主文档。
+**不在这里复述**，看 `docs/` 下的主文档。
 
 ## 0. 项目一句话
 
@@ -19,9 +19,9 @@
    失败原因，不允许进提交。
 3. **批量改造 + 统一验证**。同类失败通常共享一个根因（同一个 dispatch 缺口、同一处
    `ToPropertyKey`、同一条 prototype 链、同一种 Early Error 漏检）。先按根因聚类、一次
-   改一批，批次结束再用**一次**三级快验 + 全量收口。不要"改一条跑一次全量"（全量约
-   7–8 分钟，跑一次必须换来几十条用例）。批内每改完一个根因至少保证 `cargo build
-   --release` 通过；`cargo test --lib` 可每个根因跑、也可批末跑。
+   改一批，批次结束再用**一次**三级快验 + 全量收口。不要"改一条跑一次全量"，但也不把
+   "必须换来几十条用例"当作准入门槛：只要修复语义、完善 ES6 或改进架构，即使只增加
+   个位数用例也值得实施。批内每改完一个根因至少保证 `cargo build --release` 通过。
 4. **先归因，再动手**。开工前聚合失败原因（`TEST262_FAILURES=100000
    TEST262_SUITES=<suite>`，或全量带 `TEST262_FAILURES` 跑一次落盘），按
    「一个根因 → 多少条用例」排序，优先修影响面最大且架构上正确的那个。没搞清根因就
@@ -33,11 +33,13 @@
 |---|---|---|
 | 1 | `docs/PROJECT.md` | 项目边界、当前数字、怎么跑、必须遵守的纪律 |
 | 2 | `docs/ARCHITECTURE.md` | 当前架构（照实现写）与已知结构性弱点 |
-| 3 | `docs/PLAN.md` | 下一阶段任务与验收标准 |
+| 3 | `docs/ARCH-REFACTOR-2026-12-05.md` | 唯一现行主计划：目标设计、批次与验收 |
+| 4 | `docs/IMPLEMENTATION-HANDOFF-2026-12-05.md` | 逐步实施、验证命令与停止条件 |
+| 5 | `docs/PLAN.md` | 当前批次状态看板 |
 
 test262 口径、入册规则、快照纪律在 `docs/es6-conformance-phase2.md`；
 GC 设计在 `docs/GC-DESIGN.md`。`docs/archive/` 是历史日志，**只用于溯源，不要照着施工**。
-2026-10-24 的全量架构审查与分阶段重构计划在 `docs/ARCH-REVIEW-2026-10-24.md`。
+2026-10-24 的历史审查已归档到 `docs/archive/ARCH-REVIEW-2026-10-24.md`，不再作为施工入口。
 
 ## 3. 常用命令
 
@@ -91,16 +93,18 @@ src/
   main.rs             CLI + REPL
   lib.rs              库入口（Compiler / VM / Value）
   bytecode.rs         指令集与 Module/CodeBlock
-  compiler/           oxc 解析 → 语义 → lowering → IR/CFG → regalloc → codegen
+  compiler/           oxc 解析 → 语义 → lowering → IR/SSA/CFG → frame slots → codegen
   vm/                 寄存器式 VM
-    mod.rs            State / Frame / 值操作 / 大部分运行时语义
-    exec.rs           step + run_instruction 与各 run_<group>
-    gc.rs             Heap + Gc<T> 句柄 + mark-sweep 收集器
-    builtins_dispatch.rs  按名字字符串的内建分派（已知设计债）
+    mod.rs            State / Frame / 环境 / 调用 / 异常 / 生成器
+    exec.rs           安全点 / step / 指令分派 / 调用驱动
+    gc.rs             Heap + Gc<T> + Trace + mark-sweep + Root
+    native.rs         NativeEntry / VmSlot / NativeState
+    native_hosts.rs   需要 VM 的内建宿主实现
     proxy.rs          Proxy 对象与静态 trap
+    atom.rs / shape.rs 属性名驻留与对象形状
     object.rs / value.rs / property.rs / prototype.rs / iterator.rs / trace.rs / utf16.rs
-  builtins/           20 个内建：Array / String / Object / TypedArray / Promise …
-  host/ module/
+  builtins/           内建注册与算法实现
+  host/ module/       宿主与模块边界（尚未完成）
 tests/
   features.rs         聚合 tests/features/*.rs（新增 feature 测试要在它里面登记）
   guards.rs           护栏（timeout / step / memory）
@@ -144,7 +148,7 @@ docs/                  项目文档与基线快照
 5b. **文档里的通过率不手改**。`README.md` / `docs/PROJECT.md` 的数字由
    `scripts/doc-numbers.sh` 从基线快照生成（`phase2-status.sh --update` 会自动调用），
    数字必须带上护栏预算 —— 同一份代码在不同 `TEST262_MEMORY_MB` 下通过数会差几条。
-   `docs/PLAN.md` 里的是历史验收记录，不属于本脚本管辖范围。
+   `docs/PLAN.md` 是当前批次看板，不复制通过率；历史验收数字在 `docs/archive/`。
 6. **结构变化与语义变化不要放在同一个提交里**。拆文件/搬家 = 纯移动，逻辑一行不改，
    每移动一个模块跑一次全量确认零回退。
 7. **改动核心类型不要分批**。`Value` / `Object` / `Frame` 这类类型一次性铺开迁移，
@@ -165,9 +169,9 @@ docs/                  项目文档与基线快照
 - edition **2024**；oxc 0.132；CFG 用 `petgraph`。不要自写 parser。
 - `Object` 是**具体枚举**（不再有 `dyn`）。`Object` 尺寸上限由 `gc.rs` 断言守着，
   大变体必须装箱（例如 `GeneratorObject::suspended`）。
-- 新增内建：在 `src/builtins/mod.rs` 注册；方法分派在
-  `src/vm/builtins_dispatch.rs`（名字字符串 + arity 表 + `__proto__xxx` 前缀约定 +
-  `vm_handled_static` 旁路名单），改动时四处一起看。
+- 新增内建：在 `src/builtins/mod.rs` 注册 `NativeEntry`/`VmSlot`；VM 实现在
+  `src/vm/native_hosts.rs`。调用与构造应使用函数对象 spec，不再新增名字分派、前缀或
+  arity 旁路；legacy 迁移按主计划 P4 收口。
 - 新增字节码指令：`Kind` 分类必须穷尽（`kind()` 没有兜底分支，漏登记即编译错误）；
   `src/bytecode.rs` 有元测试直接读 VM 源码，经 `vm_dispatch_sources()` 枚举文件，
   新增 dispatch 文件要同步登记。
@@ -196,16 +200,12 @@ docs/                  项目文档与基线快照
 | `BIUJS_TEST262_TRACE` | 逐条打印 test262 用例，定位崩溃用 |
 | `BIUJS_TEST_MEMORY_MB` | `tests/guards.rs` 的内存预算 |
 
-## 8. 当前方向（细节与验收看 `docs/PLAN.md`）
+## 8. 当前方向（细节与验收看 `docs/ARCH-REFACTOR-2026-12-05.md`）
 
-- **P0 收尾**：`src/vm/mod.rs` 已从 11269 行拆出 `exec.rs` / `proxy.rs` /
-  `builtins_dispatch.rs`（mod.rs 现约 6.7k 行）；更细的 `frame.rs` / `call.rs` 等切分
-  属可选收尾，纯移动。
-- **P2 收集器**：mark-sweep + ephemeron + 阈值已接在指令边界（`step()` 开头的安全点；
-  `alloc()` 内部绝不触发）。`invoke_boundaries` 非空时跳过收集 —— 原生回调把 `Value`
-  放在 Rust 局部变量里，收集器看不见；先接宿主侧入根（`Scope` / `Roots`）才能撤掉
-  这道闸门。验收是 `BIUJS_GC_STRESS=1` 下 feature 全绿。
-- **P3 语义线**：`DataView` 收尾、`%TypedArray%.prototype` 方法族、UTF-16 存储残留
-  （Rust `String` 装不下孤立代理；彻底修要把 `Value::String` 换成 UTF-16 / WTF-8）。
-- **明确不做 / 后置**：NaN-boxing（纯性能项，依赖堆与句柄）；并行跑 test262
-  （实测更慢且护栏分类漂移）。
+- **P0**：验收链路可信化——官方 harness、suite manifest、逐 test ID 制品。
+- **P1**：Realm 与 GlobalEnv 所有权，删除 prototype TLS。
+- **P2**：strict ES2015 前端、Scope/Binding/Environment。
+- **P3**：统一函数身份与 FunctionCode，补 GC 代次、RootScope、fallible Trace。
+- **P4/P5**：数组单一元素模型、RuntimeOps/NativeSpec、EH/SSA 与字节码 verifier。
+- 不再把继续拆 `vm/mod.rs` 当目标；先拆职责和所有权。
+- **明确不做 / 后置**：NaN-boxing、JIT、分代/并发 GC、并行 test262。

@@ -74,7 +74,7 @@ impl VM {
         // Cheap geometry guard. The stronger `rbp == frames.last().base` is the
         // goal, but it does not hold on the generator suspension paths yet
         // (`handle_throw` / `restore_execution_state` deliberately restore the
-        // pre-suspension snapshot; see `docs/ARCH-REVIEW-2026-10-24.md` §3.6).
+        // pre-suspension snapshot; see `docs/ARCH-REFACTOR-2026-12-05.md` §4.7).
         // This one catches accidental downward rewinds without encoding that
         // known exception.
         #[cfg(debug_assertions)]

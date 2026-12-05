@@ -10,7 +10,7 @@ A JavaScript engine implemented in Rust. Targeted to support **strict mode ES6**
 - `new` operator with constructor calls
 - `this` binding (strict mode only)
 - Prototype chain and method inheritance
-- Closures: a captured binding is a **shared cell**, so `counter()` really counts
+- Closures: function-level `var`/parameter captures use shared cells; block-binding semantics are still being consolidated
 - Tagged templates (`` tag`…` ``) with the per-site frozen template object (so `String.raw` works)
 - let variables, control flow, operators
 - Objects and Arrays with prototype methods
@@ -26,11 +26,12 @@ A JavaScript engine implemented in Rust. Targeted to support **strict mode ES6**
 |---|---|
 | [`docs/PROJECT.md`](docs/PROJECT.md) | 项目说明、当前数字、怎么跑、几条必须知道的纪律 |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 当前架构（照实现写）与已知结构性弱点 |
-| [`docs/PLAN.md`](docs/PLAN.md) | 下一阶段的任务计划与优先级 |
+| [`docs/ARCH-REFACTOR-2026-12-05.md`](docs/ARCH-REFACTOR-2026-12-05.md) | **现行主计划**：目标设计、批次与验收 |
+| [`docs/PLAN.md`](docs/PLAN.md) | 当前批次状态看板 |
 
-test262 口径 / 批次表 / 快照纪律在
+test262 口径与快照纪律在
 [`docs/es6-conformance-phase2.md`](docs/es6-conformance-phase2.md)。
-历史决策与操作日志已归档到 `docs/archive/`（11 份，仅供溯源，不再照着施工）。
+历史决策与操作日志已归档到 `docs/archive/`，仅供溯源，不再照着施工。
 
 ## Conformance
 
@@ -54,9 +55,9 @@ pwsh -File scripts/phase2-status.ps1 -Update   # 刷新基线快照并同步文�
 快验三档：
 
 ```sh
-cargo test --release --lib            # 单元 238
-cargo test --release --test features  # feature 断言 616
-cargo test --release --test guards    # 护栏 7
+cargo test --release --lib
+cargo test --release --test features
+cargo test --release --test guards
 ```
 
 Conformance is tracked against a **pinned** revision of

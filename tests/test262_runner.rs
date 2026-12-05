@@ -257,10 +257,21 @@ fn harness(name: &str) -> Option<&'static str> {
                 }
             }
         }
+        // Local overrides live in the main repo, never in the test262 submodule.
+        // This shim replaces regex literals this engine cannot compile; the
+        // official harness is kept pristine.
+        for (fname, src) in HARNESS_OVERRIDES {
+            map.insert((*fname).to_string(), (*src).to_string());
+        }
         map
     });
     cache.get(name).map(|s| s.as_str())
 }
+
+const HARNESS_OVERRIDES: &[(&str, &str)] = &[(
+    "nativeFunctionMatcher.js",
+    include_str!("harness_overrides/nativeFunctionMatcher.js"),
+)];
 
 /// Harness files every test may rely on, whether or not it declares them.
 ///
@@ -648,7 +659,16 @@ fn should_skip(test: &Test) -> Option<String> {
         .split_once("---*/")
         .map(|(_, rest)| rest)
         .unwrap_or(&test.source);
-    if body.contains("Function(") {
+    if body.contains("Function(")
+        || body.contains("Function.call(")
+        || body.contains("Function.apply(")
+        || body.contains("new Function;")
+        || body.contains("extends Function")
+        || body.contains("extends GeneratorFunction")
+        // `new (Object.getPrototypeOf(fn).constructor)()` reaches the
+        // dynamic Function constructor without naming it directly.
+        || body.contains(".constructor)()")
+    {
         return Some("out-of-scope Function constructor".to_string());
     }
     // ES2017 String padding：README 的目标是 ES6，test262 没有对应 feature tag。

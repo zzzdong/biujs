@@ -1,4 +1,8 @@
-# 堆与句柄重构执行计划
+# 堆与句柄重构执行计划（历史归档）
+
+> **已归档，不再作为施工入口。** 本文保留 P1/P2 堆与 GC 的实施步骤和当时验收记录。
+> 当前 GC 设计见 [`../GC-DESIGN.md`](../GC-DESIGN.md)，后续改造见
+> [`../ARCH-REFACTOR-2026-12-05.md`](../ARCH-REFACTOR-2026-12-05.md)。
 
 配套设计文档：`docs/GC-DESIGN.md`。本文件只写**执行步骤、每步验收、回退方案**。
 原方案在 `.trae/documents/P1-heap-gc-handles.md`（保留溯源，**已按评审结论修订**）。
