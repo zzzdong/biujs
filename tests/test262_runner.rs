@@ -43,6 +43,16 @@
 //!
 //! `TEST262_TIMINGS=1` prints the slowest tests, which is how a sane default for
 //! the clock guard gets chosen instead of guessed.
+//!
+//! ## Panic / abort policy (P0 §0.7)
+//!
+//! The shipped library is built with `panic = "abort"` (`[profile.release]`),
+//! so `catch_unwind` **cannot** contain a panic raised inside the engine: it
+//! aborts the whole shard. The runner therefore treats a process abort as a
+//! first-class outcome: per-test results are appended to
+//! `TEST262_ARTIFACT_PATH` after every suite, and the shard scripts treat a
+//! missing `TOTAL` summary as a hard failure. `catch_unwind` below only
+//! protects runner-local panics and is not a claim of engine isolation.
 
 use biujs::{CompileError, Compiler, RuntimeError, VM, Value};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -52,6 +62,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use test262_harness::{Flag, Harness, Phase, Test};
+
+#[path = "test262_manifest.rs"]
+mod manifest;
 
 // ─────────────────────────────────────────────────────────
 // Memory guard
@@ -257,21 +270,10 @@ fn harness(name: &str) -> Option<&'static str> {
                 }
             }
         }
-        // Local overrides live in the main repo, never in the test262 submodule.
-        // This shim replaces regex literals this engine cannot compile; the
-        // official harness is kept pristine.
-        for (fname, src) in HARNESS_OVERRIDES {
-            map.insert((*fname).to_string(), (*src).to_string());
-        }
         map
     });
     cache.get(name).map(|s| s.as_str())
 }
-
-const HARNESS_OVERRIDES: &[(&str, &str)] = &[(
-    "nativeFunctionMatcher.js",
-    include_str!("harness_overrides/nativeFunctionMatcher.js"),
-)];
 
 /// Harness files every test may rely on, whether or not it declares them.
 ///
@@ -565,6 +567,67 @@ fn is_unsupported(feature: &str) -> bool {
         .any(|f| feature.starts_with(f) || feature.contains(f))
 }
 
+/// The manifest is the single source of truth for suite scope (P0 §0.3).
+#[test]
+fn manifest_is_consistent() {
+    use std::collections::HashSet;
+    fn has_js_recursive(path: &std::path::Path) -> bool {
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if has_js_recursive(&p) {
+                    return true;
+                }
+            } else if p.extension().is_some_and(|x| x == "js") {
+                return true;
+            }
+        }
+        false
+    }
+
+    let mut seen = HashSet::new();
+    let mut problems = Vec::new();
+    for entry in manifest::MANIFEST {
+        if !seen.insert(entry.suite) {
+            problems.push(format!("duplicate suite: {}", entry.suite));
+        }
+        if entry.reason.is_empty() {
+            problems.push(format!("missing decision reason: {}", entry.suite));
+        }
+        if entry.decision == manifest::Decision::Include {
+            let path = test262_root().join(entry.suite);
+            if !path.is_dir() {
+                problems.push(format!("missing directory: {}", entry.suite));
+            } else if !has_js_recursive(&path) {
+                problems.push(format!("empty suite: {}", entry.suite));
+            }
+        }
+    }
+    let included = manifest::included();
+    // 父套件递归遍历子目录：同时登记会让同一 test ID 被计数两次。
+    for parent in &included {
+        for child in &included {
+            if parent != child && child.starts_with(&format!("{parent}/")) {
+                problems.push(format!(
+                    "nested suites double-count tests: {parent} contains {child}"
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "manifest problems: {problems:#?}");
+    assert_eq!(
+        included.len(),
+        manifest::MANIFEST
+            .iter()
+            .filter(|e| e.decision == manifest::Decision::Include)
+            .count()
+    );
+    assert!(!included.is_empty());
+}
+
 /// Guard for the scope table itself.
 ///
 /// The match is deliberately loose (`starts_with` **or** `contains`), which
@@ -853,11 +916,56 @@ fn run_test(test: &Test) -> Result<(), String> {
 // Suite driver
 // ─────────────────────────────────────────────────────────
 
+/// Machine-readable per-test result (P0 §0.5).
+struct TestOutcome {
+    test_id: String,
+    suite: String,
+    outcome: &'static str,
+    reason: String,
+    guard: Option<&'static str>,
+    elapsed_ms: u64,
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+impl TestOutcome {
+    fn to_json(&self) -> String {
+        format!(
+            "{{\"test_id\":{},\"suite\":{},\"outcome\":{},\"reason\":{},\"guard\":{},\"elapsed_ms\":{}}}",
+            json_string(&self.test_id),
+            json_string(&self.suite),
+            json_string(self.outcome),
+            json_string(&self.reason),
+            self.guard
+                .map(json_string)
+                .unwrap_or_else(|| "null".to_string()),
+            self.elapsed_ms
+        )
+    }
+}
+
 struct SuiteResult {
     total: u32,
     passed: u32,
     skipped: u32,
     failures: Vec<(String, String)>,
+    outcomes: Vec<TestOutcome>,
     /// Per-test wall-clock time, kept only when `TEST262_TIMINGS` is set.
     timings: Vec<(Duration, String)>,
 }
@@ -880,40 +988,51 @@ fn guard_kind(reason: &str) -> Option<&'static str> {
     }
 }
 
-fn run_suite(subdir: &str) -> SuiteResult {
+fn run_suite(subdir: &str) -> Result<SuiteResult, String> {
     let collect_timings = std::env::var("TEST262_TIMINGS").is_ok();
     let mut result = SuiteResult {
         total: 0,
         passed: 0,
         skipped: 0,
         failures: Vec::new(),
+        outcomes: Vec::new(),
         timings: Vec::new(),
     };
 
     let path = test262_root().join(subdir);
     if !path.exists() {
-        return result;
+        return Err(format!("suite directory missing: {}", path.display()));
     }
 
-    let harness = match Harness::new(&path) {
-        Ok(h) => h,
-        Err(e) => {
-            result
-                .failures
-                .push((subdir.to_string(), format!("harness error: {e}")));
-            return result;
-        }
-    };
+    let harness = Harness::new(&path)
+        .map_err(|e| format!("harness error: {e}"))?;
 
     for test_result in harness {
-        let test = match test_result {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
+        let test = test_result.map_err(|e| format!("walkdir error: {e}"))?;
         result.total += 1;
 
-        if let Some(_reason) = should_skip(&test) {
+        // Stable, OS-independent test ID relative to the test262 `test/` root.
+        let raw_id = test
+            .desc
+            .id
+            .clone()
+            .unwrap_or_else(|| test.path.to_string_lossy().into_owned());
+        let normalized = raw_id.replace('\\', "/");
+        let id = normalized
+            .find("tests/test262/test/")
+            .map(|pos| normalized[pos + "tests/test262/test/".len()..].to_string())
+            .unwrap_or(normalized);
+
+        if let Some(reason) = should_skip(&test) {
             result.skipped += 1;
+            result.outcomes.push(TestOutcome {
+                test_id: id,
+                suite: subdir.to_string(),
+                outcome: "skipped",
+                reason,
+                guard: None,
+                elapsed_ms: 0,
+            });
             continue;
         }
 
@@ -924,18 +1043,10 @@ fn run_suite(subdir: &str) -> SuiteResult {
             println!("[run] {}", test.path.display());
         }
 
-        let id = test
-            .desc
-            .id
-            .clone()
-            .unwrap_or_else(|| test.path.display().to_string())
-            .replace(
-                &format!("{}/", env!("CARGO_MANIFEST_DIR")),
-                "",
-            );
-
-        // An engine bug may panic (index out of bounds, unwrap, …). Catch it so
-        // one broken test cannot abort the whole conformance run.
+        // Catches runner-local panics only. The engine library is built with
+        // `panic = "abort"`; a panic raised inside it aborts the shard, and
+        // the incremental artifact plus the shard script's missing-TOTAL
+        // check are the containment strategy (P0 §0.7).
         let started = Instant::now();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_test(&test)))
             .unwrap_or_else(|payload| {
@@ -946,8 +1057,8 @@ fn run_suite(subdir: &str) -> SuiteResult {
                     .unwrap_or_else(|| "panic".to_string());
                 Err(format!("engine panic: {msg}"))
             });
+        let elapsed = started.elapsed();
         if collect_timings {
-            let elapsed = started.elapsed();
             // Flag the guard hits in the timing list too: "slow *and* caught by
             // the clock" is the combination worth looking at first.
             let label = match guard_kind(outcome.as_ref().err().map_or("", |e| e.as_str())) {
@@ -958,152 +1069,57 @@ fn run_suite(subdir: &str) -> SuiteResult {
         }
 
         match outcome {
-            Ok(()) => result.passed += 1,
-            Err(reason) => result.failures.push((id, reason)),
+            Ok(()) => {
+                result.passed += 1;
+                result.outcomes.push(TestOutcome {
+                    test_id: id,
+                    suite: subdir.to_string(),
+                    outcome: "passed",
+                    reason: String::new(),
+                    guard: None,
+                    elapsed_ms: elapsed.as_millis() as u64,
+                });
+            }
+            Err(reason) => {
+                let guard = guard_kind(&reason);
+                result.failures.push((id.clone(), reason.clone()));
+                result.outcomes.push(TestOutcome {
+                    test_id: id,
+                    suite: subdir.to_string(),
+                    outcome: "failed",
+                    reason,
+                    guard,
+                    elapsed_ms: elapsed.as_millis() as u64,
+                });
+            }
         }
     }
 
-    result
+    if result.total == 0 {
+        return Err(format!("suite has no tests: {subdir}"));
+    }
+
+    // Append after each suite so a later abort cannot lose earlier results.
+    if let Ok(path) = std::env::var("TEST262_ARTIFACT_PATH") {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| format!("cannot open artifact {path}: {e}"))?;
+        for outcome in &result.outcomes {
+            writeln!(file, "{}", outcome.to_json())
+                .map_err(|e| format!("cannot write artifact {path}: {e}"))?;
+        }
+    }
+
+    Ok(result)
 }
 
-/// Every test262 subdirectory relevant to biujs's supported feature set.
-const SUITES: &[&str] = &[
-    "language/statements/for-of",
-    "language/statements/generators",
-    "language/expressions/generators",
-    "language/expressions/yield",
-    "language/statements/for-in",
-    "language/destructuring",
-    "language/expressions/assignment/destructuring",
-    // The rest-parameter tests live in `language/rest-parameters`; the old entry
-    // named a directory that does not exist, so the suite silently reported
-    // 0/0/0 — a coverage hole that was invisible because a missing directory is
-    // not an error.
-    "language/rest-parameters",
-    "built-ins/Array/prototype/Symbol.iterator",
-    "built-ins/String/prototype/Symbol.iterator",
-    // ── Expressions: operators ──
-    "language/expressions/addition",
-    "language/expressions/assignment",
-    "language/expressions/bitwise-and",
-    "language/expressions/bitwise-not",
-    "language/expressions/bitwise-or",
-    "language/expressions/bitwise-xor",
-    "language/expressions/call",
-    "language/expressions/class",
-    // `language/expressions/exponentiation`（`**`，ES2016）与
-    // `language/expressions/coalesce`（`??`，ES2020）是范围外的**语法**，所以
-    // 整个套件不在分母里 —— 不靠 feature 标签留一个 0/0/0 的空壳（§1：范围由
-    // ES2015 决定，不由实现决定）。
-    "language/expressions/comma",
-    "language/expressions/complement",
-    "language/expressions/conditional",
-    "language/expressions/delete",
-    "language/expressions/division",
-    "language/expressions/does-not-equals",
-    "language/expressions/equals",
-    "language/expressions/function",
-    "language/expressions/greater-than",
-    "language/expressions/greater-than-or-equal",
-    "language/expressions/grouping",
-    "language/expressions/in",
-    "language/expressions/instanceof",
-    "language/expressions/left-shift",
-    "language/expressions/less-than",
-    "language/expressions/less-than-or-equal",
-    "language/expressions/logical-and",
-    "language/expressions/logical-not",
-    "language/expressions/logical-or",
-    "language/expressions/member",
-    "language/expressions/modulus",
-    "language/expressions/multiplication",
-    "language/expressions/new",
-    "language/expressions/new.target",
-    "language/expressions/object",
-    "language/expressions/postfix-decrement",
-    "language/expressions/postfix-increment",
-    "language/expressions/prefix-decrement",
-    "language/expressions/prefix-increment",
-    "language/expressions/property-accessors",
-    "language/expressions/right-shift",
-    "language/expressions/strict-does-not-equals",
-    "language/expressions/strict-equals",
-    "language/expressions/subtraction",
-    // `tag`…`` and the plain template literal: the tagged form is a call through
-    // `GetTemplateObject`, so its suite is enrolled with the lowering that made
-    // it compile at all (it used to reach the catch-all and become `null`).
-    "language/expressions/tagged-template",
-    "language/expressions/template-literal",
-    "language/expressions/this",
-    "language/expressions/typeof",
-    "language/expressions/unary-minus",
-    "language/expressions/unary-plus",
-    "language/expressions/unsigned-right-shift",
-    "language/expressions/void",
-    "language/expressions/arrow-function",
-    // ── Statements ──
-    "language/statements/block",
-    "language/statements/break",
-    "language/statements/class",
-    "language/statements/const",
-    "language/statements/continue",
-    "language/statements/do-while",
-    "language/statements/empty",
-    "language/statements/expression",
-    "language/statements/for",
-    "language/statements/function",
-    "language/statements/if",
-    "language/statements/let",
-    "language/statements/return",
-    "language/statements/switch",
-    "language/statements/throw",
-    "language/statements/try",
-    "language/statements/variable",
-    "language/statements/while",
-    // ── Literals ──
-    "language/literals/boolean",
-    "language/literals/null",
-    "language/literals/numeric",
-    "language/literals/string",
-    // ── Other language areas ──
-    "language/computed-property-names",
-    "language/identifiers",
-    "language/types",
-    // ── Built-ins ──
-    "built-ins/Array",
-    "built-ins/Boolean",
-    "built-ins/Error",
-    "built-ins/Function",
-    "built-ins/JSON",
-    // `built-ins/Map` and `built-ins/Set` are in the denominator from B2a/B2b
-    // on (§2.2: implementing a feature and enrolling its suite happen in the
-    // same batch).
-    "built-ins/Map",
-    "built-ins/Set",
-    "built-ins/WeakMap",
-    "built-ins/WeakSet",
-    // `built-ins/TypedArray` 入分母（2026-10-13）：视图类型与上面那批方法已实现，
-    // 同时把 `TypedArray` 从 `IN_SCOPE_PENDING` 里摘掉 —— 两步必须一起做，否则
-    // 套件虽然登记了、用例仍被 feature 标签跳过，数字纹丝不动（§2.2）。
-    // 入池后会出现一批失败，是"之前看不见的债"变成看得见的债，属预期。
-    // `built-ins/DataView` / `built-ins/ArrayBuffer` 暂不入池：前者 40%，缺的
-    // 是可分离缓冲区语义，先补完再说。
-    "built-ins/TypedArray",
-    "built-ins/Math",
-    "built-ins/NativeErrors",
-    "built-ins/Number",
-    "built-ins/Object",
-    "built-ins/Promise",
-    // `built-ins/Reflect` joins the denominator with the feature: B44 delivered
-    // the object, B46 finished it (receiver semantics, `new.target`, the arity
-    // table) and enrolled it (§2.2 — all three in the same batch).
-    "built-ins/Reflect",
-    // `built-ins/Proxy` joins the denominator with the feature itself (B45,
-    // §2.2): implementing without enrolling leaves the progress uncounted.
-    "built-ins/Proxy",
-    "built-ins/String",
-    "built-ins/Symbol",
-];
+/// Suite list derived from the manifest — the only source of truth for scope.
+fn suites() -> Vec<&'static str> {
+    manifest::included()
+}
 
 /// The submodule must stay at the revision the baselines were measured on.
 ///
@@ -1151,6 +1167,75 @@ fn test262_report() {
     }
 }
 
+/// FNV-1a — stable hash for run manifests without adding a dependency.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+fn harness_dir_hash() -> String {
+    let mut files = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(test262_harness_root()) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() && p.extension().is_some_and(|x| x == "js") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for p in files {
+        h = fnv1a(p.to_string_lossy().as_bytes());
+        if let Ok(src) = std::fs::read(&p) {
+            h = fnv1a(&src);
+        }
+    }
+    format!("{h:016x}")
+}
+
+/// Write the run manifest (P0 §0.5) when the caller opted in via env var.
+fn write_run_manifest(suite_count: usize, test_count: u32) {
+    let Ok(path) = std::env::var("TEST262_RUN_MANIFEST_PATH") else {
+        return;
+    };
+    let engine_commit = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let runner_src = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/test262_runner.rs"
+    ))
+    .map(|b| format!("{:016x}", fnv1a(&b)))
+    .unwrap_or_else(|_| "unknown".to_string());
+    let guard_config = format!(
+        "timeout={} step-limit={} memory={}",
+        std::env::var("TEST262_TIMEOUT_MS").unwrap_or_else(|_| "10000".to_string()),
+        std::env::var("TEST262_STEP_LIMIT").unwrap_or_else(|_| "0".to_string()),
+        std::env::var("TEST262_MEMORY_MB").unwrap_or_else(|_| "384".to_string())
+    );
+    let line = format!(
+        "{{\"engine_commit\":{},\"runner_hash\":{},\"test262_revision\":{},\"harness_hash\":{},\"guard_config\":{},\"suite_count\":{},\"test_count\":{}}}\n",
+        json_string(&engine_commit),
+        json_string(&runner_src),
+        json_string(&test262_revision().unwrap_or_else(|| "unknown".to_string())),
+        json_string(&harness_dir_hash()),
+        json_string(&guard_config),
+        suite_count,
+        test_count,
+    );
+    std::fs::write(&path, line)
+        .unwrap_or_else(|e| panic!("cannot write run manifest {path}: {e}"));
+}
+
 fn test262_report_inner() {
     if !has_tests() {
         eprintln!(
@@ -1160,6 +1245,12 @@ fn test262_report_inner() {
         return;
     }
 
+    // A shard starts with a fresh artifact file; each suite appends to it.
+    if let Ok(path) = std::env::var("TEST262_ARTIFACT_PATH") {
+        std::fs::File::create(&path)
+            .unwrap_or_else(|e| panic!("cannot create artifact {path}: {e}"));
+    }
+
     let filter = std::env::var("TEST262_SUITES").unwrap_or_default();
     let filters: Vec<&str> = filter
         .split(',')
@@ -1167,8 +1258,24 @@ fn test262_report_inner() {
         .filter(|s| !s.is_empty())
         .collect();
 
+    let suite_list = suites();
+
+    // An unknown filter must be a hard error, not a silent 0/0/0 "100% pass".
+    if !filters.is_empty() {
+        let unmatched: Vec<&str> = filters
+            .iter()
+            .copied()
+            .filter(|f| !suite_list.iter().any(|s| s.contains(f)))
+            .collect();
+        assert!(
+            unmatched.is_empty(),
+            "unknown TEST262_SUITES filter(s): {unmatched:?}; known suites: {suite_list:?}"
+        );
+    }
+
     // Optional sharding: `TEST262_CHUNKS=3 TEST262_CHUNK_INDEX=1` runs every
-    // suite whose position in `SUITES` satisfies `position % chunks == index`.
+    // suite whose position in the manifest-derived suite list satisfies
+    // `position % chunks == index`.
     //
     // Each shard is its own process, so its peak memory is released when it
     // exits. The whole list in one address space is what the OOM killer used to
@@ -1194,15 +1301,17 @@ fn test262_report_inner() {
     let mut guards: HashMap<&'static str, u32> = HashMap::new();
     let mut slowest: Vec<(Duration, String)> = Vec::new();
     let suite_clock = Instant::now();
+    let mut suites_run = 0usize;
 
-    for (position, suite) in SUITES.iter().enumerate() {
+    for (position, suite) in suite_list.iter().enumerate() {
         if !filters.is_empty() && !filters.iter().any(|f| suite.contains(f)) {
             continue;
         }
         if chunks > 1 && position % chunks != chunk_index {
             continue;
         }
-        let r = run_suite(suite);
+        suites_run += 1;
+        let r = run_suite(suite).unwrap_or_else(|e| panic!("suite {suite}: {e}"));
         total += r.total;
         passed += r.passed;
         skipped += r.skipped;
@@ -1305,4 +1414,6 @@ fn test262_report_inner() {
         }
     }
     println!("=================================================");
+
+    write_run_manifest(suites_run, total);
 }

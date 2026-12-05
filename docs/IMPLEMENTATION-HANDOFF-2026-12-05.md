@@ -895,14 +895,8 @@ timeout / step-limit / memory：
 
 ## 15. 当前执行者的第一个任务
 
-只做以下事项，不进入引擎改造：
+P0 已于 2026-12-05 完成（见 `PLAN.md`）：官方 harness 恢复、ES2015 suite manifest、
+逐 test ID 制品与比较器、R1–R7 回归均已落地；全量 17920/10655/423，无逐 ID 回退。
 
-1. 检查 `git status --short`。
-2. 审查 `tests/test262_runner.rs` 与 `tests/harness_overrides/` 的现有改动。
-3. 按 P0 步骤 0.1–0.9 实施验收链路。
-4. 把 R1–R7 写为回归测试，记录当前失败。
-5. 运行 P0 验收。
-6. 更新 `PLAN.md`。
-7. 提交 P0 报告，等待进入 P1。
-
-**不要同时修改 Realm、Binding、Value 或 NativeEntry。一次只做 P0。**
+下一批次从 **P1** 开始，按本手册 §5 的 1.1–1.8 逐步执行，一次只做 P1。
+**不要同时修改 Binding、Value、FunctionCode 或 NativeEntry。**

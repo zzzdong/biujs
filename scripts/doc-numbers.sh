@@ -46,7 +46,7 @@ rewrite() {
     ' "$file"
 }
 
-for file in README.md docs/PROJECT.md; do
+for file in README.md docs/PROJECT.md docs/es6-conformance-phase2.md; do
     rewrite "$file"
     echo "  已更新 $file"
 done

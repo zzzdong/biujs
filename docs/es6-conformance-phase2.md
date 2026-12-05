@@ -25,7 +25,7 @@ README 与 PROJECT 的通过率由 `scripts/doc-numbers.sh` 生成，不手改�
 
 当前快照：
 
-<!-- doc-numbers -->**95.42%**（17693 / 执行 18543；跳过 10470；2026-11-19 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
+<!-- doc-numbers -->**97.69%**（17920 / 执行 18343；跳过 10655；2026-12-05 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
 
 > 快照是最近记录基线，不代表每个新提交都已实测。P0 将引入逐 test ID 制品，补足当前
 > 聚合快照无法发现状态互换的缺口。
@@ -46,8 +46,9 @@ README 与 PROJECT 的通过率由 `scripts/doc-numbers.sh` 生成，不手改�
 
 ## 4. 套件治理
 
-`tests/test262_runner.rs::SUITES` 是当前执行集合。P0 将建立显式 ES2015 manifest，逐项
-记录纳入/排除理由。
+`tests/test262_manifest.rs` 是唯一 suite 清单，`tests/test262_runner.rs` 从它派生执行集合。
+每条记录纳入/排除理由；重复、缺失目录、空套件、父子重叠（会让同一 test ID 计数两次）
+均由 `manifest_is_consistent` 硬失败。
 
 以下情况必须硬失败，不得静默返回空结果：
 
@@ -63,8 +64,8 @@ README 与 PROJECT 的通过率由 `scripts/doc-numbers.sh` 生成，不手改�
 - 优先使用 test262 官方 harness；
 - 不替换官方断言逻辑来提高通过率；
 - 引擎缺少能力时按 test ID 显式 skip，并记录原因；
-- `tests/harness_overrides/` 中的本地替代必须有充分理由，不得削弱断言；
-- 当前 `nativeFunctionMatcher.js` 的 ASCII 替代需要在 P0 复核，官方 Unicode 断言应恢复。
+- P0 已删除 `nativeFunctionMatcher.js` 的 ASCII 替代，官方 harness 生效；官方 harness
+  可被引擎直接编译，无需按 test ID skip。
 
 ## 6. 运行方式
 
@@ -98,8 +99,10 @@ pin 固定在 `tests/test262.pin`。升 pin 必须同批重跑全量、更新快
 比较必须在相同预算下进行。任何通过数变化都要同时检查护栏分类，不能把 timeout/memory
 误判成语义回退或修复。
 
-release 是 `panic=abort`，不能把 `catch_unwind` 当作分片隔离。runner 必须能识别进程中止，
-并保留已完成结果或明确失败。
+release 是 `panic=abort`，`catch_unwind` 不能隔离引擎内部的 panic（它只会让整个分片
+abort）。runner 的策略是**按进程中止设计**（P0 §0.7）：每条用例结果在每个 suite 结束后
+增量写入 `TEST262_ARTIFACT_PATH`，分片脚本把"没有 `TOTAL` 摘要"当作硬失败；`catch_unwind`
+仅保护 runner 自身的 panic，不声称能隔离引擎崩溃。
 
 ## 8. 回退判据
 
@@ -112,8 +115,9 @@ release 是 `panic=abort`，不能把 `catch_unwind` 当作分片隔离。runner
 - 范围收缩；
 - 逐 test ID 状态迁移。
 
-当前脚本按套件失败数比较；P0 后升级为按 test ID 比较。禁止一个失败变通过与一个通过变
-失败互相抵消后仍判为无回退。
+P0 已落地按 test ID 比较：runner 输出 JSON Lines 制品（`TEST262_ARTIFACT_PATH`），
+`docs/test262-baseline.jsonl` 是基线，`scripts/compare-test262.py` 判断状态迁移。
+禁止一个失败变通过与一个通过变失败互相抵消后仍判为无回退；`--self-test` 钉住该规则。
 
 ## 9. 与架构改造的关系
 

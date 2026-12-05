@@ -15,9 +15,10 @@
 
 本文是唯一现行主计划；批次完成情况同步维护在 [`PLAN.md`](PLAN.md)。
 
-- P0–P6 均未完成；
-- `b332a07` 已提交 test262 strict scope 收口，但逐 test ID 制品、suite manifest 和
-  harness 复核尚未完成；
+- P0 已完成（2026-12-05）：官方 harness 恢复、ES2015 suite manifest、逐 test ID 制品与
+  比较器、R1–R7 回归均已落地；P1–P6 未完成；
+- `b332a07` 已提交 test262 strict scope 收口；P0 在其上补齐了制品、manifest 与 harness
+  复核，并消除了 3 对父子套件的重复计数（15 个重复 test ID）；
 - 文档整理后，旧 `PLAN.md`、`REFACTOR-HEAP-GC.md`、2026-10-24 审查和第二阶段一致性
   日志均已移入 `docs/archive/`，不再作为施工入口。
 

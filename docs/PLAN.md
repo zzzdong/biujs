@@ -9,7 +9,7 @@
 
 | 批次 | 主题 | 状态 | 主要验收 |
 |---|---|---|---|
-| P0 | 验收基线可信化 | 待开始 | 官方 harness、suite manifest、逐 test ID 制品、R1–R7 |
+| P0 | 验收基线可信化 | 已完成（2026-12-05） | 官方 harness、suite manifest、逐 test ID 制品与比较器、R1–R7；全量 17920/10655/423，无逐 ID 回退 |
 | P1 | Realm 与全局环境 | 待开始 | 删除 TLS、跨 VM 隔离、全局 accessor/完整性 |
 | P2 | Strict frontend 与 Binding | 待开始 | strict 前端、Scope/BindingId、块级闭包 |
 | P3 | 函数身份、FunctionCode、GC | 待开始 | 删除裸函数 ID、局部 pc、根/代次 |
@@ -19,9 +19,9 @@
 
 ## 下一步
 
-1. 单独收口工作区中的 test262 runner/harness 改动，不与引擎改造混合。
-2. 实施 P0，使全量结果能按 test ID 判断回退。
-3. P0 验收后进入 P1，先消除 Realm/TLS 的跨堆 `Gc` 风险。
+1. P0 已完成：工作区原本无未提交改动；harness override 已删除、官方 harness 生效。
+2. 进入 P1，先消除 Realm/TLS 的跨堆 `Gc` 风险（R6/R7、双 VM 测试）。
+3. 每批继续以 `docs/test262-baseline.jsonl` 为逐 test ID 基线，`compare-test262.py` 判回退。
 
 ## 每批验收
 

@@ -16,6 +16,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 SNAP="docs/phase2-status.tsv"
+# P0 §0.5/§0.6：逐 test ID 制品与基线（聚合快照无法发现状态互换）。
+BASELINE_ARTIFACT="docs/test262-baseline.jsonl"
 # §6.5：全量回归一律带内存上限（OS 侧的硬兜底）。
 # 逐用例泄漏已修（B37）—— `VM::run` 现在重置了一次运行触及的**全部**状态
 # （迭代器/生成器注册表、委托栈、前导标志），并且 realm 的 `Rc` 环会在 `run` 与析构时被断开，
@@ -114,6 +116,7 @@ echo "   护栏：单例 ${TEST262_TIMEOUT_MS}ms / ${TEST262_STEP_LIMIT:-默认}
 
 CHUNK_FILES=""
 RUN_STATUS=0
+REGRESSED=0
 INDEX=0
 # 并行跑各片（并发度 `TEST262_JOBS`，默认核数）。
 #
@@ -154,6 +157,8 @@ while [ "$INDEX" -lt "$TEST262_CHUNKS" ]; do
   ( ulimit -v "$MEM_LIMIT_KB"
     timeout --signal=TERM "$TEST262_HARD_TIMEOUT" \
       env TEST262_FAILURES=0 TEST262_CHUNKS="$TEST262_CHUNKS" TEST262_CHUNK_INDEX="$INDEX" \
+        TEST262_ARTIFACT_PATH="$TMP/artifact-$INDEX.jsonl" \
+        TEST262_RUN_MANIFEST_PATH="$TMP/manifest-$INDEX.json" \
         "$RUNNER_BIN" --nocapture
     # 后台作业的退出码只能这样回收：`wait` 拿到的是汇总值。
     echo $? > "$OUT.status" ) > "$OUT" 2>&1 &
@@ -181,9 +186,14 @@ while [ "$INDEX" -lt "$TEST262_CHUNKS" ]; do
     tail -20 "$OUT" >&2
     exit 1
   fi
+  if [ ! -s "$TMP/artifact-$INDEX.jsonl" ]; then
+    echo "第 $INDEX 片没有生成逐 test ID 制品 —— 不能判定无回退。" >&2
+    REGRESSED=1
+  fi
   if [ "$STATUS" != "0" ]; then
     echo "第 $INDEX 片的 test262_runner 退出码 $STATUS，但摘要已生成 —— 请检查是否有套件报告失败以外的异常。" >&2
     RUN_STATUS="$STATUS"
+    REGRESSED=1
   fi
   INDEX=$((INDEX + 1))
 done
@@ -222,6 +232,27 @@ echo "  pass rate over executed tests: ${RATE}% (${PASSED} / ${EXECUTED})"
 printf '  guards: timeout %s, step-limit %s, memory %s   (TEST262_TIMEOUT_MS / TEST262_STEP_LIMIT / TEST262_MEMORY_MB, 0 = off)\n' \
   "$GUARD_TIMEOUT" "$GUARD_STEP" "$GUARD_MEMORY"
 echo "  执行 $EXECUTED = 通过 $PASSED + 失败 $FAILED；跳过 $SKIPPED"
+
+# ── 5b. 按 test ID 比较（P0 §0.6）─────────────────────────────────────────
+ALL_ARTIFACT="$TMP/all-artifacts.jsonl"
+: > "$ALL_ARTIFACT"
+for INDEX in $(seq 0 $((TEST262_CHUNKS - 1))); do
+  [ -s "$TMP/artifact-$INDEX.jsonl" ] && cat "$TMP/artifact-$INDEX.jsonl" >> "$ALL_ARTIFACT"
+done
+echo
+echo "== 逐 test ID 比较（$BASELINE_ARTIFACT）=="
+if [ -f "$BASELINE_ARTIFACT" ]; then
+  python scripts/compare-test262.py "$BASELINE_ARTIFACT" "$ALL_ARTIFACT"
+  cmp_code=$?
+  if [ "$cmp_code" -eq 1 ]; then
+    REGRESSED=1
+  elif [ "$cmp_code" -ne 0 ]; then
+    echo "  比较器未能完成（退出码 $cmp_code）。" >&2
+    REGRESSED=1
+  fi
+else
+  echo "  基线 $BASELINE_ARTIFACT 不存在 —— 本次只做聚合比较；用 --update 建立基线。"
+fi
 
 # ── 5. 头条数字 ────────────────────────────────────────────────────────────
 # 跳过数是个"不变量"：表里只剩范围外/G3 排除项时它应当稳定。
@@ -262,7 +293,9 @@ echo "  执行 $EXECUTED = 通过 $PASSED + 失败 $FAILED；跳过 $SKIPPED"
 # feature 标签全部登记为范围外（引擎实现了也一样），执行 20,504 → 18,547，
 # 通过率 88.40% → 90.57%。
 # 2026-11-14：`UNSUPPORTED_PATTERNS` 收下 `.call(eval)`，跳过数 10466 → 10470。
-EXPECTED_SKIPPED=10470
+# 2026-12-05：b332a07 的 strict ES2015 scope 收口使跳过数 10470 → 10656；
+# P0 去掉三个递归重叠的子套件后为 10655。
+EXPECTED_SKIPPED=10655
 if [ "$SKIPPED" != "$EXPECTED_SKIPPED" ]; then
   echo "  !! 跳过数从 $EXPECTED_SKIPPED 变为 $SKIPPED —— 跳过表被改动了。"
   echo "     请确认这是有意的（计划书 §2.2：交付特性时必须同批解锁），并更新本脚本的 EXPECTED_SKIPPED。"
@@ -286,7 +319,8 @@ if [ ! -f "$SNAP" ]; then
     echo "$GUARDS_LINE"
     cat "$TMP/new.tsv"
   } > "$SNAP"
-  echo "已写入 $SNAP。"
+  cp "$ALL_ARTIFACT" "$BASELINE_ARTIFACT"
+  echo "已写入 $SNAP 与 $BASELINE_ARTIFACT。"
   exit 0
 fi
 
@@ -295,7 +329,6 @@ echo "== 与基线 $SNAP 对比 =="
 strip_comments "$SNAP" | sort > "$TMP/old.tsv"
 join -t$'\t' -j 1 "$TMP/old.tsv" <(sort "$TMP/new.tsv") > "$TMP/joined.tsv"
 
-REGRESSED=0
 # 护栏计数也是基线的一部分。旧快照没有这行时只提示；有则比较总数（预算不同
 # 时只提示，因为 256MB/384MB 会改变边界用例的归类与通过数）。
 if grep -q '^# guards:' "$SNAP"; then
@@ -386,8 +419,9 @@ if [ "$UPDATE" = "1" ]; then
   # 文档数字跟着快照走（README / PROJECT 的通过率由它生成，不手改）。
   # 用 `bash` 显式调用：不依赖执行位，缺文件时也会把错误打出来。
   bash "$(dirname "$0")/doc-numbers.sh"
+  cp "$ALL_ARTIFACT" "$BASELINE_ARTIFACT"
   echo
-  echo "已写入 $SNAP —— 记得把它和本批改动一起提交（它记录了本批的基线）。"
+  echo "已写入 $SNAP 与 $BASELINE_ARTIFACT —— 记得和本批改动一起提交。"
 fi
 
 echo

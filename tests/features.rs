@@ -93,5 +93,7 @@ mod well_known_symbols;
 mod typedarray_methods;
 #[path = "features/known_bugs.rs"]
 mod known_bugs;
+#[path = "features/architecture_regressions.rs"]
+mod architecture_regressions;
 #[path = "features/strict_mode.rs"]
 mod strict_mode;

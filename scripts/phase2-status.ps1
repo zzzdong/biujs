@@ -36,7 +36,11 @@ $snap = 'docs/phase2-status.tsv'
 # 见 tests/test262_runner.rs 的 OUT_OF_SCOPE_FEATURES），跳过数从 8577 涨到 10466。
 # 2026-11-14：`UNSUPPORTED_PATTERNS` 收下 `.call(eval)`（4 条 Promise 用例
 # 把 `eval` 当值传递），跳过数 10466 → 10470。
-$expectedSkipped = 10470
+# 2026-12-05：b332a07 的 strict ES2015 scope 收口使跳过数 10470 → 10656；
+# P0 去掉三个与父套件递归重叠的子套件（消除 15 个重复 test ID）后为 10655。
+$expectedSkipped = 10655
+# P0 §0.5/§0.6：逐 test ID 制品与基线（聚合快照无法发现状态互换）。
+$baselineArtifact = 'docs/test262-baseline.jsonl'
 
 function Get-EnvInt {
     param([string]$Name, [int]$Default)
@@ -118,7 +122,7 @@ function Update-DocNumbers {
     $text = "**$rate%**（$p / 执行 $exec；跳过 $s；$updated 基线，$budget）"
     $pattern = '<!-- doc-numbers -->.*?<!-- /doc-numbers -->'
     $replacement = "<!-- doc-numbers -->$text<!-- /doc-numbers -->"
-    foreach ($doc in @('README.md', 'docs/PROJECT.md')) {
+    foreach ($doc in @('README.md', 'docs/PROJECT.md', 'docs/es6-conformance-phase2.md')) {
         $path = Join-Path $root $doc
         $src = [IO.File]::ReadAllText($path)
         if (-not [regex]::IsMatch($src, $pattern, [Text.RegularExpressions.RegexOptions]::Singleline)) {
@@ -192,6 +196,7 @@ if ($null -eq $runner) {
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('biujs-phase2-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 $exitCode = 0
+$regressed = $false
 
 try {
     Write-Host ''
@@ -205,6 +210,8 @@ try {
         $errFile = Join-Path $tmp "full-chunk-$i.err.txt"
         $env:TEST262_FAILURES = '0'
         $env:TEST262_CHUNK_INDEX = "$i"
+        $env:TEST262_ARTIFACT_PATH = Join-Path $tmp "artifact-$i.jsonl"
+        $env:TEST262_RUN_MANIFEST_PATH = Join-Path $tmp "manifest-$i.json"
         $proc = Start-Process -FilePath $runner.FullName -ArgumentList '--nocapture' -PassThru -NoNewWindow `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
         if (-not $proc.WaitForExit($hardTimeout * 1000)) {
@@ -227,8 +234,14 @@ try {
             $all | Select-Object -Last 20 | ForEach-Object { Write-Host $_ }
             exit 1
         }
+        $artifactFile = Join-Path $tmp "artifact-$i.jsonl"
+        if (-not (Test-Path -LiteralPath $artifactFile)) {
+            Write-Host "第 $i 片没有生成逐 test ID 制品 —— 不能判定无回退。"
+            $regressed = $true
+        }
         if ($chunkExit -ne 0) {
             Write-Host "第 $i 片的 test262_runner 退出码 $chunkExit，但摘要已生成 —— 请检查异常。"
+            $regressed = $true
         }
     }
     $wall.Stop()
@@ -276,6 +289,37 @@ try {
     }
     Write-Host ('─' * 56)
 
+    # ── 5b. 按 test ID 比较（P0 §0.6）─────────────────────────────────────
+    $allArtifact = Join-Path $tmp 'all-artifacts.jsonl'
+    $artifacts = @(0..($chunks - 1) | ForEach-Object { Join-Path $tmp "artifact-$_.jsonl" } |
+        Where-Object { Test-Path -LiteralPath $_ })
+    if ($artifacts.Count -gt 0) {
+        $merged = ($artifacts | ForEach-Object { [IO.File]::ReadAllText($_) }) -join ''
+        [IO.File]::WriteAllText($allArtifact, $merged, (New-Object Text.UTF8Encoding($false)))
+    } else {
+        Write-Host '没有逐 test ID 制品 —— 不能判定无回退。'
+        $regressed = $true
+    }
+    Write-Host ''
+    Write-Host "== 逐 test ID 比较（$baselineArtifact）=="
+    if (Test-Path -LiteralPath $baselineArtifact) {
+        if (-not (Test-Path -LiteralPath $allArtifact)) {
+            Write-Host '  本次制品缺失。'
+            $regressed = $true
+        } else {
+            & python scripts/compare-test262.py $baselineArtifact $allArtifact
+            $cmpCode = $LASTEXITCODE
+            if ($cmpCode -eq 1) {
+                $regressed = $true
+            } elseif ($cmpCode -ne 0) {
+                Write-Host "  比较器未能完成（退出码 $cmpCode）。"
+                $regressed = $true
+            }
+        }
+    } else {
+        Write-Host "  基线 $baselineArtifact 不存在 —— 本次只做聚合比较；用 -Update 建立基线。"
+    }
+
     # ── 6. 与基线逐套件比较 ────────────────────────────────────────────────
     if (-not (Test-Path -LiteralPath $snap)) {
         if (-not $Update) {
@@ -284,6 +328,10 @@ try {
         }
         Write-Snapshot -Rows $newRows -Names ($orderedNames.ToArray()) -GuardTimeout $gTimeout -GuardStep $gStep -GuardMemory $gMemory
         Update-DocNumbers
+        if (Test-Path -LiteralPath $allArtifact) {
+            [IO.File]::Copy($allArtifact, (Join-Path $root $baselineArtifact), $true)
+            Write-Host "已写入 $baselineArtifact"
+        }
         Write-Host ''
         Write-Host "已写入 $snap —— 记得把它和本批改动一起提交。"
         exit 0
@@ -313,7 +361,6 @@ try {
         }
     }
 
-    $regressed = $false
     if ($oldHasGuards) {
         if ($null -ne $oldBudget -and $oldBudget -ne $script:memoryMb) {
             Write-Host ("  护栏预算不同（基线 {0}MB vs 本次 {1}MB）；跳过护栏计数比较。" -f $oldBudget, $script:memoryMb)
@@ -387,6 +434,10 @@ try {
     if ($Update) {
         Write-Snapshot -Rows $newRows -Names ($orderedNames.ToArray()) -GuardTimeout $gTimeout -GuardStep $gStep -GuardMemory $gMemory
         Update-DocNumbers
+        if (Test-Path -LiteralPath $allArtifact) {
+            [IO.File]::Copy($allArtifact, (Join-Path $root $baselineArtifact), $true)
+            Write-Host "已写入 $baselineArtifact"
+        }
         Write-Host ''
         Write-Host "已写入 $snap —— 记得把它和本批改动一起提交（它记录了本批的基线）。"
     }

@@ -47,7 +47,7 @@
 
 当前 `docs/phase2-status.tsv` 快照：
 
-<!-- doc-numbers -->**95.42%**（17693 / 执行 18543；跳过 10470；2026-11-19 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
+<!-- doc-numbers -->**97.69%**（17920 / 执行 18343；跳过 10655；2026-12-05 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
 
 快照头部记录护栏配置：timeout 0、step-limit 0、memory 2。
 
