@@ -115,6 +115,17 @@ fn r7_prevent_extensions_makes_global_non_extensible() {
     );
 }
 
+/// P2 步骤 2.2 — `new.target` 只允许在函数体内；顶层用法是早期错误。
+#[test]
+fn top_level_new_target_is_an_early_error() {
+    let mut compiler = Compiler::new();
+    assert!(compiler.compile("new.target").is_err());
+    // 函数体内仍合法（普通调用求值为 undefined，构造器调用求值为构造器）。
+    assert!(Compiler::new()
+        .compile("function f(){ return new.target }")
+        .is_ok());
+}
+
 /// P2 步骤 2.3 — `for await` 属于 ES2018+，必须编译期拒绝；以前 lowering
 /// 只 warn 一句就当普通 `for-of` 跑，是静默降级。
 #[test]

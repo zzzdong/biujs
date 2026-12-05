@@ -270,6 +270,19 @@ impl SemanticAnalyzer {
                 // `throw_const_assignment` 与 `StoreEnv` 的运行期检查。
                 self.visit_expression(&assign.right);
             }
+            // ES 19.2.2.1：`new.target` 只能出现在函数体里。oxc 不报顶层
+            // 用法，以前 quietly 求值为 undefined（P2 §2.2 早期错误）。
+            Expression::MetaProperty(meta) => {
+                if meta.meta.name == "new"
+                    && meta.property.name == "target"
+                    && self.function_depth == 0
+                {
+                    self.add_error(
+                        "SyntaxError: 'new.target' is only allowed in functions",
+                        meta.span,
+                    );
+                }
+            }
             Expression::UpdateExpression(_) => {}
             Expression::BinaryExpression(bin) => {
                 self.visit_expression(&bin.left);
