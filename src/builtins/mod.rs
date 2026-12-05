@@ -81,14 +81,6 @@ pub use weak::{
 // Wrapper-object prototypes (for `Object(value)` / ToObject)
 // ─────────────────────────────────────────────────────────
 
-thread_local! {
-    /// Constructor-name → prototype map used by `to_object`. Populated during
-    /// `Builtins::register`; the latest registration wins (one VM per thread
-    /// at a time is the norm, and each `VM::new` re-registers).
-    static WRAPPER_PROTOTYPES: std::cell::RefCell<HashMap<&'static str, Gc<Object>>> =
-        std::cell::RefCell::new(HashMap::new());
-}
-
 /// `Function.prototype` 自身的分派名。
 ///
 /// ES 19.2.3：`Function.prototype` **本身是一个函数对象** —— `typeof` 是
@@ -108,23 +100,15 @@ pub const FUNCTION_HAS_INSTANCE_NATIVE: &str = "__function_has_instance__";
 
 /// Make `proto` the prototype of wrappers created by `to_object` for the
 /// constructor `name` (`"Number"`, `"String"`, `"Boolean"`, `"Symbol"`,
-/// `"Object"`).
-pub fn register_wrapper_prototype(name: &'static str, proto: Gc<Object>) {
-    WRAPPER_PROTOTYPES.with(|map| {
-        map.borrow_mut().insert(name, proto);
-    });
+/// `"Object"`). The table lives in the heap's realm, never in TLS.
+pub fn register_wrapper_prototype(heap: &mut Heap, name: &'static str, proto: Gc<Object>) {
+    heap.realm_mut().register(name, proto);
 }
 
-/// Drop every entry of the thread-local wrapper-prototype registry.
-///
-/// Called from [`Builtins::teardown`]: the registry is keyed by name, so it
-/// holds an `Rc` to the *last* realm's prototypes and would pin that realm.
-pub fn clear_wrapper_prototypes() {
-    WRAPPER_PROTOTYPES.with(|map| map.borrow_mut().clear());
-}
-
-pub fn wrapper_prototype(name: &str) -> Option<Gc<Object>> {
-    WRAPPER_PROTOTYPES.with(|map| map.borrow().get(name).cloned())
+/// Look up a built-in prototype in `heap`'s realm. Constructors take `&Heap`
+/// explicitly so two live VMs cannot hand each other a `Gc` from the wrong heap.
+pub fn wrapper_prototype(heap: &Heap, name: &str) -> Option<Gc<Object>> {
+    heap.realm().prototype(name)
 }
 
 /// ES `ToObject` (7.1.13): primitives are boxed in a wrapper object whose
@@ -144,7 +128,7 @@ pub fn to_object(heap: &mut Heap, value: &Value) -> Result<Value, RuntimeError> 
                 Value::Symbol(_) => "Symbol",
                 _ => "Object",
             };
-            let proto = wrapper_prototype(name);
+            let proto = wrapper_prototype(heap, name);
             Ok(Value::Object(heap.alloc(Object::PrimitiveWrapper(
                 crate::vm::object::PrimitiveWrapperObject::new(value.clone(), proto),
             ))))
@@ -606,7 +590,7 @@ impl Builtins {
 
         // Needed before any built-in function object is created: every one of
         // them inherits from `Function.prototype`.
-        register_wrapper_prototype("Function", function_proto);
+        register_wrapper_prototype(heap, "Function", function_proto);
 
         // Set up Function.prototype with standard methods
         setup_function_prototype(&function_proto, heap);
@@ -1021,7 +1005,7 @@ impl Builtins {
             heap,
             crate::vm::native::VmSlot::MapGroupBy.entry(),
         );
-        register_wrapper_prototype("Map", self.map_prototype);
+        register_wrapper_prototype(heap, "Map", self.map_prototype);
         // `Map[Symbol.species]` is an accessor returning its receiver
         // (ES 23.1.2.2); like `Array`'s, the getter is dispatched by the VM.
         let species_getter = Value::Object(heap.alloc(Object::NativeFunction(
@@ -1069,7 +1053,7 @@ impl Builtins {
                 );
             }
         }
-        register_wrapper_prototype("Set", self.set_prototype);
+        register_wrapper_prototype(heap, "Set", self.set_prototype);
         // `Set[Symbol.species]` (ES 23.2.2.2), mirroring `Map`'s accessor.
         let set_species_getter = Value::Object(heap.alloc(Object::NativeFunction(
             NativeFunctionObject::new(set::SET_SPECIES_NATIVE).with_entry(
@@ -1098,7 +1082,7 @@ impl Builtins {
         )));
         weak::register_weakmap_prototype(&self.weakmap_prototype, heap);
         Self::link_constructor_prototype(heap, &weakmap_fn_val, &self.weakmap_prototype);
-        register_wrapper_prototype("WeakMap", self.weakmap_prototype);
+        register_wrapper_prototype(heap, "WeakMap", self.weakmap_prototype);
         globals.insert(PropertyKey::intern(heap, "WeakMap"), method_descriptor(weakmap_fn_val));
 
         let weakset_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
@@ -1106,7 +1090,7 @@ impl Builtins {
         )));
         weak::register_weakset_prototype(&self.weakset_prototype, heap);
         Self::link_constructor_prototype(heap, &weakset_fn_val, &self.weakset_prototype);
-        register_wrapper_prototype("WeakSet", self.weakset_prototype);
+        register_wrapper_prototype(heap, "WeakSet", self.weakset_prototype);
         globals.insert(PropertyKey::intern(heap, "WeakSet"), method_descriptor(weakset_fn_val));
 
         // Well-known symbols (ES6 §19.4.2): `Symbol.iterator` is required by
@@ -1181,7 +1165,7 @@ impl Builtins {
         date::register_date_prototype(&self.date_prototype, heap);
         date::register_date_statics(&date_fn_val, heap);
         Self::link_constructor_prototype(heap, &date_fn_val, &self.date_prototype);
-        register_wrapper_prototype("Date", self.date_prototype);
+        register_wrapper_prototype(heap, "Date", self.date_prototype);
         globals.insert(PropertyKey::intern(heap, "Date"), method_descriptor(date_fn_val));
 
         // `RegExp`: the matcher lives in `vm::object::RegExpObject` (a
@@ -1192,7 +1176,7 @@ impl Builtins {
         )));
         regexp::register_regexp_prototype(&self.regexp_prototype, heap);
         Self::link_constructor_prototype(heap, &regexp_fn_val, &self.regexp_prototype);
-        register_wrapper_prototype("RegExp", self.regexp_prototype);
+        register_wrapper_prototype(heap, "RegExp", self.regexp_prototype);
         globals.insert(PropertyKey::intern(heap, "RegExp"), method_descriptor(regexp_fn_val));
 
         // `Promise`: the object lives in `vm::object::PromiseObject`, and the
@@ -1225,7 +1209,7 @@ impl Builtins {
             );
         }
         Self::link_constructor_prototype(heap, &promise_fn_val, &self.promise_prototype);
-        register_wrapper_prototype("Promise", self.promise_prototype);
+        register_wrapper_prototype(heap, "Promise", self.promise_prototype);
         globals.insert(PropertyKey::intern(heap, "Promise"), method_descriptor(promise_fn_val));
         globals.insert(PropertyKey::intern(heap, "JSON"), method_descriptor(json::register_json(heap)));
 
@@ -1274,21 +1258,21 @@ impl Builtins {
 
         // Prototype registry for `Object(value)` / ToObject boxing, and for the
         // array objects the engine creates outside the `New` prologue.
-        register_wrapper_prototype("Array", self.array_prototype);
-        register_wrapper_prototype("Object", self.object_prototype);
-        register_wrapper_prototype("Boolean", self.boolean_prototype);
-        register_wrapper_prototype("Number", self.number_prototype);
-        register_wrapper_prototype("String", self.string_prototype);
-        register_wrapper_prototype("Symbol", self.symbol_prototype);
+        register_wrapper_prototype(heap, "Array", self.array_prototype);
+        register_wrapper_prototype(heap, "Object", self.object_prototype);
+        register_wrapper_prototype(heap, "Boolean", self.boolean_prototype);
+        register_wrapper_prototype(heap, "Number", self.number_prototype);
+        register_wrapper_prototype(heap, "String", self.string_prototype);
+        register_wrapper_prototype(heap, "Symbol", self.symbol_prototype);
         // Error prototypes: `Error(msg)` without `new` still needs the right
         // `[[Prototype]]` on the object it returns.
-        register_wrapper_prototype("Error", self.error_prototype);
-        register_wrapper_prototype("TypeError", self.type_error_prototype);
-        register_wrapper_prototype("ReferenceError", self.reference_error_prototype);
-        register_wrapper_prototype("RangeError", self.range_error_prototype);
-        register_wrapper_prototype("SyntaxError", self.syntax_error_prototype);
-        register_wrapper_prototype("URIError", self.uri_error_prototype);
-        register_wrapper_prototype("EvalError", self.eval_error_prototype);
+        register_wrapper_prototype(heap, "Error", self.error_prototype);
+        register_wrapper_prototype(heap, "TypeError", self.type_error_prototype);
+        register_wrapper_prototype(heap, "ReferenceError", self.reference_error_prototype);
+        register_wrapper_prototype(heap, "RangeError", self.range_error_prototype);
+        register_wrapper_prototype(heap, "SyntaxError", self.syntax_error_prototype);
+        register_wrapper_prototype(heap, "URIError", self.uri_error_prototype);
+        register_wrapper_prototype(heap, "EvalError", self.eval_error_prototype);
     }
 }
 

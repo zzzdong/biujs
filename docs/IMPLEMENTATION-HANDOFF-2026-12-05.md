@@ -895,8 +895,8 @@ timeout / step-limit / memory：
 
 ## 15. 当前执行者的第一个任务
 
-P0 已于 2026-12-05 完成（见 `PLAN.md`）：官方 harness 恢复、ES2015 suite manifest、
-逐 test ID 制品与比较器、R1–R7 回归均已落地；全量 17920/10655/423，无逐 ID 回退。
+P0/P1 已于 2026-12-05 完成（见 `PLAN.md`）：P0 落地验收链路；P1 删除 TLS 原型表、
+修复全局 accessor 与完整性、新增双 VM 隔离测试；全量 17921/10655/422，无回退。
 
-下一批次从 **P1** 开始，按本手册 §5 的 1.1–1.8 逐步执行，一次只做 P1。
-**不要同时修改 Binding、Value、FunctionCode 或 NativeEntry。**
+下一批次从 **P2** 开始，按本手册 §6 的 2.1–2.8 逐步执行，一次只做 P2。
+**不要同时修改 Value、FunctionCode 或 NativeSpec。**

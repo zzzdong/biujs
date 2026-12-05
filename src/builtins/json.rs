@@ -26,7 +26,7 @@ use crate::vm::value::Value;
 /// constructor.
 pub fn register_json(heap: &mut Heap) -> Value {
     let mut json = OrdinaryObject::new();
-    if let Some(proto) = crate::builtins::wrapper_prototype("Object") {
+    if let Some(proto) = crate::builtins::wrapper_prototype(heap, "Object") {
         json.set_prototype(Some(proto));
     }
 
@@ -184,7 +184,7 @@ impl<'a> JsonParser<'a> {
     fn parse_object(&mut self) -> Result<Value, RuntimeError> {
         self.expect('{')?;
         let mut obj = OrdinaryObject::new();
-        if let Some(proto) = crate::builtins::wrapper_prototype("Object") {
+        if let Some(proto) = crate::builtins::wrapper_prototype(self.heap, "Object") {
             obj.set_prototype(Some(proto));
         }
         self.skip_whitespace();

@@ -1553,7 +1553,7 @@ impl VM {
         // The value is reached through a synthetic wrapper object holding it
         // under the empty key, exactly as the spec's algorithm starts.
         let mut wrapper = crate::vm::object::OrdinaryObject::new();
-        if let Some(proto) = crate::builtins::wrapper_prototype("Object") {
+        if let Some(proto) = crate::builtins::wrapper_prototype(&self.heap, "Object") {
             wrapper.set_prototype(Some(proto));
         }
         let root_key = PropertyKey::intern(&mut self.heap, "");
@@ -1800,7 +1800,7 @@ impl VM {
         }
 
         let mut holder = crate::vm::object::OrdinaryObject::new();
-        if let Some(proto) = crate::builtins::wrapper_prototype("Object") {
+        if let Some(proto) = crate::builtins::wrapper_prototype(&self.heap, "Object") {
             holder.set_prototype(Some(proto));
         }
         let key = PropertyKey::intern(&mut self.heap, "");
@@ -2419,11 +2419,9 @@ impl VM {
                                 self.set_value(dst, value)?;
                             }
                             None => {
-                                // Fall back to global environment
-                                match self
-                                    .state
-                                    .get_global(&PropertyKey::intern(&mut self.heap, name))
-                                {
+                                // 走全局对象的 [[Get]]：accessor / Proxy / 原型链
+                                // 必须生效，不能只读 descriptor.value。
+                                match self.get_global_binding(name.as_str(), module)? {
                                     Some(value) => {
                                         self.set_value(dst, value)?;
                                     }
@@ -2684,12 +2682,11 @@ impl VM {
                 };
                 // A dead-zone read *does* throw here — unlike an unresolvable
                 // name, which is the one case `typeof` has to tolerate.
-                // 全局对象的回退在 VM 侧做：`globals` 按 `Atom` 建键，`State` 没有堆。
+                // 全局回退同样走对象的 [[Get]]：resolvable 的 accessor 必须
+                // 执行 getter（含其副作用），unresolvable 才是 "undefined"。
                 let value = match self.state.resolve_env_name(&name)? {
                     Some(value) => Some(value),
-                    None => self
-                        .state
-                        .get_global(&PropertyKey::intern(&mut self.heap, &name)),
+                    None => self.get_global_binding(&name, module)?,
                 };
                 let type_str = match value {
                     Some(v) => v.type_of().to_string(),

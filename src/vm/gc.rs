@@ -176,6 +176,9 @@ pub struct Heap {
     /// 空形状（见 [`crate::vm::shape`]）：所有对象的形状之根。**按堆共享** ——
     /// atom 是 per-heap 的，跨 VM 复用形状会把不同的字符串串成同一个键。
     root_shape: std::rc::Rc<crate::vm::shape::Shape>,
+    /// 本堆的内建原型表（见 [`crate::vm::realm`]）。跟着堆走：`Gc` 不得活过
+    /// 它所属的堆，而构造点本来就已持有 `&mut Heap`。
+    realm: crate::vm::realm::Realm,
 }
 
 /// 收集阈值的下限。
@@ -196,7 +199,18 @@ impl Heap {
             stress: std::env::var_os("BIUJS_GC_STRESS").is_some(),
             interner: crate::vm::atom::Interner::new(),
             root_shape: crate::vm::shape::Shape::root(),
+            realm: crate::vm::realm::Realm::new(),
         }
+    }
+
+    /// 本堆的 realm（内建原型表）。
+    pub(crate) fn realm(&self) -> &crate::vm::realm::Realm {
+        &self.realm
+    }
+
+    /// 注册期内建原型用；构造路径只读 [`Heap::realm`]。
+    pub(crate) fn realm_mut(&mut self) -> &mut crate::vm::realm::Realm {
+        &mut self.realm
     }
 
     /// 空形状：新对象的形状之根（1B 的 Shape）。
@@ -232,6 +246,7 @@ impl Heap {
     /// 唯一分配入口。`&mut self` 让"分配"与"借用已有对象"在类型层面互斥
     /// （borrow 走 `Gc`、不碰堆），因而不需要内部可变性。
     pub fn alloc(&mut self, obj: Object) -> Gc<Object> {
+        let obj = self.with_realm_prototype(obj);
         // 优先复用已回收的槽（否则内存不下降，等于没收集）。
         // 槽里留着 sweep 放进去的占位对象，赋值会把它正常 drop 掉。
         if let Some(ptr) = self.free.pop() {
@@ -266,6 +281,25 @@ impl Heap {
             ptr: NonNull::from(slot),
             _t: PhantomData,
         }
+    }
+
+    /// 给刚构造、尚未显式设置 `[[Prototype]]` 的内建对象注入本 realm 的原型。
+    ///
+    /// 构造 helper（`ArrayObject::new` / `function_base` /
+    /// `NativeFunctionObject::new`）因此不需要 `&Heap`，40+ 个调用点也不必
+    /// 透传参数 —— 原型只有一个权威来源，且不可能忘记注入。
+    fn with_realm_prototype(&self, mut obj: Object) -> Object {
+        let name = match &obj {
+            Object::Array(_) => "Array",
+            Object::Function(_) | Object::NativeFunction(_) => "Function",
+            _ => return obj,
+        };
+        if obj.get_prototype().is_none() {
+            if let Some(prototype) = self.realm().prototype(name) {
+                obj.set_prototype(Some(prototype));
+            }
+        }
+        obj
     }
 
     /// 存活槽位的字节数（`docs/GC-DESIGN.md` §11：不含对象内 `Vec`/`HashMap`

@@ -146,19 +146,20 @@ Shape slots 保存；非默认描述符进入 attrs；首次删除可降级为 d
 - `phase2-status.ps1` 跑三级快验、全量和逐套件比较；
 - 快照只有套件聚合计数，尚不能按 test ID 发现状态互换；
 - release `panic=abort` 下不能依赖 `catch_unwind` 隔离进程中止；
+- prototype 表已从 TLS 移入 `Heap::realm`（P1），但 `Symbol.for` 注册表等次要 TLS
+  尚未迁移；它们目前只存 `Value::Symbol`，不含对象句柄；
 - `src/host/mod.rs` 仍是 TODO；console 与 `$262` 能力目前由内建/VM/runner 分担。
 
 ## 9. 当前结构性弱点
 
 按改造优先级：
 
-1. Realm/prototype TLS 与 GlobalEnv 所有权不清；
-2. strict frontend 与 Binding/Environment 模型不完整；
-3. 函数双表示与全局扁平 FunctionCode；
-4. 数组多存储与规范转换多入口；
-5. EH/SSA 缺逐边参数和 verifier；
-6. GC 根/句柄/借用契约未由类型闭合；
-7. NativeEntry legacy 分派与模块环；
+1. strict frontend 与 Binding/Environment 模型不完整；
+2. 函数双表示与全局扁平 FunctionCode；
+3. 数组多存储与规范转换多入口；
+4. EH/SSA 缺逐边参数和 verifier；
+5. GC 根/句柄/借用契约未由类型闭合；
+6. NativeEntry legacy 分派与模块环；
 8. test262 制品与 Host 边界不足。
 
 这些项目全部纳入 [`ARCH-REFACTOR-2026-12-05.md`](ARCH-REFACTOR-2026-12-05.md)，

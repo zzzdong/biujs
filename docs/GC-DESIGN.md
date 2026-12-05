@@ -171,8 +171,10 @@ pub trait Trace {
 
 ## 10. Realm 与堆所有权
 
-prototype/intrinsics 必须归 Realm，Realm 归 VM。当前 wrapper prototype TLS 保存 `Gc`，
-存在跨 VM/Realm 使用风险，P1 删除。
+prototype/intrinsics 必须归 Realm，Realm 归 VM。P1 已删除 wrapper prototype TLS：
+`src/vm/realm.rs::Realm`（按名索引内建原型）作为 `Heap` 字段，与 `interner` /
+`root_shape` 同级，随堆一起分配与释放；`Heap::alloc` 在对象尚未显式设置
+`[[Prototype]]` 时按种类注入本 realm 的原型。`Trace for VM` 把该表登记为根。
 
 任何 `Gc` 不得活过所属 Heap/VM，也不得装入另一个堆的对象。
 

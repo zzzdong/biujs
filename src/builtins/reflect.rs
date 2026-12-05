@@ -196,7 +196,7 @@ pub fn create_reflect_object(heap: &mut Heap) -> Value {
     // `Reflect` is a namespace object, not a constructor: it has no `prototype`
     // property of its own, but it *inherits* from `Object.prototype`
     // (`Object.getPrototypeOf(Reflect) === Object.prototype`).
-    obj.set_prototype(crate::builtins::wrapper_prototype("Object"));
+    obj.set_prototype(crate::builtins::wrapper_prototype(heap, "Object"));
     let names: Vec<&str> = BUILTIN_METHODS
         .iter()
         .map(|(name, _)| *name)

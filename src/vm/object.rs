@@ -1044,9 +1044,8 @@ impl ArrayObject {
             holes: std::collections::BTreeSet::new(),
             length_writable: true,
             is_arguments: false,
-            // Arrays created by the engine (literals, `Array(...)`, `map`,
-            // `slice`, …) inherit from `Array.prototype` unconditionally.
-            header: ObjectHeader::with_optional_prototype(crate::builtins::wrapper_prototype("Array")),
+            // `Heap::alloc` injects `Array.prototype` from the heap's realm.
+            header: ObjectHeader::new(),
         }
     }
 
@@ -1952,7 +1951,8 @@ impl FunctionObject {
 /// reach at all, so `ToPropertyKey` failed with "cannot convert object to
 /// primitive value".
 fn function_base() -> OrdinaryObject {
-    OrdinaryObject::with_optional_prototype(crate::builtins::wrapper_prototype("Function"))
+    // `Heap::alloc` injects `Function.prototype` from the heap's realm.
+    OrdinaryObject::new()
 }
 
 // 函数对象只保留 `func_id` / 捕获环境这些内部槽；`length` / `name` /
@@ -2005,7 +2005,7 @@ pub fn new_function_object(
     .ok();
 
     // `F.prototype` inherits from `Object.prototype` (ES 9.2.3 step 4).
-    let proto_obj = match crate::builtins::wrapper_prototype("Object") {
+    let proto_obj = match crate::builtins::wrapper_prototype(heap, "Object") {
         Some(object_proto) => new_ordinary_object_with_prototype(heap, object_proto),
         None => new_ordinary_object(heap),
     };
@@ -2166,9 +2166,8 @@ impl NativeFunctionObject {
         // property installed separately (`link_constructor_prototype`).
         let mut obj = Self {
             name: name.to_string(),
-            base: OrdinaryObject::with_optional_prototype(
-                crate::builtins::wrapper_prototype("Function"),
-            ),
+            // `Heap::alloc` injects `Function.prototype` from the heap's realm.
+            base: OrdinaryObject::new(),
             constructible: false,
             entry: None,
         };
@@ -2949,8 +2948,12 @@ impl JSObject for GlobalObject {
                 existing.value = value;
                 Ok(true)
             }
-            // The global object is always extensible, so a new name is added.
             None => {
+                if !self.header.is_extensible() {
+                    return Err(PropertyError::type_error(
+                        "Cannot add property to non-extensible object",
+                    ));
+                }
                 store.insert(key, PropertyDescriptor::data_descriptor(value));
                 Ok(true)
             }
@@ -2969,6 +2972,11 @@ impl JSObject for GlobalObject {
         let mut store = self.store.borrow_mut();
         match store.get(&key) {
             Some(current) => validate_property_redefinition(current, &descriptor)?,
+            None if !self.header.is_extensible() => {
+                return Err(PropertyError::type_error(
+                    "Cannot define property on non-extensible object",
+                ));
+            }
             None => {}
         }
         store.insert(key, descriptor);
@@ -3002,17 +3010,32 @@ impl JSObject for GlobalObject {
         self.header.set_prototype(proto)
     }
     fn is_extensible(&self) -> bool {
-        true
+        self.header.is_extensible()
     }
-    fn prevent_extensions(&mut self) {}
+    fn prevent_extensions(&mut self) {
+        self.header.prevent_extensions();
+    }
     fn is_frozen(&self) -> bool {
-        false
+        self.header.is_frozen()
     }
-    fn freeze(&mut self) {}
+    fn freeze(&mut self) {
+        self.header.freeze();
+        for desc in self.store.borrow_mut().values_mut() {
+            desc.configurable = false;
+            if desc.is_data_descriptor() {
+                desc.writable = false;
+            }
+        }
+    }
     fn is_sealed(&self) -> bool {
-        false
+        self.header.is_sealed()
     }
-    fn seal(&mut self) {}
+    fn seal(&mut self) {
+        self.header.seal();
+        for desc in self.store.borrow_mut().values_mut() {
+            desc.configurable = false;
+        }
+    }
 
     fn class_name(&self) -> &'static str {
         "global"

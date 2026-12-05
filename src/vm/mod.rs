@@ -9,6 +9,7 @@ pub mod property;
 pub(crate) mod shape;
 pub mod prototype;
 pub(crate) mod proxy;
+pub(crate) mod realm;
 pub(crate) mod trace;
 pub(crate) mod utf16;
 pub mod value;
@@ -307,9 +308,8 @@ pub struct VM {
     /// 不借任何东西 —— 否则一个存活的守卫会把整个 VM 锁住，native 就再也
     /// 调不了 `self.invoke(..)`。
     scope: std::rc::Rc<crate::vm::gc::Scope>,
-    /// 对象堆。**声明在最后**，因此按字段声明顺序析构时 heap 晚于 `state` /
-    /// `builtins` 释放 —— 这是 `Gc` 句柄不悬垂的前提（`Drop for VM` 体先于
-    /// 所有字段析构运行，故 `clear_wrapper_prototypes()` 也早于堆释放）。
+    /// 对象堆（含 realm 原型表）。**声明在最后**，因此按字段声明顺序析构时
+    /// heap 晚于 `state` / `builtins` 释放 —— 这是 `Gc` 句柄不悬垂的前提。
     heap: Heap,
 }
 
@@ -4247,6 +4247,28 @@ pub(crate) fn promise_static_any(
         }
     }
 
+    /// Resolve a global identifier through the global object's real `[[Get]]`.
+    ///
+    /// The globals map is the same store `Object::Global` wraps, so reading
+    /// *through the object* is what makes accessors, Proxy traps and the
+    /// prototype chain observable. `None` means an unresolvable name; an
+    /// existing property whose value is `undefined` still resolves.
+    fn get_global_binding(
+        &mut self,
+        name: &str,
+        module: &Module,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let key = PropertyKey::intern(&mut self.heap, name);
+        let global = self.state.global_object.clone();
+        let Value::Object(obj) = global else {
+            return Ok(None);
+        };
+        if !self.object_has_property(obj, &key, module)? {
+            return Ok(None);
+        }
+        self.get_member(&global, &key, module).map(Some)
+    }
+
     /// ES `[[Get]]` over any JS value.
     ///
     /// Objects use the prototype chain; primitives get the automatic wrapper
@@ -7128,14 +7150,6 @@ impl State {
         self.closure_var_stack.push(map);
     }
 
-    /// 全局对象的属性（`globals` 与 `globalThis` 是同一张表的两个视图）。
-    ///
-    /// 键是 [`PropertyKey`]：字符串键驻留成 `Atom`，所以存储、比较与哈希都是
-    /// 整数运算（1A）。调用方负责把名字驻留下来 —— `State` 自己不持有堆。
-    fn get_global(&self, key: &PropertyKey) -> Option<Value> {
-        self.globals.borrow().get(key).map(|d| d.value.clone())
-    }
-
     /// Attach the global object's `[[Prototype]]` (`Object.prototype`).
     ///
     /// `State` is built before `Builtins` (the global object only wraps the
@@ -7445,23 +7459,6 @@ pub struct PromiseCapability {
     pub(crate) promise: Value,
     pub(crate) resolve: Value,
     pub(crate) reject: Value,
-}
-
-impl Drop for VM {
-    /// 清空 wrapper 原型的线程局部缓存。
-    ///
-    /// 该缓存按名字存放 `Gc<Object>` 句柄，而句柄**没有引用计数、也没有 Drop** ——
-    /// 不清的话，下一个 VM 会查到本 VM 已经释放的槽并读它（悬垂，release 下是静默 UB）。
-    /// `Rc` 时代"忘了清 = 泄漏"，现在升级为"忘了清 = 悬垂"，所以这一步是**必须**的。
-    ///
-    /// 注意 drop 体**先于**字段析构运行，故它必然早于 `heap` 的释放。
-    ///
-    /// 至于对象之间的环（`prototype` ⇄ `constructor` 等）：不再需要手工断 ——
-    /// 它们都活在同一个 `Heap` 里，随 `heap` 字段析构整片释放。原先那条写死的
-    /// 23 项清单（`Builtins::teardown`）已删除。
-    fn drop(&mut self) {
-        crate::builtins::clear_wrapper_prototypes();
-    }
 }
 
 #[derive(Debug)]
@@ -7831,12 +7828,15 @@ mod tests {
         let mut heap = Heap::new();
         let mut state = State::new(&mut heap);
         let key = PropertyKey::intern(&mut heap, "x");
-        assert!(state.get_global(&key).is_none());
+        assert!(state.globals.borrow().get(&key).is_none());
         state
             .globals
             .borrow_mut()
             .insert(key, PropertyDescriptor::data_descriptor(Value::Number(42.0)));
-        assert_eq!(state.get_global(&key), Some(Value::Number(42.0)));
+        assert_eq!(
+            state.globals.borrow().get(&key).map(|d| d.value.clone()),
+            Some(Value::Number(42.0))
+        );
     }
 
     // ──────────────────────── VM utility methods ────────────────────────

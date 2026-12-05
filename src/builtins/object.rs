@@ -16,13 +16,13 @@ pub fn object_constructor(heap: &mut super::Heap, args: &[Value]) -> Result<Valu
         // `Object()` call reaches this builtin without the VM's `New` prologue,
         // which would otherwise leave the object prototype-less).
         None => {
-            let proto = super::wrapper_prototype("Object");
+            let proto = super::wrapper_prototype(heap, "Object");
             let mut obj = crate::vm::object::OrdinaryObject::new();
             obj.set_prototype(proto);
             Ok(Value::Object(heap.alloc(Object::Ordinary(obj))))
         }
         Some(v) if matches!(v, Value::Undefined | Value::Null) => {
-            let proto = super::wrapper_prototype("Object");
+            let proto = super::wrapper_prototype(heap, "Object");
             let mut obj = crate::vm::object::OrdinaryObject::new();
             obj.set_prototype(proto);
             Ok(Value::Object(heap.alloc(Object::Ordinary(obj))))
@@ -265,7 +265,7 @@ pub fn object_get_own_property_descriptors(
     };
     let keys = obj.borrow().own_keys();
     let mut out = crate::vm::object::OrdinaryObject::with_optional_prototype(
-        crate::builtins::wrapper_prototype("Object"),
+        crate::builtins::wrapper_prototype(heap, "Object"),
     );
     for key in keys {
         let desc = obj.borrow().property_get(&key);

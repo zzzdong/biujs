@@ -18,7 +18,7 @@ pub fn create_math_object(heap: &mut Heap) -> Value {
     // `Math` inherits from `Object.prototype` like any other object: without
     // this it had no `hasOwnProperty` / `toString` / `valueOf` at all
     // (`Math.hasOwnProperty("PI")` was `undefined`).
-    if let Some(object_proto) = super::wrapper_prototype("Object") {
+    if let Some(object_proto) = super::wrapper_prototype(heap, "Object") {
         math.set_prototype(Some(object_proto));
     }
 

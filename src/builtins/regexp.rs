@@ -145,7 +145,7 @@ pub fn regexp_construct_value(heap: &mut Heap, args: &[Value], proto: Option<Val
     // `@@match` on it, which found nothing.
     let proto = match proto {
         Some(Value::Object(p)) => Some(p),
-        _ => super::wrapper_prototype("RegExp"),
+        _ => super::wrapper_prototype(heap, "RegExp"),
     };
     Ok(Value::Object(heap.alloc(Object::RegExp(
         crate::vm::object::RegExpObject::new(source, flags, proto),

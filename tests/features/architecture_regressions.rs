@@ -4,7 +4,28 @@
 //! 写成测试并记录当前失败，不修引擎；`#[ignore]` 在对应批次修复后移除。
 //! 根因与目标批次见 `docs/ARCH-REFACTOR-2026-12-05.md` §2。
 
+use biujs::{Compiler, VM, Value};
+
 use crate::helpers::{eval_bool, eval_number, eval_string};
+
+fn run(vm: &mut VM, source: &str) -> Value {
+    let module = Compiler::new().compile(source).expect("compile");
+    vm.run(&module).expect("run")
+}
+
+fn run_bool(vm: &mut VM, source: &str) -> bool {
+    match run(vm, source) {
+        Value::Bool(v) => v,
+        other => panic!("expected Bool, got {other:?}"),
+    }
+}
+
+fn run_string(vm: &mut VM, source: &str) -> String {
+    match run(vm, source) {
+        Value::String(s) => s.to_string(),
+        other => panic!("expected String, got {other:?}"),
+    }
+}
 
 /// R1 — 无捕获函数表达式每次求值都必须产生不同对象（P3）。
 #[test]
@@ -74,7 +95,6 @@ fn r5_splice_on_frozen_array_throws_without_mutation() {
 
 /// R6 — 全局 accessor 通过裸标识符读取必须执行 getter（P1）。
 #[test]
-#[ignore = "R6: GlobalEnv 直接读 descriptor.value，P1 对象记录路径后解除"]
 fn r6_global_accessor_runs_on_identifier_lookup() {
     assert_eq!(
         eval_string(
@@ -90,10 +110,53 @@ fn r6_global_accessor_runs_on_identifier_lookup() {
 
 /// R7 — preventExtensions(globalThis) 必须真正改变全局对象完整性（P1）。
 #[test]
-#[ignore = "R7: GlobalObject 完整性操作为空，P1 后解除"]
 fn r7_prevent_extensions_makes_global_non_extensible() {
     assert_eq!(
         eval_bool("Object.preventExtensions(this); Object.isExtensible(this)"),
         false
     );
+}
+
+/// P1 步骤 1.7 — 两个 VM 的 realm 必须彼此隔离，且先析构的那个不能把另一个
+/// 的 prototype 变成悬垂句柄。TLS `WRAPPER_PROTOTYPES` 时代后创建的 VM 会覆盖
+/// 前者的按名索引，这正是本测试要钉住的跨堆 `Gc` 风险。
+#[test]
+fn two_vms_have_independent_realms() {
+    let mut a = VM::new();
+    let mut b = VM::new();
+
+    // 各自的内建对象都拿到自己 realm 的原型。
+    assert_eq!(
+        run_bool(&mut a, "Object.getPrototypeOf([]) === Array.prototype"),
+        true
+    );
+    assert_eq!(
+        run_bool(&mut b, "Object.getPrototypeOf([]) === Array.prototype"),
+        true
+    );
+
+    // B 修改自己的 intrinsics；A 看不到。
+    run(&mut b, "Array.prototype.b_only = 'B';");
+    assert_eq!(run_bool(&mut b, "'b_only' in Array.prototype"), true);
+    assert_eq!(run_bool(&mut a, "'b_only' in Array.prototype"), false);
+
+    // B 析构后 A 仍能构造 wrapper / array，且原型仍属于 A。
+    drop(b);
+    assert_eq!(
+        run_string(
+            &mut a,
+            "(Object.getPrototypeOf(Object(1)) === Number.prototype) + ':' +
+             (Object.getPrototypeOf([]) === Array.prototype) + ':' +
+             (Object.getPrototypeOf(function(){}) === Function.prototype)"
+        ),
+        "true:true:true"
+    );
+
+    // A 的修改不会泄漏到之后创建的 VM C。
+    run(&mut a, "Array.prototype.a_only = 'A';");
+    assert_eq!(run_bool(&mut a, "'a_only' in Array.prototype"), true);
+    let mut c = VM::new();
+    assert_eq!(run_bool(&mut c, "'a_only' in Array.prototype"), false);
+    drop(c);
+    drop(a);
 }

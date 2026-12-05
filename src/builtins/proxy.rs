@@ -59,7 +59,7 @@ pub fn proxy_construct(
     // A proxy has no `[[Prototype]]` of its own: `Object.getPrototypeOf(p)`
     // answers the *target's* (ES 10.5.20). The base therefore only matters once
     // the proxy is revoked — and then every operation throws anyway.
-    let proto = crate::builtins::wrapper_prototype("Object");
+    let proto = crate::builtins::wrapper_prototype(heap, "Object");
     Ok(Value::Object(heap.alloc(Object::Proxy(ProxyObject::new(
         target, handler, proto,
     )))))

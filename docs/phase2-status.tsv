@@ -64,7 +64,7 @@ language/expressions/multiplication	33	7	0
 language/expressions/postfix-decrement	28	9	0
 language/expressions/property-accessors	16	2	3
 language/expressions/subtraction	31	7	0
-language/expressions/typeof	12	3	1
+language/expressions/typeof	13	3	0
 language/expressions/void	8	1	0
 language/statements/class	1194	3143	30
 language/statements/empty	1	1	0
