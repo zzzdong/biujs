@@ -115,6 +115,15 @@ fn r7_prevent_extensions_makes_global_non_extensible() {
     );
 }
 
+/// P2 步骤 2.3 — `for await` 属于 ES2018+，必须编译期拒绝；以前 lowering
+/// 只 warn 一句就当普通 `for-of` 跑，是静默降级。
+#[test]
+fn for_await_is_rejected_instead_of_degraded() {
+    let mut compiler = Compiler::new();
+    let result = compiler.compile("async function f(){ for await (const x of []) {} }");
+    assert!(result.is_err(), "for-await must be an early error");
+}
+
 /// P1 步骤 1.7 — 两个 VM 的 realm 必须彼此隔离，且先析构的那个不能把另一个
 /// 的 prototype 变成悬垂句柄。TLS `WRAPPER_PROTOTYPES` 时代后创建的 VM 会覆盖
 /// 前者的按名索引，这正是本测试要钉住的跨堆 `Gc` 风险。

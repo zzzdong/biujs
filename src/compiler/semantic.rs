@@ -192,6 +192,19 @@ impl SemanticAnalyzer {
                 self.visit_statement(&for_stmt.body);
                 self.leave_scope();
             }
+            Statement::ForOfStatement(for_of) => {
+                // `for await (…)` 是 ES2018+，本项目只承诺 ES2015。以前 lowering
+                // 只打一条 warn 就当普通 `for-of` 跑，属于静默降级（P2 §2.3）：
+                // 语法看对了，语义却悄悄不同。改成编译期拒绝。
+                if for_of.r#await {
+                    self.add_error(
+                        "SyntaxError: 'for await' is not supported (ES2018+)",
+                        for_of.span,
+                    );
+                }
+                self.visit_expression(&for_of.right);
+                self.visit_statement(&for_of.body);
+            }
             Statement::TryStatement(try_stmt) => {
                 // Try block
                 self.enter_scope();

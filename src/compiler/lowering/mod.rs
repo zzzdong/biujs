@@ -2150,9 +2150,9 @@ impl<'a> JSASTLower<'a> {
     }
 
     fn lower_for_of(&mut self, for_of: &ForOfStatement<'_>) {
-        if for_of.r#await {
-            log::warn!("for-await not supported; treating as for-of");
-        }
+        // `for await` 由 semantic 分析在编译期拒绝（ES2018+ 范围外）；这里
+        // 不再有"当作 for-of 执行"的静默降级路径（P2 §2.3）。
+        debug_assert!(!for_of.r#await, "for-await must be rejected in semantic");
 
         self.enter_for_head_scope(&for_of.left);
         let src = self.lower_expression(&for_of.right);
