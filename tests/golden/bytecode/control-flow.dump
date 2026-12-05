@@ -3,7 +3,7 @@ constants 2:
   c0 = "total"
   c1 = "i"
 functions 1:
-  fn 0: start=0 end=43 exit=none name="main" arity=0 flags=-
+  fn 0: start=0 end=44 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 23
     1: mov [rbp+0], undefined
     2: store_env 0, undefined
@@ -33,17 +33,18 @@ functions 1:
     26: br -10
     27: load_env [rbp+14], 1
     28: seq [rbp+15], [rbp+14], 1
-    29: br_if [rbp+15], 8, 1
+    29: br_if [rbp+15], 9, 1
     30: load_const [rbp+16], 0
     31: load_env [rbp+17], 0
     32: load_env [rbp+18], 1
     33: addx [rbp+19], [rbp+17], [rbp+18]
     34: store_env 0, [rbp+19]
     35: br 1
-    36: br 2
-    37: br 1
-    38: load_const [rbp+20], 1
-    39: load_env [rbp+21], 1
-    40: addx [rbp+22], [rbp+21], 1
-    41: store_env 1, [rbp+22]
-    42: br -30
+    36: pop_env_cell 1
+    37: br 2
+    38: br 1
+    39: load_const [rbp+20], 1
+    40: load_env [rbp+21], 1
+    41: addx [rbp+22], [rbp+21], 1
+    42: store_env 1, [rbp+22]
+    43: br -31

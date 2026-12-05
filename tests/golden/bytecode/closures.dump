@@ -27,25 +27,24 @@ functions 3:
     19: mov [rbp+9], rv
     20: mov rv, [rbp+9]
     21: halt
-  fn 1: start=22 end=33 exit=32 name="counter" arity=0 flags=-
+  fn 1: start=22 end=32 exit=31 name="counter" arity=0 flags=-
     22: addc rsp, rsp, 5
     23: make_cell 0
     24: arguments [rbp+0]
-    25: mov [rbp+1], undefined
-    26: mov [rbp+2], sym_1
-    27: load_const [rbp+3], 0
-    28: init_lexical 0, 0
-    29: closure_var 0, [rbp+1], 0
-    30: make_func_obj [rbp+4], sym_2
-    31: mov rv, [rbp+4]
-    32: ret
-  fn 2: start=33 end=42 exit=41 name="" arity=0 flags=-
-    33: addc rsp, rsp, 5
-    34: arguments [rbp+0]
-    35: load_const [rbp+1], 0
-    36: load_env [rbp+2], 0
-    37: addx [rbp+3], [rbp+2], 1
-    38: store_env 0, [rbp+3]
-    39: load_env [rbp+4], 0
-    40: mov rv, [rbp+4]
-    41: ret
+    25: mov [rbp+1], sym_1
+    26: load_const [rbp+2], 0
+    27: init_lexical 0, 0
+    28: closure_var 0, [rbp+3], 0
+    29: make_func_obj [rbp+4], sym_2
+    30: mov rv, [rbp+4]
+    31: ret
+  fn 2: start=32 end=41 exit=40 name="" arity=0 flags=-
+    32: addc rsp, rsp, 5
+    33: arguments [rbp+0]
+    34: load_const [rbp+1], 0
+    35: load_env [rbp+2], 0
+    36: addx [rbp+3], [rbp+2], 1
+    37: store_env 0, [rbp+3]
+    38: load_env [rbp+4], 0
+    39: mov rv, [rbp+4]
+    40: ret

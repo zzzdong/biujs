@@ -462,7 +462,67 @@ fn collect_var_names_from_statement(stmt: &Statement<'_>, out: &mut Vec<String>)
     }
 }
 
-    /// Every identifier a binding pattern declares (`var [a, {b: c}] = …`).
+    /// Every lexical (`let`/`const`/`class`) name declared in a statement list at
+/// any statement depth. Nested function bodies are not descended into — their
+/// bindings belong to their own function. Used by capture analysis so a block
+/// `let` referenced by a nested closure gets a cell (P2 §2.5).
+fn collect_lexical_names_deep(stmts: &[Statement<'_>], out: &mut Vec<String>) {
+    fn from_decl(decl: &VariableDeclaration<'_>, out: &mut Vec<String>) {
+        if decl.kind == VariableDeclarationKind::Var {
+            return;
+        }
+        for d in &decl.declarations {
+            collect_binding_names(&d.id, out);
+        }
+    }
+    fn from_stmt(stmt: &Statement<'_>, out: &mut Vec<String>) {
+        match stmt {
+            Statement::VariableDeclaration(decl) => from_decl(decl, out),
+            Statement::ClassDeclaration(class) => {
+                if let Some(id) = &class.id {
+                    out.push(id.name.to_string());
+                }
+            }
+            Statement::BlockStatement(block) => collect_lexical_names_deep(&block.body, out),
+            Statement::IfStatement(i) => {
+                from_stmt(&i.consequent, out);
+                if let Some(alt) = &i.alternate {
+                    from_stmt(alt, out);
+                }
+            }
+            Statement::WhileStatement(w) => from_stmt(&w.body, out),
+            Statement::DoWhileStatement(d) => from_stmt(&d.body, out),
+            // A `for (let i …)` head keeps the existing per-iteration *copy*
+            // semantics — it is already correct for closures. Only lexical
+            // declarations **inside** a block get a shared cell (P2 §2.5).
+            Statement::ForStatement(f) => from_stmt(&f.body, out),
+            Statement::ForOfStatement(f) => from_stmt(&f.body, out),
+            Statement::ForInStatement(f) => from_stmt(&f.body, out),
+            Statement::SwitchStatement(s) => {
+                for case in &s.cases {
+                    collect_lexical_names_deep(&case.consequent, out);
+                }
+            }
+            Statement::TryStatement(t) => {
+                collect_lexical_names_deep(&t.block.body, out);
+                if let Some(h) = &t.handler {
+                    collect_lexical_names_deep(&h.body.body, out);
+                }
+                if let Some(f) = &t.finalizer {
+                    collect_lexical_names_deep(&f.body, out);
+                }
+            }
+            Statement::LabeledStatement(l) => from_stmt(&l.body, out),
+            // Function / class expressions and declarations own their scope.
+            _ => {}
+        }
+    }
+    for stmt in stmts {
+        from_stmt(stmt, out);
+    }
+}
+
+/// Every identifier a binding pattern declares (`var [a, {b: c}] = …`).
 fn collect_binding_names(pattern: &BindingPattern<'_>, out: &mut Vec<String>) {
     match pattern {
         BindingPattern::BindingIdentifier(id) => out.push(id.name.to_string()),
@@ -652,6 +712,10 @@ pub struct JSASTLower<'a> {
     /// (script record / global object), so the script lowerer never allocates
     /// cells.
     captured_locals: std::collections::HashSet<String>,
+    /// Subset of `captured_locals` bound in a *block* rather than the function
+    /// scope: their cells are created at the declaration (not the prologue)
+    /// and retired when the block exits (P2 §2.5).
+    block_cells: std::collections::HashSet<String>,
     /// True while a parameter's default value is being lowered.
     ///
     /// ES 9.2.10 step 27: when a function has parameter expressions, its body's
@@ -696,6 +760,7 @@ impl<'a> JSASTLower<'a> {
             script_lexical: std::collections::HashSet::new(),
             script_consts: std::collections::HashSet::new(),
             captured_locals: std::collections::HashSet::new(),
+            block_cells: std::collections::HashSet::new(),
             in_param_default: false,
             strict: false,
             pending_function_source: None,
@@ -878,23 +943,70 @@ impl<'a> JSASTLower<'a> {
     /// looks the cell up.
     fn prepare_captured_locals(&mut self, params: &FormalParameters<'_>, body: &FunctionBody<'_>) {
         self.captured_locals.clear();
-        if self.is_script {
-            // Script-scope bindings are already shared (script record / global
-            // object), so the script itself never needs cells.
-            return;
-        }
+        self.block_cells.clear();
         let mut nested_refs = std::collections::HashSet::new();
         let mut scratch = std::collections::HashSet::new();
         self.collect_free_idents_from_body(body, &mut nested_refs, &mut scratch, true);
-        let scope_names = self.function_scope_names(params, body);
+        // Script-level `var` / `let` are already shared (global object / script
+        // record), so they never need cells. Block-level `let` inside a script
+        // *does*: a closure in that block must see later writes (R2).
+        let fn_names = if self.is_script {
+            std::collections::HashSet::new()
+        } else {
+            self.function_scope_names(params, body)
+        };
+        let mut deep_lexical = Vec::new();
+        collect_lexical_names_deep(&body.statements, &mut deep_lexical);
+        let mut all_names = fn_names.clone();
+        all_names.extend(deep_lexical);
+        if self.is_script {
+            let mut top = Vec::new();
+            collect_lexical_names(&body.statements, &mut top);
+            for (name, _) in top {
+                all_names.remove(&name);
+            }
+        }
         for name in nested_refs {
             let name = name.to_string();
-            if !scope_names.contains(&name)
+            if !all_names.contains(&name)
                 || self.global_names.contains(&name)
                 || self.script_lexical.contains(&name)
             {
                 continue;
             }
+            if !fn_names.contains(&name) {
+                self.block_cells.insert(name.clone());
+            }
+            self.captured_locals.insert(name);
+        }
+    }
+
+    /// 脚本下 `lower_program` 专用的捕获分析：脚本顶层绑定已由 global object /
+    /// script declarative record 共享，只有**块内** `let` 被闭包引用时才建 cell。
+    fn prepare_script_cell_captures(&mut self, stmts: &[Statement<'_>]) {
+        self.captured_locals.clear();
+        self.block_cells.clear();
+        let mut nested_refs = std::collections::HashSet::new();
+        let mut scratch = std::collections::HashSet::new();
+        for stmt in stmts {
+            self.collect_free_idents_from_statement(stmt, &mut nested_refs, &mut scratch, true);
+        }
+        let mut deep = Vec::new();
+        collect_lexical_names_deep(stmts, &mut deep);
+        let mut top = Vec::new();
+        collect_lexical_names(stmts, &mut top);
+        let top_names: std::collections::HashSet<String> =
+            top.into_iter().map(|(name, _)| name).collect();
+        for name in nested_refs {
+            let name = name.to_string();
+            if !deep.contains(&name)
+                || top_names.contains(&name)
+                || self.global_names.contains(&name)
+                || self.script_lexical.contains(&name)
+            {
+                continue;
+            }
+            self.block_cells.insert(name.clone());
             self.captured_locals.insert(name);
         }
     }
@@ -946,7 +1058,10 @@ impl<'a> JSASTLower<'a> {
     /// answers with the scope the innermost binding lives in, and only the
     /// function's own scope (`var_scope`) is cell-backed.
     fn is_env_backed(&self, name: &str) -> bool {
-        self.is_captured_local(name) && self.symbols.lookup_depth(name) == Some(self.var_scope)
+        // 函数作用域与块级被捕获绑定都走 cell：后者在声明点建 cell、块退出时回收
+        // （P2 §2.5）。这里的名字一定已被 `prepare_captured_locals` 过滤为本函数
+        // 绑定的名字，不会误捕获外层同名绑定。
+        self.is_captured_local(name)
     }
 
     /// Whether `name` is a captured local, ignoring the symbol table.
@@ -956,7 +1071,9 @@ impl<'a> JSASTLower<'a> {
     /// answer `false` there. Parameters always live in this function's scope, so
     /// the name alone is enough.
     fn is_captured_local(&self, name: &str) -> bool {
-        !self.is_script && self.captured_locals.contains(name)
+        // Script-level bindings are filtered out of `captured_locals` by
+        // `prepare_captured_locals`; only genuine block cells remain here.
+        self.captured_locals.contains(name)
     }
 
     /// Read a binding: through its cell when it is captured, from its register
@@ -1006,7 +1123,12 @@ impl<'a> JSASTLower<'a> {
         }
         // Sorted for determinism: the set's iteration order is arbitrary, and
         // the emitted instruction stream should not be.
-        let mut names: Vec<String> = self.captured_locals.iter().cloned().collect();
+        let mut names: Vec<String> = self
+            .captured_locals
+            .iter()
+            .filter(|name| !self.block_cells.contains(*name))
+            .cloned()
+            .collect();
         names.sort();
         for name in names {
             let name_const = self.make_name_constant(&name);
@@ -1063,6 +1185,7 @@ impl<'a> JSASTLower<'a> {
         // 脚本里所有 `const` / `class` 名字（深递归）。`define_global` 与运行期的
         // `StoreEnv` 检查都用它，见 `collect_script_const_names`。
         self.script_consts = collect_script_const_names(&program.body);
+        self.prepare_script_cell_captures(&program.body);
 
         // `var` names exist from the start of the script, even when their
         // declaration sits in a block that has not run yet.
@@ -1675,6 +1798,13 @@ impl<'a> JSASTLower<'a> {
         self.var_binding = is_var;
         for declarator in &decl.declarations {
             let name = self.binding_pattern_name(&declarator.id);
+            // A block-scoped binding captured by a closure gets its cell at
+            // the declaration — not the function prologue — so each loop
+            // iteration gets a fresh one (P2 §2.5).
+            if self.block_cells.contains(&name) {
+                let name_const = self.make_name_constant(&name);
+                self.builder.make_cell(name_const);
+            }
 
             // ES `NamedEvaluation`: `var f = function () {}` names the function
             // `f` — for a *simple* binding only, and only for the anonymous forms.
@@ -2045,6 +2175,7 @@ impl<'a> JSASTLower<'a> {
         self.bind_for_of_left(&for_of.left, item);
         self.lower_statement(&for_of.body);
         if !self.current_block_is_terminated() {
+            self.emit_for_head_cell_retire(&for_of.left);
             self.builder.jump(cond_blk);
         }
 
@@ -2088,6 +2219,7 @@ impl<'a> JSASTLower<'a> {
         self.bind_for_of_left(&for_in.left, item);
         self.lower_statement(&for_in.body);
         if !self.current_block_is_terminated() {
+            self.emit_for_head_cell_retire(&for_in.left);
             self.builder.jump(cond_blk);
         }
 
@@ -2154,7 +2286,15 @@ impl<'a> JSASTLower<'a> {
                     self.var_binding = is_var;
                     if let BindingPattern::BindingIdentifier(id) = &declarator.id {
                         let dst = self.builder.alloc();
-                        self.builder.assign(dst, item.clone());
+                        if self.block_cells.contains(id.name.as_str()) {
+                            // Fresh cell per iteration; closures capture the
+                            // cell, so the loop gets one binding per turn.
+                            let name_const = self.make_name_constant(id.name.as_str());
+                            self.builder.make_cell(name_const.clone());
+                            self.builder.init_lexical(name_const, item.clone());
+                        } else {
+                            self.builder.assign(dst, item.clone());
+                        }
                         // `for (const x of …)`: `x` 在每次迭代开始时初始化，
                         // 但**不可写** —— 循环体里的 `x = …` 是 TypeError
                         // （`for-of/dstr/*-put-const`、`head-const-bound-names-*`）。
@@ -2406,6 +2546,17 @@ impl<'a> JSASTLower<'a> {
         self.builder.switch_to_block(body_blk);
         self.lower_statement(&for_stmt.body);
         if !self.current_block_is_terminated() {
+            if let Some(init) = &for_stmt.init
+                && let ForStatementInit::VariableDeclaration(decl) = init
+            {
+                let mut names = Vec::new();
+                for declarator in &decl.declarations {
+                    let mut one = Vec::new();
+                    collect_binding_names(&declarator.id, &mut one);
+                    names.extend(one);
+                }
+                self.retire_cells(names);
+            }
             self.builder.jump(update_blk);
         }
 
@@ -2422,6 +2573,41 @@ impl<'a> JSASTLower<'a> {
         self.symbols.leave_scope();
     }
 
+    /// Retire live cells created for block-scoped bindings captured by a
+    /// closure. `PopEnvCell` is a no-op when no closure was created on the
+    /// executed path, so emitting it for every lexical name is safe.
+    fn emit_block_cell_retire(&mut self, stmts: &[Statement<'_>]) {
+        let mut names = Vec::new();
+        collect_lexical_names(stmts, &mut names);
+        self.retire_cells(names.into_iter().map(|(name, _)| name).collect());
+    }
+
+    fn retire_cells(&mut self, mut names: Vec<String>) {
+        names.sort();
+        names.dedup();
+        for name in names {
+            let name_const = self.make_name_constant(&name);
+            self.builder.pop_env_cell(name_const);
+        }
+    }
+
+    /// `for (let i …)` 的头部绑定不在 body statements 里，单独回收。
+    fn emit_for_head_cell_retire(&mut self, left: &ForStatementLeft<'_>) {
+        let ForStatementLeft::VariableDeclaration(decl) = left else {
+            return;
+        };
+        if decl.kind == VariableDeclarationKind::Var {
+            return;
+        }
+        let mut names = Vec::new();
+        for declarator in &decl.declarations {
+            let mut one = Vec::new();
+            collect_binding_names(&declarator.id, &mut one);
+            names.extend(one);
+        }
+        self.retire_cells(names);
+    }
+
     fn lower_block_stmt(&mut self, block: &BlockStatement<'_>) {
         self.symbols.enter_scope();
         self.scope_depth += 1;
@@ -2434,6 +2620,7 @@ impl<'a> JSASTLower<'a> {
                 break;
             }
         }
+        self.emit_block_cell_retire(&block.body);
         self.scope_depth -= 1;
         self.symbols.leave_scope();
     }

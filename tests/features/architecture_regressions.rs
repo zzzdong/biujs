@@ -43,7 +43,6 @@ fn r1_function_expressions_have_fresh_identity() {
 
 /// R2 — 块级闭包共享同一个 binding cell，读取后续写入（P2）。
 #[test]
-#[ignore = "R2: block binding 被复制捕获，P2 引入 EnvCell 后解除"]
 fn r2_block_closure_sees_later_write() {
     assert_eq!(
         eval_number(

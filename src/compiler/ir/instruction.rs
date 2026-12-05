@@ -562,6 +562,14 @@ pub enum Instruction {
     MakeCell {
         name: Value,
     },
+    /// PopEnvCell - retire the innermost cell of `name` when a block exits.
+    ///
+    /// A block-scoped `let` captured by a closure gets a live cell at the point
+    /// the closure is created; the cell must stop shadowing an outer binding of
+    /// the same name when the block ends (P2 §2.5).
+    PopEnvCell {
+        name: Value,
+    },
     /// ClosureVar - Capture the cell named `name` for the next Make*FuncObj.
     ///
     /// `fallback` says what to do when no cell of that name is in scope: with
@@ -797,6 +805,7 @@ impl Instruction {
                 fallback: _,
             } => (vec![], vec![*name, *value]),
             Instruction::MakeCell { name } => (vec![], vec![*name]),
+            Instruction::PopEnvCell { name } => (vec![], vec![*name]),
         }
     }
 }
@@ -1155,6 +1164,7 @@ impl std::fmt::Display for Instruction {
                 }
             }
             Instruction::MakeCell { name } => write!(f, "make_cell {name}"),
+            Instruction::PopEnvCell { name } => write!(f, "pop_env_cell {name}"),
         }
     }
 }

@@ -998,6 +998,7 @@ impl<'a> SSABuilder<'a> {
                 SSABuilder::rename_use(value, stacks);
             }
             Instruction::MakeCell { .. } => {}
+            Instruction::PopEnvCell { .. } => {}
         }
     }
 

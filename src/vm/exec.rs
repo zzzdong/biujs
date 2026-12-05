@@ -2047,7 +2047,8 @@ impl VM {
             Instr::CreateClosure { .. } | Instr::New { .. } => self.run_construct(inst, module)?,
             Instr::LoadThis { .. } | Instr::LoadNewTarget { .. } |
               Instr::LoadCurrentFunction { .. } | Instr::MakeFuncObj { .. } |
-              Instr::MakeArrowFuncObj { .. } | Instr::MakeCell { .. } | Instr::ClosureVar { .. } | Instr::CallNative { .. } => self.run_function(inst, module)?,
+              Instr::MakeArrowFuncObj { .. } | Instr::MakeCell { .. } | Instr::PopEnvCell { .. } |
+              Instr::ClosureVar { .. } | Instr::CallNative { .. } => self.run_function(inst, module)?,
             Instr::Halt { .. } | Instr::Ret { .. } | Instr::ResumeExc { .. } => self.run_halt(inst, module)?,
         };
         if !handled {
@@ -4113,6 +4114,13 @@ impl VM {
                 let cell = crate::vm::new_env_cell(None);
                 self.state.push_env_cell(name, cell);
             }
+            Instr::PopEnvCell { name } => {
+                let name_index = immd(&name, "PopEnvCell name")?;
+                let name = match constant_at(module, name_index, "PopEnvCell name")? {
+                    Constant::String(s) => s.as_str(),
+                };
+                self.state.pop_env_cell(name);
+            }
             Instr::ClosureVar {
                 name,
                 value,
@@ -4132,10 +4140,9 @@ impl VM {
                 if let Some(cell) = self.state.env_cell(&name) {
                     self.state.pending_captured.push((name, cell));
                 } else if copy_fallback {
-                    // No cell: a block-scoped local (a `for (let …)` head, a
-                    // block's `let`). Those keep the copy semantics on purpose —
-                    // a per-iteration binding is *supposed* to hand each
-                    // iteration's closure its own value.
+                    // `for (let …)` head bindings keep the per-iteration copy
+                    // semantics: no cell is registered here, so the next
+                    // iteration's closure gets its own snapshot (P2 §2.5).
                     let cell = crate::vm::new_env_cell(Some(value));
                     self.state.pending_captured.push((name, cell));
                 }

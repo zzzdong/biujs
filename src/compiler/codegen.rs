@@ -481,6 +481,10 @@ impl Codegen {
                         let name = name.to_operand();
                         self.codes.push(Instr::MakeCell { name: name });
                     }
+                    Instruction::PopEnvCell { name } => {
+                        let name = name.to_operand();
+                        self.codes.push(Instr::PopEnvCell { name: name });
+                    }
 
                     // Control Flow Instructions
                     Instruction::Return { value } => {

@@ -587,6 +587,11 @@ pub trait InstBuilder {
         self.emit(Instruction::MakeCell { name });
     }
 
+    /// Retire the innermost cell of `name` at a block's exit.
+    fn pop_env_cell(&mut self, name: Value) {
+        self.emit(Instruction::PopEnvCell { name });
+    }
+
     /// 登记一条受保护区域：`body` 是区域的入口块，也是它的身份（见 `Instruction::PushSeh`）。
     fn push_seh(&mut self, handler: BlockId, finally: Option<BlockId>, body: BlockId) {
         self.emit(Instruction::PushSeh {

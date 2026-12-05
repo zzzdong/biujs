@@ -901,6 +901,10 @@ P0/P1 已于 2026-12-05 完成（见 `PLAN.md`）：P0 落地验收链路；P1 �
 P2 的 §6 步骤 2.1 已完成（2026-12-05）：逐函数 strict 落在 `FnFlags.strict`，
 `Module.strict` 删除，R3 解除 ignore；全量 17921/10655/422 无回退。
 
-P2 剩余（2.2–2.6）：早期错误遍历、lowering Result 化、ScopeTree/BindingId、
-per-iteration environment（R2）、全局/声明迁移。按根因分批实施、逐批验证提交。
+P2 的 R2 也已完成（2026-12-05）：块级被捕获的 `let` 在声明点建 cell、块退出时
+`PopEnvCell` 回收；函数级 captured local 仍在 prologue 建 cell；`for (let)` 头保持
+每轮 copy 语义（test262 `for/scope-body-lex-open` 钉住）。R2/R3 均已解除 ignore。
+
+P2 剩余（2.2–2.4、2.6）：早期错误遍历、lowering Result 化、ScopeTree/BindingId
+与运行期 Environment、全局/声明迁移。按根因分批实施、逐批验证提交。
 **不要同时修改 Value、FunctionCode 或 NativeSpec。**

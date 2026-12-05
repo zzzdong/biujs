@@ -7159,6 +7159,21 @@ impl State {
         self.closure_var_stack.push(map);
     }
 
+    /// Retire the innermost `name` cell in the current frame when a block exits.
+    ///
+    /// The map itself stays on the stack (even empty): frame `closure_depth`
+    /// values are indices into this stack, so removing an entry would shift
+    /// every later frame's base.
+    pub(crate) fn pop_env_cell(&mut self, name: &str) {
+        let base = self.frames.last().map_or(0, |f| f.closure_depth);
+        if let Some(i) = (base..self.closure_var_stack.len())
+            .rev()
+            .find(|&i| self.closure_var_stack[i].contains_key(name))
+        {
+            self.closure_var_stack[i].remove(name);
+        }
+    }
+
     /// Attach the global object's `[[Prototype]]` (`Object.prototype`).
     ///
     /// `State` is built before `Builtins` (the global object only wraps the
