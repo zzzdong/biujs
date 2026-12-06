@@ -66,6 +66,9 @@ impl VM {
         //
         // 跳过是有界的：`drive_bytecode_frame` / `run_generator_frame` 都在
         // 步数/时钟护栏之内，边界弹出后下一个安全点照常收集。
+        // §3.6 未完成前保留闸门：invoke 的 89 个调用点中仍有局部 Value 跨安全点
+        // 未入根（GC stress 下 6 条 Promise/Descriptor 用例暴露）。异常边界职责
+        // 与 GC 闸门职责尚未分离，先保留安全契约。
         if self.invoke_boundaries.is_empty() && self.heap.should_collect() {
             let mut roots = crate::vm::gc::Worklist::new();
             crate::vm::gc::Trace::trace(self, &mut roots);
@@ -842,6 +845,18 @@ impl VM {
         new_target_override: Option<Value>,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
+        // 所有原生回调进 JS 的统一边界：调用方 Rust 局部量（callee / this /
+        // 实参 / new.target）跨本函数内部的字节码安全点，必须入根（§3.6）。
+        // 用一个可增长根组一次登记，守卫 Drop 时自动注销。
+        let mut roots = self.roots();
+        roots.push(callee);
+        roots.push(&this);
+        for arg in args {
+            roots.push(arg);
+        }
+        if let Some(ref nt) = new_target_override {
+            roots.push(nt);
+        }
         // A proxy's `apply` trap decides the *whole* call, including whether it
         // is legal: the target's callability is the no-trap answer, not a
         // precondition (ES 10.5.12).

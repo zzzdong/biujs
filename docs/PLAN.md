@@ -29,8 +29,10 @@
 4. 2026-12-07：1A（Value::String→Atom）作为 generation 前置的假设被证伪（Atom 不缩
    Value，扇出 254 处）；详见 docs/GC-DESIGN.md §9。generation 改走指针高位编码：
    `Gc` 仍 8 B、`Value` 仍 16 B，槽复用后旧句柄在 debug 档被检测。
-5. GC stress 下 generation 暴露约 39 条既有 rooting gap（原生回调局部 Value 未全
-   入根）；修完 §3.6 后把校验从 debug_assert 提升为 assert。
+5. GC stress 下 generation 暴露的约 39 条 stale 已定位为单一根因（弱容器 ephemeron
+   把陈旧句柄 push 进 mark_queue），修复后校验提升为 assert（生产 fail-fast）。
+6. §3.6 剩余：`invoke` 边界已统一入根；GC 闸门仍保留——删除后 stress 下 6 条
+   Promise/Descriptor 用例暴露调用点的局部 Value 未入根，需逐一修复。
 3. 每批继续以 `docs/test262-baseline.jsonl` 为逐 test ID 基线，`compare-test262.py` 判回退。
 
 ## 每批验收

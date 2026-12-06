@@ -147,20 +147,31 @@ impl<T> Gc<T> {
             "use after free: this Gc points at a slot the collector already reclaimed \
              (a rooting gap let the object die while a handle to it was still reachable)"
         );
-        // 代次校验：槽复用后旧句柄必须失败。
-        //
-        // 当前用 `debug_assert`（dev/test 生效）：指针高位编码与槽递增机制已完整，
-        // 但 GC stress 下仍有 ~39 条既有的 rooting gap（原生回调的 Rust 局部
-        // Value 没全部入根，§3.6）。它们此前是**静默别名**，现在由 gen 暴露。
-        // 在这些 gap 修完之前用 debug 档让它们可见但不阻断 release 分片；
-        // §3.6 完成后改为 `assert`（生产 fail-fast），不留静默别名。
-        debug_assert_eq!(
+        // 代次校验：槽复用后旧句柄必须失败（生产 fail-fast，不留静默别名）。
+        // GC stress 暴露的 ~39 条失败已定位为单一根因：弱容器 ephemeron 阶段把
+        // 陈旧句柄 push 进 mark_queue；mark 循环与 ephemeron 排空现在都会跳过
+        // generation 不匹配的句柄（见 mark / mark_ephemerons）。
+        assert_eq!(
             handle_generation,
             slot.generation.get(),
-            "stale Gc: the slot was reused after this handle was created \
-             (generation mismatch — a missing root let a live handle go stale)"
+            "stale Gc: handle gen={handle_generation}, slot gen={}, state={:?}; \
+             the slot was reused after this handle was created \
+             (generation mismatch — a missing root let a live handle go stale)",
+            slot.generation.get(),
+            slot.state.get()
         );
         slot
+    }
+
+    /// 句柄携带的 generation（不查槽，用于弱容器跳过陈旧条目）。
+    pub(crate) fn handle_generation(&self) -> u16 {
+        untag_pointer(self.ptr).1
+    }
+
+    /// 槽当前的 generation。**不触碰 `RefCell`**，GC 可在 mark 阶段安全调用。
+    pub(crate) fn slot_generation(&self) -> u16 {
+        let (ptr, _) = untag_pointer(self.ptr);
+        unsafe { &*ptr.as_ptr() }.generation.get()
     }
 
     /// 读槽的状态位。**不触碰 `RefCell`**，故 GC 可在任何时刻安全调用。
@@ -394,6 +405,10 @@ impl Heap {
         self.mark_queue.clear();
         self.mark_queue.extend(roots);
         while let Some(g) = self.mark_queue.pop() {
+            // 跳过陈旧句柄（槽已复用）：不能把它当活对象标记。
+            if g.handle_generation() != g.slot_generation() {
+                continue;
+            }
             if g.state() == SlotState::Marked {
                 continue;
             }
@@ -433,8 +448,13 @@ impl Heap {
                         return false;
                     };
                     // 槽的标记位在 `RefCell` 外面，判定存活不需要借用对象。
+                    // 代次不匹配 = 句柄指向已复用的槽：把条目视为死亡，跳过并清理，
+                    // 否则会把陈旧句柄 push 进 mark_queue（debug 档 generation 断言）。
                     let alive = |v: &Value| match v {
-                        Value::Object(g) => g.state() == SlotState::Marked,
+                        Value::Object(g) => {
+                            g.state() == SlotState::Marked
+                                && g.handle_generation() == g.slot_generation()
+                        }
                         // ES 要求弱容器的键是对象；非对象不该出现，保活更安全。
                         _ => true,
                     };
@@ -452,6 +472,10 @@ impl Heap {
             // 排空 worklist：值牵出的新对象要标记，它们又可能让别的弱条目变活。
             let mut progress = false;
             while let Some(g) = self.mark_queue.pop() {
+                // 跳过陈旧句柄：弱容器值可能已被回收并复用（§3.6 rooting gap）。
+                if g.handle_generation() != g.slot_generation() {
+                    continue;
+                }
                 if g.state() == SlotState::Marked {
                     continue;
                 }

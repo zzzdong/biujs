@@ -65,6 +65,10 @@ impl VM {
                 None => return Ok(()),
             }
         };
+        // `to_primitive` 可能回调进 JS（getter / valueOf）并触发 GC：
+        // 描述符对象与取出的 value 都必须作为宿主侧根跨过这个安全点。
+        let _root_desc = self.root(&Value::Object(*desc_ref));
+        let _root_raw = self.root(&raw);
         let prim = self.to_primitive(&raw, "number", module)?;
         let n = crate::builtins::to_number_throwing(&prim)?;
         let _ = desc_ref
