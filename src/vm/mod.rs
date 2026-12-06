@@ -4723,6 +4723,7 @@ pub(crate) fn promise_static_any(
     pub fn create_generator(
         &mut self,
         func_id: u32,
+        constructor: &Value,
         this: Value,
         args: Vec<Value>,
         captured_vars: Vec<(u32, EnvCell)>,
@@ -4742,8 +4743,11 @@ pub(crate) fn promise_static_any(
         // ES 14.4.11 / 9.1.13: the instance's prototype comes from
         // `GetPrototypeFromConstructor(functionObject, "%GeneratorPrototype%")`,
         // i.e. the constructor's own `prototype` property when it is an object.
-        let func_obj = self.materialize_function(func_id);
-        if let Value::Object(func_ref) = &func_obj {
+        let constructor_obj = match constructor {
+            Value::Function(id) => self.materialize_function(*id),
+            other => other.clone(),
+        };
+        if let Value::Object(func_ref) = &constructor_obj {
             if let Some(desc) = func_ref.borrow().property_get(&PropertyKey::well_known("prototype").expect("well-known name")) {
                 if let Value::Object(proto) = desc.value {
                     gobj.set_prototype(Some(proto));
@@ -4764,6 +4768,7 @@ pub(crate) fn promise_static_any(
         self.run_generator_prologue(
             &value,
             func_id,
+            constructor,
             &prologue_this,
             &prologue_args,
             &prologue_captured,
@@ -4792,6 +4797,7 @@ pub(crate) fn promise_static_any(
     fn push_generator_frame(
         &mut self,
         func_id: u32,
+        constructor: &Value,
         this: &Value,
         args: &[Value],
         captured_vars: &[(u32, EnvCell)],
@@ -4807,7 +4813,10 @@ pub(crate) fn promise_static_any(
         }
         self.state.rbp = self.state.rsp;
         self.state.enter_frame()?;
-        let callee_func = self.materialize_function(func_id);
+        let callee_func = match constructor {
+            Value::Function(id) => self.materialize_function(*id),
+            other => other.clone(),
+        };
         // Same boundary rule as `open_frame`: the frame's environment starts
         // before the inherited cells, so `env_cell` can scan from here.
         let closure_depth = self.state.closure_var_stack.len();
@@ -4839,6 +4848,7 @@ pub(crate) fn promise_static_any(
         &mut self,
         gen_value: &Value,
         func_id: u32,
+        constructor: &Value,
         this: &Value,
         args: &[Value],
         captured_vars: &[(u32, EnvCell)],
@@ -4848,7 +4858,7 @@ pub(crate) fn promise_static_any(
         // Same depth bookkeeping as `generator_next`: the frame's own open
         // delegates and closure maps are what the snapshot has to carry.
         let delegate_depth = self.delegate_stack.len();
-        self.push_generator_frame(func_id, this, args, captured_vars, module)?;
+        self.push_generator_frame(func_id, constructor, this, args, captured_vars, module)?;
         // The prologue's snapshot boundary is the frame's environment *base*,
         // the same value `push_generator_frame` recorded — everything the frame
         // owns (inherited cells and its own `MakeCell`s alike) has to be in it.
@@ -4982,7 +4992,14 @@ pub(crate) fn promise_static_any(
                     }
                 }
             };
-            self.push_generator_frame(func_id, &this, &args, &captured_vars, module)?;
+            self.push_generator_frame(
+                func_id,
+                &Value::Function(func_id),
+                &this,
+                &args,
+                &captured_vars,
+                module,
+            )?;
         } else {
             // Resuming at a `yield`: put the frame slice back and hand the
             // sent value to the `Yield` that is waiting for it.

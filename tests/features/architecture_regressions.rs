@@ -29,7 +29,6 @@ fn run_string(vm: &mut VM, source: &str) -> String {
 
 /// R1 — 无捕获函数表达式每次求值都必须产生不同对象（P3）。
 #[test]
-#[ignore = "R1: 无捕获函数表达式按 func_id memo，P3 删除裸函数 ID 后解除"]
 fn r1_function_expressions_have_fresh_identity() {
     assert_eq!(
         eval_bool("function make(){ return function(){}; } make() === make()"),

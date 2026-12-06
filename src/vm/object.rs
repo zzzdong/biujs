@@ -2050,7 +2050,7 @@ pub fn new_function_object(
                 heap,
                 crate::vm::property::PropertyKey::well_known("constructor").expect("well-known name"),
                 PropertyDescriptor {
-                    value: Value::Function(func_id),
+                    value: Value::Object(obj_ref),
                     writable: true,
                     enumerable: false,
                     configurable: true,

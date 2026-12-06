@@ -707,8 +707,9 @@ impl VM {
             Value::Function(id) => {
                 if self.generator_of(callee, module).is_some() {
                     let args = self.call_args_vec(args)?;
-                    let gobj =
-                        self.create_generator(*id, this, args, Vec::new(), module)?;
+                    let gobj = self.create_generator(
+                        *id, callee, this, args, Vec::new(), module,
+                    )?;
                     self.set_value(target, gobj)?;
                     return Ok(Control::Done);
                 }
@@ -762,7 +763,7 @@ impl VM {
                 let frame_this = captured_this.clone().unwrap_or(this);
                 if self.generator_of(&boxed, module).is_some() {
                     let args = self.call_args_vec(args)?;
-                    let gobj = self.create_generator(id, frame_this, args, captured_vars, module)?;
+                    let gobj = self.create_generator(id, &boxed, frame_this, args, captured_vars, module)?;
                     self.set_value(target, gobj)?;
                     return Ok(Control::Done);
                 }
@@ -908,6 +909,7 @@ impl VM {
         if self.generator_of(callee, module).is_some() {
             return self.create_generator(
                 func_id,
+                callee,
                 effective_this,
                 args.to_vec(),
                 captured_vars,
@@ -2126,12 +2128,16 @@ impl VM {
                 if self
                     .async_of(&Value::Function(func_id as u32), module)
                     .is_some()
+                    || self
+                        .generator_of(&Value::Function(func_id as u32), module)
+                        .is_some()
                 {
-                    // 不再切 `rbp`：`collect_call_args` 已经改成 `rsp` 相对（第 1 步），
-                    // 而 `invoke` 内部开帧由 `open_frame` 负责 —— 这条路径根本不开帧。
+                    // `invoke` 统一处理 async/generator 的返回包装，并复用一个
+                    // 构造器对象（生成器实例的原型必须来自它）。
                     let args = self.collect_call_args(arg_count)?;
+                    let callee = self.materialize_function(func_id as u32);
                     let result = self.invoke(
-                        &Value::Function(func_id as u32),
+                        &callee,
                         Value::Undefined,
                         &args,
                         module,
@@ -4005,14 +4011,12 @@ impl VM {
                 // through to the environment and answered `undefined`, which is
                 // what made every `counter()`-style closure test report `1,1,1`.
                 let captured_vars = self.take_pending_captured_vars();
-                let obj_val = if captured_vars.is_empty() {
-                    self.materialize_function(func_id)
-                } else {
-                    // Its *own* object: `materialize_function` memoizes by
-                    // `func_id`, so two evaluations of one expression inside a
-                    // loop would otherwise share (and overwrite) one capture set.
-                    self.make_capturing_function_object(func_id, captured_vars)
-                };
+                // 每次求值都建**自己的**对象（P3 §3.3 / R1）；同时把这次的
+                // 对象登记为当前 func_id 的规范实例，让 `new.target`、函数
+                // 自引用等走裸引用的路径解析到**同一个**对象（class/method
+                // 的 `C.prototype.constructor === C` 依赖这一点）。
+                let obj_val = self.make_capturing_function_object(func_id, captured_vars);
+                self.func_objs.insert(func_id, obj_val.clone());
                 self.set_value(dst, obj_val)?;
             }
             Instr::MakeArrowFuncObj { dst, func, captured_this } => {

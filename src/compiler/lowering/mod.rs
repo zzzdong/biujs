@@ -1028,10 +1028,22 @@ impl<'a> JSASTLower<'a> {
         collect_lexical_names(stmts, &mut top);
         let top_names: std::collections::HashSet<String> =
             top.into_iter().map(|(name, _)| name).collect();
+        // 顶层 class 声明的名字进入 script declarative record，由所有帧共享；
+        // 不能给它建 cell，否则 constructor 体内读到的 C 与外部的 C 不同一。
+        let mut declared_classes: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        for stmt in stmts {
+            if let Statement::ClassDeclaration(class) = stmt
+                && let Some(id) = &class.id
+            {
+                declared_classes.insert(id.name.to_string());
+            }
+        }
         for name in nested_refs {
             let name = name.to_string();
             if !deep.contains(&name)
                 || top_names.contains(&name)
+                || declared_classes.contains(&name)
                 || self.global_names.contains(&name)
                 || self.script_lexical.contains(&name)
             {
@@ -1241,13 +1253,15 @@ impl<'a> JSASTLower<'a> {
         // declarative record so nested functions can see them at all.
         self.hoist_lexical_bindings(&program.body, true);
 
-        // Now assign hoisted functions (we have a current block)
+        // Now assign hoisted functions (we have a current block).
+        // A declaration keeps the memoized `Value::Function` identity: both the
+        // register and the global binding carry the same bare reference, which
+        // the VM resolves to one stable FunctionObject. Function *expressions*
+        // still go through `MakeFuncObj` and get a fresh object per evaluation
+        // (P3 §3.3 / R1).
         for (name, func_val) in hoisted_funcs {
             let dst = self.builder.alloc();
             self.builder.assign(dst, func_val);
-            // Script-level declarations are also published to the global
-            // environment so nested functions (which have their own frame and
-            // cannot read the caller's registers) can resolve them via LoadEnv.
             if self.at_script_scope() {
                 self.define_global(&name, func_val);
             }
