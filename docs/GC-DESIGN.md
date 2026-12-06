@@ -169,6 +169,14 @@ pub trait Trace {
 - 或采用同等强度的句柄身份校验；
 - 不得以“暂时没触发”为由保留静默别名。
 
+**2026-12-07 证伪记录：1A（`Value::String` → `Atom(u32)`）不是 generation 的前置。**
+实测 `Value` 16 B、最大载荷 8 B（`f64` / `Rc<SymbolData>` / `Gc`）；String 从 8 B 的
+`Rc<String>` 换成 4 B 的 `Atom` 后，Rust 默认枚举布局**仍是 16 B**（被最大变体撑着），
+不会腾出 4 B。只有手工 tagged/NaN-boxing 才能压到 8 B，而本设计明确不做 NaN-boxing。
+同时 1A 的扇出约 254 个 `Value::string()` 调用点 + 11 个 `Value` 方法签名要新增 `&Heap`。
+`src/vm/gc.rs` 中"1A 后有空间放代次"的注释是基于未经实测的推断，已作废。
+generation 若在 8 B 内实现，须走指针高位编码或显式 tagged 布局，与 String 表示无关。
+
 ## 10. Realm 与堆所有权
 
 prototype/intrinsics 必须归 Realm，Realm 归 VM。P1 已删除 wrapper prototype TLS：

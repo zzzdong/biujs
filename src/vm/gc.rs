@@ -55,12 +55,16 @@ pub enum SlotState {
 /// `#[repr(C)]` + `state` 在前，使 `offset_of!(Slot, state) == 0` 成为可断言的
 /// 不变量：从 `Gc` 的裸指针取状态位不需要任何偏移换算。
 ///
-/// 关于**悬垂句柄**（漏一次根 + 槽复用 ⇒ `Gc` 悄悄指向另一个对象）：句柄侧代次
-/// 检查要等 `Value` 缩下来才上得起 —— 代次进句柄会让 `Gc` 从 8 B 长到 12–16 B，
-/// `Value::Object` 跟着从 16 B 变 24 B（每个 JS 值 +50%，还有 5 条 Array 内存
-/// 护栏用例的回归风险）。当前的兜底是 `borrow` 族的 `Free` 态检查：能抓住"槽已
-/// 释放、还没被复用"这一档，复用过之后就看不出了。前置条件：1A 把
-/// `Value::String` 换成 `Atom(u32)` 之后 `Value` 有空间，届时补上句柄代次。
+/// 关于**悬垂句柄**（漏一次根 + 槽复用 ⇒ `Gc` 悄悄指向另一个对象）：把 generation
+/// 直接加进句柄会让 `Gc` 从 8 B 长到 12–16 B，`Value::Object` 跟着从 16 B 变 24 B
+/// （每个 JS 值 +50%，还有 5 条 Array 内存护栏用例的回归风险）。当前的兜底是
+/// `borrow` 族的 `Free` 态检查：能抓住"槽已释放、还没被复用"这一档，复用过之后
+/// 就看不出了。
+///
+/// 2026-12-07 更正：原注释说"1A 把 `Value::String` 换成 `Atom` 之后 `Value` 有空间"，
+/// 这是**错的** —— 默认枚举布局下 `Value` 被 8 B 的 `f64`/`Gc` 撑着，String 变 4 B
+/// 不会缩小 `Value`。要在 8 B 内实现代次只能走指针高位编码或显式 tagged 布局，
+/// 与 String 表示无关（详见 `docs/GC-DESIGN.md` §9 的证伪记录）。
 #[repr(C)]
 pub struct Slot {
     pub state: Cell<SlotState>,
