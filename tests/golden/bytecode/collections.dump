@@ -1,20 +1,19 @@
 module name=Some("main")
-constants 15:
+constants 14:
   c0 = "array"
   c1 = "object"
   c2 = "x"
-  c3 = "Object"
-  c4 = "getPrototypeOf"
-  c5 = "m"
-  c6 = "value"
-  c7 = "writable"
-  c8 = "enumerable"
-  c9 = "configurable"
-  c10 = "__superProto__"
-  c11 = "defineProperty"
-  c12 = "__requireObjectCoercible__"
-  c13 = "__toPropertyKey__"
-  c14 = "length"
+  c3 = "getPrototypeOf"
+  c4 = "m"
+  c5 = "value"
+  c6 = "writable"
+  c7 = "enumerable"
+  c8 = "configurable"
+  c9 = "__superProto__"
+  c10 = "defineProperty"
+  c11 = "__requireObjectCoercible__"
+  c12 = "__toPropertyKey__"
+  c13 = "length"
 functions 2:
   fn 0: start=0 end=64 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 29
@@ -35,49 +34,49 @@ functions 2:
     15: load_const [rbp+7], 2
     16: load_const [rbp+8], 2
     17: define_own [rbp+6], [rbp+8], 1
-    18: load_env [rbp+9], 3
+    18: load_env [rbp+9], 2
     19: push [rbp+6]
-    20: call_method [rbp+9], 4, 1
+    20: call_method [rbp+9], 3, 1
     21: subc rsp, rsp, 1
     22: mov [rbp+10], rv
-    23: load_const [rbp+11], 5
+    23: load_const [rbp+11], 4
     24: make_func_obj [rbp+12], sym_1
     25: set_function_name [rbp+12], [rbp+11]
     26: make_object [rbp+13]
-    27: prop_set [rbp+13], 6, [rbp+10]
-    28: prop_set [rbp+13], 7, true
-    29: prop_set [rbp+13], 8, false
-    30: prop_set [rbp+13], 9, true
-    31: load_const [rbp+14], 10
-    32: load_env [rbp+15], 3
+    27: prop_set [rbp+13], 5, [rbp+10]
+    28: prop_set [rbp+13], 6, true
+    29: prop_set [rbp+13], 7, false
+    30: prop_set [rbp+13], 8, true
+    31: load_const [rbp+14], 9
+    32: load_env [rbp+15], 2
     33: push [rbp+13]
     34: push [rbp+14]
     35: push [rbp+12]
-    36: call_method [rbp+15], 11, 3
+    36: call_method [rbp+15], 10, 3
     37: subc rsp, rsp, 3
     38: mov [rbp+16], rv
-    39: load_const [rbp+17], 5
+    39: load_const [rbp+17], 4
     40: define_own [rbp+6], [rbp+17], [rbp+12]
     41: mov [rbp+18], [rbp+6]
     42: store_env 1, [rbp+6]
     43: load_env [rbp+19], 0
-    44: load_env [rbp+20], 3
+    44: load_env [rbp+20], 2
     45: push [rbp+19]
-    46: call_method [rbp+20], 12, 1
+    46: call_method [rbp+20], 11, 1
     47: subc rsp, rsp, 1
     48: mov [rbp+21], rv
-    49: load_env [rbp+22], 3
+    49: load_env [rbp+22], 2
     50: push 1
-    51: call_method [rbp+22], 13, 1
+    51: call_method [rbp+22], 12, 1
     52: subc rsp, rsp, 1
     53: mov [rbp+23], rv
     54: index_set [rbp+19], [rbp+23], 2
     55: load_env [rbp+24], 1
-    56: call_method [rbp+24], 5, 0
+    56: call_method [rbp+24], 4, 0
     57: subc rsp, rsp, 0
     58: mov [rbp+25], rv
     59: load_env [rbp+26], 0
-    60: prop_get [rbp+27], [rbp+26], 14
+    60: prop_get [rbp+27], [rbp+26], 13
     61: addx [rbp+28], [rbp+25], [rbp+27]
     62: mov rv, [rbp+28]
     63: halt

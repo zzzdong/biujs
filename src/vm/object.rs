@@ -1908,7 +1908,7 @@ pub struct FunctionObject {
     /// Captured outer variables as (name, **cell**) pairs. The cell — not a
     /// value snapshot — is what makes the binding shared between the defining
     /// frame and this function (see [`crate::vm::EnvCell`]).
-    pub captured_vars: Vec<(String, crate::vm::EnvCell)>,
+    pub captured_vars: Vec<(u32, crate::vm::EnvCell)>,
 }
 
 impl FunctionObject {
@@ -1928,7 +1928,7 @@ impl FunctionObject {
         func_id: u32,
         name: &str,
         captured_this: Value,
-        captured_vars: Vec<(String, crate::vm::EnvCell)>,
+        captured_vars: Vec<(u32, crate::vm::EnvCell)>,
     ) -> Self {
         Self {
             func_id,
@@ -2095,7 +2095,7 @@ pub fn new_arrow_function_object(
     arity: usize,
     captured_this: Value,
     captured_new_target: Value,
-    captured_vars: Vec<(String, crate::vm::EnvCell)>,
+    captured_vars: Vec<(u32, crate::vm::EnvCell)>,
 ) -> Value {
     let mut func_obj = FunctionObject::new_arrow(func_id, name, captured_this, captured_vars);
     func_obj.captured_new_target = Some(captured_new_target);
@@ -4027,7 +4027,7 @@ pub struct SuspendedFrame {
     pub pc: usize,
     pub this: Value,
     pub function_val: Value,
-    pub closure_maps: Vec<std::collections::HashMap<String, crate::vm::EnvCell>>,
+    pub closure_maps: Vec<std::collections::HashMap<u32, crate::vm::EnvCell>>,
     /// The 19-slot register file. It is **global**, not per frame, so a value
     /// held in a register across a `yield` has to travel with the frame.
     pub registers: [Value; 19],
@@ -4059,7 +4059,7 @@ pub struct GeneratorObject {
     pub captured_new_target: Option<Value>,
     /// Captured cells, exactly like [`FunctionObject::captured_vars`]: the
     /// generator's body sees the *same* bindings its defining scope does.
-    pub captured_vars: Vec<(String, crate::vm::EnvCell)>,
+    pub captured_vars: Vec<(u32, crate::vm::EnvCell)>,
     /// `Some` 只在挂起于 `yield` 期间。
     ///
     /// **装箱是为了压住 `Object` 枚举的尺寸**：枚举尺寸 = 最大变体，而

@@ -910,6 +910,13 @@ P2 的 2.2/2.3 早期错误补缺与 2.6 已完成（2026-12-05）：for-await �
 全局属性且不再覆盖已有只读属性，`StoreEnv` 的 "undefined 猜测声明" 启发式删除。
 全量 17924/10655/419，无回退、改善 3 条。
 
-P2 剩余（2.3 全量、2.4）：lowering 全面 `Result` 化、ScopeTree/BindingId 与
-运行期 Environment。按根因分批实施、逐批验证提交。
+P2 §2.4 已完成（2026-12-06）：编译期 `BindingId(u32)` 全量替换按名字查环境——
+`src/compiler/binding.rs` 的 BindingTable 在 script/nested lowerer 间共享；IR 的
+LoadEnv/StoreEnv/InitLexical/MakeCell/ClosureVar 等指令直接带 binding id；
+`Module.bindings` 是 id→name 的唯一表；VM 的 `script_env` / `closure_var_stack` /
+`FunctionObject.captured_vars` / `GeneratorObject.closure_maps` 全部按 u32 索引。
+全量 17924/10655/419，逐 test ID 回退 0。
+
+P2 剩余（2.5、2.3 全量）：for-iteration environment（删除 copy_fallback）、
+lowering 全面 `Result` 化。按根因分批实施、逐批验证提交。
 **不要同时修改 Value、FunctionCode 或 NativeSpec。**

@@ -973,7 +973,7 @@ impl VM {
         argc: usize,
         this: Value,
         function_val: Value,
-        captured_vars: &[(String, crate::vm::EnvCell)],
+        captured_vars: &[(u32, crate::vm::EnvCell)],
         construct: bool,
         new_target: Value,
         module: &Module,
@@ -996,8 +996,8 @@ impl VM {
         let closure_depth = self.state.closure_var_stack.len();
         // The callee inherits its captured **cells** — the very objects the
         // defining frame holds, not copies of their current contents.
-        for (name, cell) in captured_vars {
-            self.state.push_env_cell(name.clone(), cell.clone());
+        for (binding, cell) in captured_vars {
+            self.state.push_env_cell(*binding, cell.clone());
         }
         let location = match module.entry_pc(func_id) {
             Some(location) => location,
@@ -1039,7 +1039,7 @@ impl VM {
         func_id: u32,
         callee: &Value,
         args: &[Value],
-        captured_vars: &[(String, crate::vm::EnvCell)],
+        captured_vars: &[(u32, crate::vm::EnvCell)],
         mode: FrameMode,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
@@ -1066,7 +1066,7 @@ impl VM {
         func_id: u32,
         callee: &Value,
         args: &[Value],
-        captured_vars: &[(String, crate::vm::EnvCell)],
+        captured_vars: &[(u32, crate::vm::EnvCell)],
         mode: FrameMode,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
@@ -2339,19 +2339,13 @@ impl VM {
                 self.set_value(dst, value)?;
             }
             Instr::DeclareLexical { name } => {
-                let name_index = immd(&name, "DeclareLexical name")?;
-                let name = match constant_at(module, name_index, "DeclareLexical name")? {
-                    Constant::String(s) => s.as_str().to_string(),
-                };
+                let binding = immd(&name, "DeclareLexical binding")? as u32;
                 // Idempotent, and never overwrites a value: the declaration that
                 // follows is what initializes it.
-                self.state.script_env.entry(name).or_insert(None);
+                self.state.script_env.entry(binding).or_insert(None);
             }
             Instr::InitLexical { name, value } => {
-                let name_index = immd(&name, "InitLexical name")?;
-                let name = match constant_at(module, name_index, "InitLexical name")? {
-                    Constant::String(s) => s.as_str().to_string(),
-                };
+                let binding = immd(&name, "InitLexical binding")? as u32;
                 let value = self.get_value(value)?;
                 // Ends the dead zone. This is the declaration's own write, so it
                 // is allowed even though a plain `StoreEnv` to an uninitialized
@@ -2360,10 +2354,10 @@ impl VM {
                 // A captured lexical has the same two states — its cell starts
                 // uninitialized (`MakeCell`), and this is the one write that
                 // fills it in.
-                if let Some(cell) = self.state.env_cell(&name) {
+                if let Some(cell) = self.state.env_cell(binding) {
                     *cell.borrow_mut() = Some(value);
                 } else {
-                    self.state.script_env.insert(name, Some(value));
+                    self.state.script_env.insert(binding, Some(value));
                 }
             }
             Instr::SetFunctionName { func, name } => {
@@ -2411,27 +2405,23 @@ impl VM {
                 }
             }
             Instr::LoadEnv { dst, name } => {
-                let name_index = immd(&name, "LoadEnv name")?;
-                let name = constant_at(module, name_index, "LoadEnv name")?;
-                match name {
-                    Constant::String(name) => {
-                        match self.state.resolve_env_name(name.as_str())? {
+                let binding = immd(&name, "LoadEnv binding")? as u32;
+                match self.state.resolve_env(binding, module)? {
+                    Some(value) => {
+                        self.set_value(dst, value)?;
+                    }
+                    None => {
+                        // 走全局对象的 [[Get]]：accessor / Proxy / 原型链
+                        // 必须生效，不能只读 descriptor.value。
+                        match self.get_global_binding(binding, module)? {
                             Some(value) => {
                                 self.set_value(dst, value)?;
                             }
                             None => {
-                                // 走全局对象的 [[Get]]：accessor / Proxy / 原型链
-                                // 必须生效，不能只读 descriptor.value。
-                                match self.get_global_binding(name.as_str(), module)? {
-                                    Some(value) => {
-                                        self.set_value(dst, value)?;
-                                    }
-                                    None => {
-                                        return Err(RuntimeError::ReferenceError(format!(
-                                            "undefined variable: {name}"
-                                        )));
-                                    }
-                                }
+                                let name = module.bindings.get(binding as usize).map(String::as_str).unwrap_or("?");
+                                return Err(RuntimeError::ReferenceError(format!(
+                                    "undefined variable: {name}"
+                                )));
                             }
                         }
                     }
@@ -2676,18 +2666,15 @@ impl VM {
             }
             Instr::TypeOfEnv { dst, name } => {
                 // `typeof unresolvableName` is "undefined" — never a
-                // ReferenceError. The name is a constant-pool index.
-                let name_index = immd(&name, "TypeOfEnv name")?;
-                let name = match constant_at(module, name_index, "TypeOfEnv name")? {
-                    Constant::String(s) => s.as_str().to_string(),
-                };
+                // ReferenceError. The operand is a BindingId.
+                let binding = immd(&name, "TypeOfEnv binding")? as u32;
                 // A dead-zone read *does* throw here — unlike an unresolvable
                 // name, which is the one case `typeof` has to tolerate.
                 // 全局回退同样走对象的 [[Get]]：resolvable 的 accessor 必须
                 // 执行 getter（含其副作用），unresolvable 才是 "undefined"。
-                let value = match self.state.resolve_env_name(&name)? {
+                let value = match self.state.resolve_env(binding, module)? {
                     Some(value) => Some(value),
-                    None => self.get_global_binding(&name, module)?,
+                    None => self.get_global_binding(binding, module)?,
                 };
                 let type_str = match value {
                     Some(v) => v.type_of().to_string(),
@@ -3254,15 +3241,17 @@ impl VM {
                 self.set_value(dst, obj)?;
             }
             Instr::StoreEnv { name, value } => {
-                let name_index = immd(&name, "StoreEnv name")?;
-                let name = match constant_at(module, name_index, "StoreEnv name")? {
-                    Constant::String(s) => s.as_str().to_string(),
-                };
+                let binding = immd(&name, "StoreEnv binding")? as u32;
+                let name = module
+                    .bindings
+                    .get(binding as usize)
+                    .map(String::as_str)
+                    .unwrap_or("");
                 // `SetMutableBinding` 落在不可变绑定上（`const` / `class`）是
                 // TypeError。编译期在赋值点就能判的已经抛了；走到环境这条路的
                 // 情形是**嵌套函数**写脚本作用域的 `const`（它的符号表里没有
                 // 这个名字），所以这里还要再判一次。
-                if module.const_names.contains(&name) {
+                if module.const_bindings.contains(&binding) {
                     return Err(RuntimeError::TypeError(format!(
                         "Assignment to constant variable '{name}'"
                     )));
@@ -3273,7 +3262,7 @@ impl VM {
                 // creation-time value (the `counter()` answering `1,1,1` bug).
                 // The cell check comes first: a function-local cell shadows a
                 // script-level binding of the same name.
-                if let Some(cell) = self.state.env_cell(&name) {
+                if let Some(cell) = self.state.env_cell(binding) {
                     // Still in its dead zone: only the declaration's
                     // `InitLexical` may fill an uninitialized cell in.
                     if cell.borrow().is_none() {
@@ -3283,7 +3272,7 @@ impl VM {
                     }
                     *cell.borrow_mut() = Some(value);
                 } else {
-                    match self.state.script_env.get_mut(&name) {
+                    match self.state.script_env.get_mut(&binding) {
                         Some(slot @ Some(_)) => *slot = Some(value),
                         // Writing into a binding that has not been initialized is the
                         // dead zone too (a `let x;` declared after the loop that
@@ -3301,7 +3290,7 @@ impl VM {
                             // without a directive expect today.
                             let key = PropertyKey::intern(&mut self.heap, &name);
                             if self.current_strict()
-                                && !module.declared_names.contains(&name)
+                                && !module.declared_bindings.contains(&binding)
                                 && !self.state.globals.borrow().contains_key(&key)
                             {
                                 return Err(RuntimeError::ReferenceError(format!(
@@ -3348,7 +3337,7 @@ impl VM {
                                     // 走 script_env，到不了这里）。
                                     let mut descriptor =
                                         crate::vm::property::PropertyDescriptor::data_descriptor(value);
-                                    descriptor.configurable = !module.declared_names.contains(&name);
+                                    descriptor.configurable = !module.declared_bindings.contains(&binding);
                                     self.state.globals.borrow_mut().insert(key, descriptor);
                                 }
                             }
@@ -4086,10 +4075,7 @@ impl VM {
                 self.set_value(dst, obj_val)?;
             }
             Instr::MakeCell { name } => {
-                let name_index = immd(&name, "MakeCell name")?;
-                let name = match constant_at(module, name_index, "MakeCell name")? {
-                    Constant::String(s) => s.as_str().to_string(),
-                };
+                let binding = immd(&name, "MakeCell binding")? as u32;
                 // A captured function-local gets its cell **at frame entry**:
                 // the prologue emits one `MakeCell` per name a nested function
                 // captures, so the cell exists before any closure can look it
@@ -4102,20 +4088,15 @@ impl VM {
                 // out `undefined`. `var`s and parameters are initialized to
                 // `undefined` by the hoisting / parameter prologue.
                 let cell = crate::vm::new_env_cell(None);
-                self.state.push_env_cell(name, cell);
+                self.state.push_env_cell(binding, cell);
             }
             Instr::PopEnvCell { name } => {
-                let name_index = immd(&name, "PopEnvCell name")?;
-                let name = match constant_at(module, name_index, "PopEnvCell name")? {
-                    Constant::String(s) => s.as_str(),
-                };
-                self.state.pop_env_cell(name);
+                let binding = immd(&name, "PopEnvCell binding")? as u32;
+                self.state.pop_env_cell(binding);
             }
             Instr::DeclareGlobalVar { name } => {
-                let name_index = immd(&name, "DeclareGlobalVar name")?;
-                let name = match constant_at(module, name_index, "DeclareGlobalVar name")? {
-                    Constant::String(s) => s.as_str(),
-                };
+                let binding = immd(&name, "DeclareGlobalVar binding")? as u32;
+                let name = module.bindings.get(binding as usize).map(String::as_str).unwrap_or("");
                 let key = PropertyKey::intern(&mut self.heap, name);
                 // ES `CreateGlobalVarBinding`: 已存在的属性（哪怕是只读的
                 // `NaN` / `undefined`）保持原值，不会被 undefined 覆盖。
@@ -4135,10 +4116,7 @@ impl VM {
                 value,
                 fallback,
             } => {
-                let name_index = immd(&name, "ClosureVar name")?;
-                let name = match constant_at(module, name_index, "ClosureVar name")? {
-                    Constant::String(s) => s.as_str().to_string(),
-                };
+                let binding = immd(&name, "ClosureVar binding")? as u32;
                 let value = self.get_value(value)?;
                 let copy_fallback = immd(&fallback, "ClosureVar fallback")? != 0;
                 // Capture the **cell**, not the value. The cell is looked up by
@@ -4146,14 +4124,14 @@ impl VM {
                 // from an enclosing frame resolves to that very cell (the chain
                 // works at any depth) and a name that is this frame's own
                 // captured local resolves to its prologue cell.
-                if let Some(cell) = self.state.env_cell(&name) {
-                    self.state.pending_captured.push((name, cell));
+                if let Some(cell) = self.state.env_cell(binding) {
+                    self.state.pending_captured.push((binding, cell));
                 } else if copy_fallback {
                     // `for (let …)` head bindings keep the per-iteration copy
                     // semantics: no cell is registered here, so the next
                     // iteration's closure gets its own snapshot (P2 §2.5).
                     let cell = crate::vm::new_env_cell(Some(value));
-                    self.state.pending_captured.push((name, cell));
+                    self.state.pending_captured.push((binding, cell));
                 }
                 // Otherwise the name is neither a local here nor a cell in
                 // scope: it resolves through the global environment at read

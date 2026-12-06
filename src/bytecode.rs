@@ -69,6 +69,9 @@ pub struct CodeBlock {
 pub struct Module {
     pub name: Option<String>,
     pub constants: Vec<Constant>,
+    /// Binding id → name。运行期环境查找只用 id；这张表服务于全局对象属性
+    /// 与诊断信息里确实需要名字的少数路径（P2 §2.4）。
+    pub bindings: Vec<String>,
     /// 每个带标签模板**调用点**的静态字符串表（下标即 `MakeTemplate` 的 `site`）。
     ///
     /// 模板对象是**每个站点一个、跨求值复用**的（ES `GetTemplateObject`），
@@ -93,7 +96,7 @@ pub struct Module {
     ///
     /// `StoreEnv` 用它区分"写到一个已声明的绑定"与"写到一个不可解析的名字"：
     /// 严格模式下后者要抛 `ReferenceError`，前者即便声明语句还没跑也是普通赋值。
-    pub declared_names: HashSet<String>,
+    pub declared_bindings: HashSet<u32>,
     /// 脚本**顶层**不可变绑定的名字（`const` / `class`）。
     ///
     /// `StoreEnv` 用它实现 `SetMutableBinding` 的不可写规则：嵌套函数写脚本作用域的
@@ -101,7 +104,7 @@ pub struct Module {
     /// `TypeError`。只收**脚本顶层**的名字 —— 内层块里的 `const` 与同名的外层
     /// `let` 在这个按名字扁平的模型里无法区分（见 `docs/…` §3.5），收进来会误伤
     /// `let x = 1; { const x = 2 } x = 3` 这种合法写法。
-    pub const_names: HashSet<String>,
+    pub const_bindings: HashSet<u32>,
     /// try 区域的**惰性索引**（按起点与"退出点"两端都能查）：`Module` 编译后不可变，
     /// 所以缓存不会失效。存在的理由：查表要能在热路径上用，不能每次扫一遍表。
     eh_index: OnceCell<EhIndex>,
@@ -170,17 +173,19 @@ impl Module {
         instructions: Vec<Instr>,
         eh_regions: HashMap<u32, Vec<EhRegion>>,
         templates: Vec<TemplateSite>,
-        declared_names: HashSet<String>,
+        declared_bindings: HashSet<u32>,
+        bindings: Vec<String>,
     ) -> Self {
         Self {
             name: name.into(),
             constants,
+            bindings,
             code_blocks,
             instructions,
             eh_regions,
             templates,
-            declared_names,
-            const_names: HashSet::new(),
+            declared_bindings,
+            const_bindings: HashSet::new(),
             eh_index: OnceCell::new(),
         }
     }
@@ -1929,6 +1934,7 @@ mod tests {
             HashMap::new(),
             Vec::new(),
             HashSet::new(),
+            Vec::new(),
         );
         assert_eq!(module.name, Some("test".to_string()));
         assert!(module.constants.is_empty());
@@ -1956,6 +1962,7 @@ mod tests {
             HashMap::new(),
             Vec::new(),
             HashSet::new(),
+            Vec::new(),
         );
         let display = format!("{}", module);
         assert!(display.contains("module name=Some(\"main\")"));

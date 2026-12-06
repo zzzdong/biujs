@@ -1,13 +1,12 @@
 module name=Some("main")
-constants 2:
+constants 1:
   c0 = "side"
-  c1 = "f"
 functions 2:
   fn 0: start=0 end=9 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 3
     1: mov [rbp+0], sym_1
-    2: store_env 1, sym_1
-    3: load_env [rbp+1], 1
+    2: store_env 0, sym_1
+    3: load_env [rbp+1], 0
     4: call_ex [rbp+1], 0
     5: subc rsp, rsp, 0
     6: mov [rbp+2], rv

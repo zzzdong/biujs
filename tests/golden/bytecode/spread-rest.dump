@@ -1,9 +1,8 @@
 module name=Some("main")
-constants 4:
+constants 3:
   c0 = "length"
   c1 = "a"
   c2 = "b"
-  c3 = "count"
 functions 2:
   fn 0: start=0 end=29 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 14
@@ -12,7 +11,7 @@ functions 2:
     3: mov [rbp+1], undefined
     4: declare_global_var 2
     5: mov [rbp+2], sym_1
-    6: store_env 3, sym_1
+    6: store_env 0, sym_1
     7: load_const [rbp+3], 1
     8: make_array [rbp+4]
     9: array_push [rbp+4], 1
@@ -30,7 +29,7 @@ functions 2:
     21: make_array [rbp+10]
     22: load_env [rbp+11], 2
     23: array_push_spread [rbp+10], [rbp+11]
-    24: load_env [rbp+12], 3
+    24: load_env [rbp+12], 0
     25: call_spread [rbp+12], undefined, [rbp+10]
     26: mov [rbp+13], rv
     27: mov rv, [rbp+13]

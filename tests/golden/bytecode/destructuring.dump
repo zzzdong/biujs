@@ -1,18 +1,13 @@
 module name=Some("main")
-constants 13:
+constants 8:
   c0 = "a"
-  c1 = "renamed"
-  c2 = "rest"
-  c3 = "first"
-  c4 = "third"
-  c5 = "tail"
-  c6 = "b"
-  c7 = "c"
-  c8 = "d"
-  c9 = "Object"
-  c10 = "keys"
-  c11 = "includes"
-  c12 = "length"
+  c1 = "b"
+  c2 = "c"
+  c3 = "d"
+  c4 = "keys"
+  c5 = "includes"
+  c6 = "third"
+  c7 = "length"
 functions 1:
   fn 0: start=0 end=99 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 59
@@ -32,29 +27,29 @@ functions 1:
     14: load_const [rbp+7], 0
     15: load_const [rbp+8], 0
     16: define_own [rbp+6], [rbp+8], 1
-    17: load_const [rbp+9], 6
-    18: load_const [rbp+10], 6
+    17: load_const [rbp+9], 1
+    18: load_const [rbp+10], 1
     19: define_own [rbp+6], [rbp+10], 2
-    20: load_const [rbp+11], 7
-    21: load_const [rbp+12], 7
+    20: load_const [rbp+11], 2
+    21: load_const [rbp+12], 2
     22: define_own [rbp+6], [rbp+12], 3
-    23: load_const [rbp+13], 8
-    24: load_const [rbp+14], 8
+    23: load_const [rbp+13], 3
+    24: load_const [rbp+14], 3
     25: define_own [rbp+6], [rbp+14], 4
     26: require_object_coercible [rbp+6]
     27: load_const [rbp+15], 0
     28: prop_get [rbp+16], [rbp+6], 0
     29: store_env 0, [rbp+16]
-    30: load_const [rbp+17], 6
-    31: prop_get [rbp+18], [rbp+6], 6
+    30: load_const [rbp+17], 1
+    31: prop_get [rbp+18], [rbp+6], 1
     32: store_env 1, [rbp+18]
     33: make_object [rbp+19]
     34: make_array [rbp+20]
     35: array_push [rbp+20], [rbp+15]
     36: array_push [rbp+20], [rbp+17]
-    37: load_env [rbp+21], 9
+    37: load_env [rbp+21], 6
     38: push [rbp+6]
-    39: call_method [rbp+21], 10, 1
+    39: call_method [rbp+21], 4, 1
     40: subc rsp, rsp, 1
     41: mov [rbp+22], rv
     42: make_iter [rbp+23], [rbp+22]
@@ -77,7 +72,7 @@ functions 1:
     59: seq [rbp+35], [rbp+34], undefined
     60: not [rbp+36], [rbp+33]
     61: bitor [rbp+37], [rbp+36], [rbp+35]
-    62: load_const [rbp+38], 4
+    62: load_const [rbp+38], 6
     63: mov [rbp+39], [rbp+34]
     64: br_if [rbp+37], 24, 1
     65: store_env 4, [rbp+39]
@@ -90,14 +85,14 @@ functions 1:
     72: load_env [rbp+44], 1
     73: addx [rbp+45], [rbp+43], [rbp+44]
     74: load_env [rbp+46], 2
-    75: prop_get [rbp+47], [rbp+46], 7
+    75: prop_get [rbp+47], [rbp+46], 2
     76: addx [rbp+48], [rbp+45], [rbp+47]
     77: load_env [rbp+49], 3
     78: addx [rbp+50], [rbp+48], [rbp+49]
     79: load_env [rbp+51], 4
     80: addx [rbp+52], [rbp+50], [rbp+51]
     81: load_env [rbp+53], 5
-    82: prop_get [rbp+54], [rbp+53], 12
+    82: prop_get [rbp+54], [rbp+53], 7
     83: addx [rbp+55], [rbp+52], [rbp+54]
     84: mov rv, [rbp+55]
     85: halt
@@ -107,7 +102,7 @@ functions 1:
     89: mov [rbp+39], [rbp+56]
     90: br -25
     91: push [rbp+24]
-    92: call_method [rbp+20], 11, 1
+    92: call_method [rbp+20], 5, 1
     93: subc rsp, rsp, 1
     94: mov [rbp+57], rv
     95: br_if [rbp+57], -51, 1

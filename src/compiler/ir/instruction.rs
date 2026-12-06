@@ -210,7 +210,7 @@ pub enum Instruction {
         flags: Value,
     },
     DeclareLexical {
-        name: Value,
+        binding: u32,
     },
     /// ES `SetFunctionName`: (re)define the `name` own property of a function or
     /// class object that has just been created.
@@ -233,12 +233,12 @@ pub enum Instruction {
     /// latter raises a `ReferenceError` while it is still open. Using `StoreEnv`
     /// for both would make the declaration throw at itself.
     InitLexical {
-        name: Value,
+        binding: u32,
         value: Value,
     },
     LoadEnv {
         dst: Value,
-        name: Value,
+        binding: u32,
     },
     Move {
         dst: Value,
@@ -326,7 +326,7 @@ pub enum Instruction {
     },
     /// Write into the global (environment) binding of `name`.
     StoreEnv {
-        name: Value,
+        binding: u32,
         value: Value,
     },
 
@@ -527,7 +527,7 @@ pub enum Instruction {
     /// Unlike `LoadEnv` it yields `"undefined"` instead of throwing.
     TypeOfEnv {
         dst: Value,
-        name: Value,
+        binding: u32,
     },
     New {
         dst: Value,
@@ -560,20 +560,20 @@ pub enum Instruction {
     /// MakeCell - Bind the shared cell of a captured function-local in the
     /// current frame's environment (see `ClosureVar`).
     MakeCell {
-        name: Value,
+        binding: u32,
     },
-    /// PopEnvCell - retire the innermost cell of `name` when a block exits.
+    /// PopEnvCell - retire the innermost cell of `binding` when a block exits.
     ///
     /// A block-scoped `let` captured by a closure gets a live cell at the point
     /// the closure is created; the cell must stop shadowing an outer binding of
     /// the same name when the block ends (P2 §2.5).
     PopEnvCell {
-        name: Value,
+        binding: u32,
     },
     /// DeclareGlobalVar - create a global binding for a hoisted `var` without
     /// overwriting an existing property (ES `CreateGlobalVarBinding`, P2 §2.6).
     DeclareGlobalVar {
-        name: Value,
+        binding: u32,
     },
     /// ClosureVar - Capture the cell named `name` for the next Make*FuncObj.
     ///
@@ -583,7 +583,7 @@ pub enum Instruction {
     /// copy preserves); with `false` the name is left alone so it resolves
     /// through the global environment at run time.
     ClosureVar {
-        name: Value,
+        binding: u32,
         value: Value,
         fallback: bool,
     },
@@ -635,9 +635,9 @@ impl Instruction {
             Instruction::MakeRegExp { dst, source, flags } => {
                 (vec![*dst], vec![*source, *flags])
             }
-            Instruction::DeclareLexical { name } => (vec![], vec![*name]),
+            Instruction::DeclareLexical { .. } => (vec![], vec![]),
             Instruction::SetFunctionName { func, name, .. } => (vec![], vec![*func, *name]),
-            Instruction::InitLexical { name, value } => (vec![], vec![*name, *value]),
+            Instruction::InitLexical { binding: _, value } => (vec![], vec![*value]),
             Instruction::LoadEnv { dst, .. } => (vec![*dst], vec![]),
             Instruction::Move { dst, src } => (vec![*dst], vec![*src]),
             Instruction::UnaryOp { op: _, dst, src } => (vec![*dst], vec![*src]),
@@ -766,7 +766,7 @@ impl Instruction {
                 index,
             } => (vec![*dst], vec![*object, *index]),
             Instruction::Arguments { dst } => (vec![*dst], vec![]),
-            Instruction::StoreEnv { name, value } => (vec![], vec![*name, *value]),
+            Instruction::StoreEnv { binding: _, value } => (vec![], vec![*value]),
             Instruction::Halt { value } => (vec![], value.iter().cloned().collect()),
             Instruction::PushSeh { .. } => (vec![], vec![]),
             Instruction::PopSeh { .. } => (vec![], vec![]),
@@ -805,13 +805,13 @@ impl Instruction {
                 captured_this,
             } => (vec![*dst], vec![*func_id, *captured_this]),
             Instruction::ClosureVar {
-                name,
+                binding: _,
                 value,
                 fallback: _,
-            } => (vec![], vec![*name, *value]),
-            Instruction::MakeCell { name } => (vec![], vec![*name]),
-            Instruction::PopEnvCell { name } => (vec![], vec![*name]),
-            Instruction::DeclareGlobalVar { name } => (vec![], vec![*name]),
+            } => (vec![], vec![*value]),
+            Instruction::MakeCell { .. } => (vec![], vec![]),
+            Instruction::PopEnvCell { .. } => (vec![], vec![]),
+            Instruction::DeclareGlobalVar { .. } => (vec![], vec![]),
         }
     }
 }
@@ -828,9 +828,9 @@ impl std::fmt::Display for Instruction {
             Instruction::MakeRegExp { dst, source, flags } => {
                 write!(f, "make_regexp {dst}, {source}, {flags}")
             }
-            Instruction::DeclareLexical { name } => write!(f, "declare_lexical {name}"),
-            Instruction::InitLexical { name, value } => {
-                write!(f, "init_lexical {name}, {value}")
+            Instruction::DeclareLexical { binding } => write!(f, "declare_lexical #{binding}"),
+            Instruction::InitLexical { binding, value } => {
+                write!(f, "init_lexical #{binding}, {value}")
             }
             Instruction::SetFunctionName { func, name, prefix } => {
                 if let Some(prefix) = prefix {
@@ -839,8 +839,8 @@ impl std::fmt::Display for Instruction {
                     write!(f, "set_function_name {func}, {name}")
                 }
             }
-            Instruction::LoadEnv { dst, name } => {
-                write!(f, "{dst} = load_env {name}")
+            Instruction::LoadEnv { dst, binding } => {
+                write!(f, "{dst} = load_env #{binding}")
             }
             Instruction::Move { dst, src } => {
                 write!(f, "{dst} = move {src}")
@@ -1068,8 +1068,8 @@ impl std::fmt::Display for Instruction {
             } => {
                 write!(f, "{dst} = index_delete {object}[{index}]")
             }
-            Instruction::StoreEnv { name, value } => {
-                write!(f, "store_env {name}, {value}")
+            Instruction::StoreEnv { binding, value } => {
+                write!(f, "store_env #{binding}, {value}")
             }
             Instruction::Arguments { dst } => {
                 write!(f, "{dst} = arguments")
@@ -1117,8 +1117,8 @@ impl std::fmt::Display for Instruction {
             Instruction::TypeOf { dst, src } => {
                 write!(f, "{dst} = typeof {src}")
             }
-            Instruction::TypeOfEnv { dst, name } => {
-                write!(f, "{dst} = typeof_env {name}")
+            Instruction::TypeOfEnv { dst, binding } => {
+                write!(f, "{dst} = typeof_env #{binding}")
             }
             Instruction::New {
                 dst,
@@ -1158,20 +1158,22 @@ impl std::fmt::Display for Instruction {
                 write!(f, "{dst} = make_arrow_func_obj {func_id} {captured_this}")
             }
             Instruction::ClosureVar {
-                name,
+                binding,
                 value,
                 fallback,
             } => {
-                write!(f, "closure_var {name}, {value}")?;
+                write!(f, "closure_var #{binding}, {value}")?;
                 if !fallback {
                     write!(f, " (no-fallback)")
                 } else {
                     Ok(())
                 }
             }
-            Instruction::MakeCell { name } => write!(f, "make_cell {name}"),
-            Instruction::PopEnvCell { name } => write!(f, "pop_env_cell {name}"),
-            Instruction::DeclareGlobalVar { name } => write!(f, "declare_global_var {name}"),
+            Instruction::MakeCell { binding } => write!(f, "make_cell #{binding}"),
+            Instruction::PopEnvCell { binding } => write!(f, "pop_env_cell #{binding}"),
+            Instruction::DeclareGlobalVar { binding } => {
+                write!(f, "declare_global_var #{binding}")
+            }
         }
     }
 }

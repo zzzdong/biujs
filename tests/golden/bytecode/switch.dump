@@ -1,15 +1,14 @@
 module name=Some("main")
-constants 4:
+constants 3:
   c0 = "zero"
   c1 = "small"
   c2 = "other"
-  c3 = "classify"
 functions 2:
   fn 0: start=0 end=10 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 3
     1: mov [rbp+0], sym_1
-    2: store_env 3, sym_1
-    3: load_env [rbp+1], 3
+    2: store_env 0, sym_1
+    3: load_env [rbp+1], 0
     4: push 2
     5: call_ex [rbp+1], 1
     6: subc rsp, rsp, 1

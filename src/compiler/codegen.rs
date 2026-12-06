@@ -130,16 +130,17 @@ impl Codegen {
                         let flags = self.gen_operand(flags);
                         self.codes.push(Instr::MakeRegExp { dst: dst, source: source, flags: flags });
                     }
-                    Instruction::DeclareLexical { name } => {
-                        let name = name.to_operand();
-                        self.codes
-                            .push(Instr::DeclareLexical { name: name });
+                    Instruction::DeclareLexical { binding } => {
+                        self.codes.push(Instr::DeclareLexical {
+                            name: Operand::new_immd(binding as isize),
+                        });
                     }
-                    Instruction::InitLexical { name, value } => {
-                        let name = name.to_operand();
+                    Instruction::InitLexical { binding, value } => {
                         let value = self.gen_operand(value);
-                        self.codes
-                            .push(Instr::InitLexical { name: name, value: value });
+                        self.codes.push(Instr::InitLexical {
+                            name: Operand::new_immd(binding as isize),
+                            value,
+                        });
                     }
                     Instruction::SetFunctionName {
                         func,
@@ -160,10 +161,12 @@ impl Codegen {
                                 .push(Instr::SetFunctionName { func, name });
                         }
                     }
-                    Instruction::LoadEnv { dst, name } => {
+                    Instruction::LoadEnv { dst, binding } => {
                         let dst = self.gen_operand(dst);
-                        self.codes
-                            .push(Instr::LoadEnv { dst: dst, name: name.to_operand() });
+                        self.codes.push(Instr::LoadEnv {
+                            dst,
+                            name: Operand::new_immd(binding as isize),
+                        });
                     }
                     Instruction::Move { dst, src } => {
                         let src = self.gen_operand(src);
@@ -281,11 +284,12 @@ impl Codegen {
                         self.codes
                             .push(Instr::IndexDelete { dst: dst, object: object, index: index });
                     }
-                    Instruction::StoreEnv { name, value } => {
-                        let name = name.to_operand();
+                    Instruction::StoreEnv { binding, value } => {
                         let value = self.gen_operand(value);
-                        self.codes
-                            .push(Instr::StoreEnv { name: name, value: value });
+                        self.codes.push(Instr::StoreEnv {
+                            name: Operand::new_immd(binding as isize),
+                            value,
+                        });
                     }
                     Instruction::Arguments { dst } => {
                         let dst = self.gen_operand(dst);
@@ -421,10 +425,12 @@ impl Codegen {
                         let src = self.gen_operand(src);
                         self.codes.push(Instr::TypeOf { dst: dst, src: src });
                     }
-                    Instruction::TypeOfEnv { dst, name } => {
+                    Instruction::TypeOfEnv { dst, binding } => {
                         let dst = self.gen_operand(dst);
-                        self.codes
-                            .push(Instr::TypeOfEnv { dst: dst, name: name.to_operand() });
+                        self.codes.push(Instr::TypeOfEnv {
+                            dst,
+                            name: Operand::new_immd(binding as isize),
+                        });
                     }
                     Instruction::New {
                         dst,
@@ -464,30 +470,32 @@ impl Codegen {
                         self.codes.push(Instr::MakeArrowFuncObj { dst: dst, func: func_id, captured_this: captured_this });
                     }
                     Instruction::ClosureVar {
-                        name,
+                        binding,
                         value,
                         fallback,
                     } => {
-                        let name = name.to_operand();
                         let value = self.gen_operand(value);
                         let fallback = Operand::new_immd(if fallback { 1 } else { 0 });
                         self.codes.push(Instr::ClosureVar {
-                            name: name,
-                            value: value,
-                            fallback: fallback,
+                            name: Operand::new_immd(binding as isize),
+                            value,
+                            fallback,
                         });
                     }
-                    Instruction::MakeCell { name } => {
-                        let name = name.to_operand();
-                        self.codes.push(Instr::MakeCell { name: name });
+                    Instruction::MakeCell { binding } => {
+                        self.codes.push(Instr::MakeCell {
+                            name: Operand::new_immd(binding as isize),
+                        });
                     }
-                    Instruction::PopEnvCell { name } => {
-                        let name = name.to_operand();
-                        self.codes.push(Instr::PopEnvCell { name: name });
+                    Instruction::PopEnvCell { binding } => {
+                        self.codes.push(Instr::PopEnvCell {
+                            name: Operand::new_immd(binding as isize),
+                        });
                     }
-                    Instruction::DeclareGlobalVar { name } => {
-                        let name = name.to_operand();
-                        self.codes.push(Instr::DeclareGlobalVar { name: name });
+                    Instruction::DeclareGlobalVar { binding } => {
+                        self.codes.push(Instr::DeclareGlobalVar {
+                            name: Operand::new_immd(binding as isize),
+                        });
                     }
 
                     // Control Flow Instructions

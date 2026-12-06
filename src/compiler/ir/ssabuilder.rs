@@ -729,8 +729,7 @@ impl<'a> SSABuilder<'a> {
                 SSABuilder::rename_use(object, stacks);
                 SSABuilder::rename_use(index, stacks);
             }
-            Instruction::StoreEnv { name, value } => {
-                SSABuilder::rename_use(name, stacks);
+            Instruction::StoreEnv { binding: _, value } => {
                 SSABuilder::rename_use(value, stacks);
             }
             Instruction::Arguments { dst } => {
@@ -923,15 +922,9 @@ impl<'a> SSABuilder<'a> {
                 // used to come out `undefined`.
                 SSABuilder::rename_definition(dst, new_versions);
             }
-            Instruction::DeclareLexical { name } => {
-                SSABuilder::rename_use(name, stacks);
-            }
-            Instruction::InitLexical { name, value } => {
-                // `name` is a constant, but `value` is not: it has to be renamed
-                // like any other operand, or codegen sees a stale id and writes an
-                // unwritten register — which is exactly how `class Foo {}` bound
-                // `undef` (measured: `typeof Foo === "undefined"`).
-                SSABuilder::rename_use(name, stacks);
+            Instruction::DeclareLexical { .. } => {}
+            Instruction::InitLexical { binding: _, value } => {
+                // `binding` is a plain id; `value` still needs SSA renaming.
                 SSABuilder::rename_use(value, stacks);
             }
             Instruction::SetFunctionName { func, name, .. } => {
@@ -959,9 +952,8 @@ impl<'a> SSABuilder<'a> {
                 SSABuilder::rename_definition(dst, new_versions);
                 SSABuilder::rename_use(src, stacks);
             }
-            Instruction::TypeOfEnv { dst, name } => {
+            Instruction::TypeOfEnv { dst, binding: _ } => {
                 SSABuilder::rename_definition(dst, new_versions);
-                SSABuilder::rename_use(name, stacks);
             }
             Instruction::New {
                 dst,
@@ -991,7 +983,7 @@ impl<'a> SSABuilder<'a> {
                 SSABuilder::rename_use(captured_this, stacks);
             }
             Instruction::ClosureVar {
-                name: _,
+                binding: _,
                 value,
                 fallback: _,
             } => {

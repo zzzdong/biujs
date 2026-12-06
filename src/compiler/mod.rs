@@ -1,3 +1,4 @@
+pub mod binding;
 pub mod codegen;
 pub mod error;
 pub mod ir;
@@ -65,11 +66,24 @@ impl Compiler {
             .directives
             .iter()
             .any(|directive| directive.expression.value.as_str() == "use strict");
-        // The strict rule needs the set of names the script declares anywhere;
-        // see `Module::declared_names`.
-        let declared_names = crate::compiler::lowering::collect_declared_names(&program.body)
-            .into_iter()
+        // 2c. Binding identity table — shared by the script lowerer and every
+        // nested function lowerer so a binding keeps one id across frames.
+        let mut binding_table = crate::compiler::binding::BindingTable::new();
+        let declared_names = crate::compiler::lowering::collect_declared_names(&program.body);
+        let const_names = crate::compiler::lowering::collect_script_const_names(&program.body);
+        // 先把所有名字驻留进表，保证 lowerer 发射的 binding id 与这里一致。
+        for name in declared_names.iter().chain(const_names.iter()) {
+            binding_table.intern(name);
+        }
+        let declared_bindings = declared_names
+            .iter()
+            .map(|n| binding_table.intern(n).index() as u32)
             .collect::<HashSet<_>>();
+        let const_bindings = const_names
+            .iter()
+            .map(|n| binding_table.intern(n).index() as u32)
+            .collect::<HashSet<_>>();
+        let binding_table = std::rc::Rc::new(std::cell::RefCell::new(binding_table));
 
         // 3. Create IR unit and main function
         let mut unit = IrUnit::new();
@@ -88,7 +102,9 @@ impl Compiler {
         {
             let mut builder = FunctionBuilder::new(&mut unit, &mut main_func);
             let symbols = SymbolTable::new();
-            let mut lower = JSASTLower::new_script(&mut builder, symbols, source);
+            let mut lower = JSASTLower::new_script(
+                &mut builder, symbols, std::rc::Rc::clone(&binding_table), source,
+            );
             lower.lower_program(&program);
         }
         // FunctionBuilder dropped, borrows released
@@ -226,11 +242,10 @@ impl Compiler {
             all_codes,
             eh_regions,
             unit.templates,
-            declared_names,
+            declared_bindings,
+            binding_table.borrow().clone().into_names(),
         );
-        // 脚本顶层不可变绑定的名字：`StoreEnv` 靠它拒绝嵌套函数对 `const` 的写入
-        // （编译期的绑定表在嵌套函数里看不到这些名字）。
-        module.const_names = crate::compiler::lowering::collect_script_const_names(&program.body);
+        module.const_bindings = const_bindings;
         Ok(module)
     }
 }

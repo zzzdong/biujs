@@ -1,22 +1,19 @@
 module name=Some("main")
-constants 3:
-  c0 = "x"
-  c1 = "add"
-  c2 = "outer"
+constants 0:
 functions 4:
   fn 0: start=0 end=23 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 8
     1: mov [rbp+0], sym_1
-    2: store_env 1, sym_1
+    2: store_env 0, sym_1
     3: mov [rbp+1], sym_2
-    4: store_env 2, sym_2
-    5: load_env [rbp+2], 1
+    4: store_env 1, sym_2
+    5: load_env [rbp+2], 0
     6: push 2
     7: push 1
     8: call_ex [rbp+2], 2
     9: subc rsp, rsp, 2
     10: mov [rbp+3], rv
-    11: load_env [rbp+4], 2
+    11: load_env [rbp+4], 1
     12: push 3
     13: call_ex [rbp+4], 1
     14: subc rsp, rsp, 1
@@ -39,12 +36,12 @@ functions 4:
     30: ret
   fn 2: start=31 end=41 exit=40 name="outer" arity=1 flags=-
     31: addc rsp, rsp, 5
-    32: make_cell 0
+    32: make_cell 2
     33: arguments [rbp+0]
     34: mov [rbp+1], [rbp-1]
-    35: init_lexical 0, [rbp+1]
+    35: init_lexical 2, [rbp+1]
     36: mov [rbp+2], sym_2
-    37: closure_var 0, [rbp+3], 0
+    37: closure_var 2, [rbp+3], 0
     38: make_func_obj [rbp+4], sym_3
     39: mov rv, [rbp+4]
     40: ret
@@ -53,7 +50,7 @@ functions 4:
     42: arguments [rbp+0]
     43: mov [rbp+1], [rbp-1]
     44: mov [rbp+2], sym_3
-    45: load_env [rbp+3], 0
+    45: load_env [rbp+3], 2
     46: addx [rbp+4], [rbp+3], [rbp+1]
     47: mov rv, [rbp+4]
     48: ret

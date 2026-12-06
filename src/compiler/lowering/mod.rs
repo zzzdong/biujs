@@ -654,6 +654,9 @@ fn static_member_name(key: &MemberKey, accessor: Option<bool>) -> Option<String>
 pub struct JSASTLower<'a> {
     builder: &'a mut dyn InstBuilder,
     symbols: SymbolTable<Variable>,
+    /// Shared across all lowerers of one compilation: a binding keeps one id
+    /// even when a nested function's environment is a different frame.
+    bindings: std::rc::Rc<std::cell::RefCell<crate::compiler::binding::BindingTable>>,
     loop_contexts: Vec<LoopContext>,
     /// Open `label:` targets, innermost last.
     labels: Vec<LabelContext>,
@@ -737,6 +740,7 @@ impl<'a> JSASTLower<'a> {
     pub fn new(
         builder: &'a mut dyn InstBuilder,
         symbols: SymbolTable<Variable>,
+        bindings: std::rc::Rc<std::cell::RefCell<crate::compiler::binding::BindingTable>>,
         source: &'a str,
     ) -> Self {
         // The innermost scope of the incoming table is where this function's
@@ -746,6 +750,7 @@ impl<'a> JSASTLower<'a> {
         Self {
             builder,
             symbols,
+            bindings,
             loop_contexts: Vec::new(),
             labels: Vec::new(),
             pending_labels: Vec::new(),
@@ -772,9 +777,10 @@ impl<'a> JSASTLower<'a> {
     pub fn new_script(
         builder: &'a mut dyn InstBuilder,
         symbols: SymbolTable<Variable>,
+        bindings: std::rc::Rc<std::cell::RefCell<crate::compiler::binding::BindingTable>>,
         source: &'a str,
     ) -> Self {
-        let mut lower = Self::new(builder, symbols, source);
+        let mut lower = Self::new(builder, symbols, bindings, source);
         lower.is_script = true;
         lower
     }
@@ -862,7 +868,7 @@ impl<'a> JSASTLower<'a> {
         ));
         let ctor = self
             .builder
-            .load_external_variable("ReferenceError".to_string());
+            .load_external_variable(self.binding_id("ReferenceError"));
         let error = self.builder.new_(ctor, vec![message]);
         self.builder.throw_value(error);
         Value::Primitive(Primitive::Undefined)
@@ -875,7 +881,7 @@ impl<'a> JSASTLower<'a> {
         ));
         let ctor = self
             .builder
-            .load_external_variable("ReferenceError".to_string());
+            .load_external_variable(self.binding_id("ReferenceError"));
         let error = self.builder.new_(ctor, vec![message]);
         self.builder.throw_value(error);
         Value::Primitive(Primitive::Undefined)
@@ -898,7 +904,7 @@ impl<'a> JSASTLower<'a> {
         ));
         let ctor = self
             .builder
-            .load_external_variable("TypeError".to_string());
+            .load_external_variable(self.binding_id("TypeError"));
         let error = self.builder.new_(ctor, vec![message]);
         self.builder.throw_value(error);
         Value::Primitive(Primitive::Undefined)
@@ -1080,11 +1086,15 @@ impl<'a> JSASTLower<'a> {
     /// otherwise.
     fn load_binding(&mut self, name: &str) -> Value {
         if self.is_env_backed(name) {
-            return self.builder.load_env(name);
+            let id = self.binding_id(name);
+            return self.builder.load_env(id);
         }
         match self.symbols.lookup(name) {
             Some(var) => var.slot,
-            None => self.builder.load_external_variable(name.to_string()),
+            None => {
+                let id = self.binding_id(name);
+                self.builder.load_external_variable(id)
+            }
         }
     }
 
@@ -1092,7 +1102,8 @@ impl<'a> JSASTLower<'a> {
     /// otherwise. A name with no binding at all is a global assignment.
     fn store_binding(&mut self, name: &str, value: Value) {
         if self.is_env_backed(name) {
-            self.builder.store_env(name, value);
+            let id = self.binding_id(name);
+            self.builder.store_env(id, value);
             return;
         }
         if let Some(var) = self.symbols.lookup(name) {
@@ -1107,8 +1118,8 @@ impl<'a> JSASTLower<'a> {
     /// which refuses to write a cell that is still in its dead zone.
     fn init_binding(&mut self, name: &str, value: Value) {
         if self.is_captured_local(name) {
-            let name_const = self.make_name_constant(name);
-            self.builder.init_lexical(name_const, value);
+            let id = self.binding_id(name);
+            self.builder.init_lexical(id, value);
             return;
         }
         if let Some(var) = self.symbols.lookup(name) {
@@ -1131,8 +1142,8 @@ impl<'a> JSASTLower<'a> {
             .collect();
         names.sort();
         for name in names {
-            let name_const = self.make_name_constant(&name);
-            self.builder.make_cell(name_const);
+            let id = self.binding_id(&name);
+            self.builder.make_cell(id);
         }
     }
 
@@ -1149,10 +1160,11 @@ impl<'a> JSASTLower<'a> {
         // 分支里的 case 1: const x = 1）。后者如果走 StoreEnv，会被运行期的
         // 常量赋值检查当成非法写入 —— 而它正是初始化。
         if self.script_lexical.contains(name) || self.script_consts.contains(name) {
-            let name_const = self.make_name_constant(name);
-            self.builder.init_lexical(name_const, value);
+            let id = self.binding_id(name);
+            self.builder.init_lexical(id, value);
         } else {
-            self.builder.store_external_variable(name.to_string(), value);
+            let id = self.binding_id(name);
+            self.builder.store_external_variable(id, value);
         }
         self.global_names.insert(name.to_string());
     }
@@ -1160,9 +1172,18 @@ impl<'a> JSASTLower<'a> {
     /// Re-publish a global after it has been reassigned.
     fn sync_global(&mut self, name: &str, value: Value) {
         if self.global_names.contains(name) {
-            self.builder
-                .store_external_variable(name.to_string(), value);
+            self.store_global_name(name, value);
         }
+    }
+
+    fn store_global_name(&mut self, name: &str, value: Value) {
+        let id = self.binding_id(name);
+        self.builder.store_external_variable(id, value);
+    }
+
+    fn load_global_name(&mut self, name: &str) -> Value {
+        let id = self.binding_id(name);
+        self.builder.load_external_variable(id)
     }
 
     /// Lower a complete JS program (top-level).
@@ -1452,7 +1473,7 @@ impl<'a> JSASTLower<'a> {
                 let parent = self.lower_expression(super_expr);
                 super_ctor = Some(parent);
                 let parent_proto = self.builder.get_property(parent, "prototype");
-                let object_fn = self.builder.load_external_variable("Object".to_string());
+                let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
                 self.builder
                     .call_property(object_fn, "create", vec![parent_proto])
             }
@@ -1520,7 +1541,7 @@ impl<'a> JSASTLower<'a> {
             // object and the property landed under "[object Object]".
             let symbols = self.nested_function_symbols(&[]);
             let mut func_builder = FunctionBuilder::new(self.builder.module_mut(), &mut func);
-            let mut func_lower = JSASTLower::new(&mut func_builder, symbols, self.source);
+            let mut func_lower = JSASTLower::new(&mut func_builder, symbols, std::rc::Rc::clone(&self.bindings), self.source);
             let entry = func_lower.create_block("default_ctor");
             func_lower.builder.set_entry(entry);
             func_lower.builder.switch_to_block(entry);
@@ -1589,7 +1610,7 @@ impl<'a> JSASTLower<'a> {
             let super_desc = self.data_descriptor(parent, true, false, true);
             self.define_property_named(func_obj, "__super__", super_desc);
             // Static inheritance: `Object.setPrototypeOf(child, parent)`.
-            let object_fn = self.builder.load_external_variable("Object".to_string());
+            let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
             self.builder
                 .call_property(object_fn, "setPrototypeOf", vec![func_obj, parent]);
         }
@@ -1784,7 +1805,7 @@ impl<'a> JSASTLower<'a> {
 
     /// `Object.getPrototypeOf(value)` as an IR value.
     fn get_prototype_of(&mut self, value: Value) -> Value {
-        let object_fn = self.builder.load_external_variable("Object".to_string());
+        let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
         self.builder
             .call_property(object_fn, "getPrototypeOf", vec![value])
     }
@@ -1802,8 +1823,8 @@ impl<'a> JSASTLower<'a> {
             // the declaration — not the function prologue — so each loop
             // iteration gets a fresh one (P2 §2.5).
             if self.block_cells.contains(&name) {
-                let name_const = self.make_name_constant(&name);
-                self.builder.make_cell(name_const);
+                let id = self.binding_id(&name);
+                self.builder.make_cell(id);
             }
 
             // ES `NamedEvaluation`: `var f = function () {}` names the function
@@ -1923,15 +1944,22 @@ impl<'a> JSASTLower<'a> {
             // onto the global object), and an entry created here is the temporal
             // dead zone for any function called before the declaration runs.
             if declare_in_script_record {
-                let name_const = self.make_name_constant(&name);
-                self.builder.declare_lexical(name_const);
+                let id = self.binding_id(&name);
+                self.builder.declare_lexical(id);
                 self.script_lexical.insert(name.clone());
             }
         }
     }
 
-    /// A `Constant::String` operand carrying `name` (what `LoadEnv`/`StoreEnv`
-    /// and `DeclareLexical` read out of the constant pool).
+    /// Binding id for `name` (P2 §2.4). All environment instructions carry this
+    /// integer directly; the name survives only in `Module::bindings` for the
+    /// global-object path and diagnostics.
+    fn binding_id(&self, name: &str) -> u32 {
+        self.bindings.borrow_mut().intern(name).index() as u32
+    }
+
+    /// A plain string constant (regex source/flags, function names, …). Not a
+    /// binding: environment instructions use [`Self::binding_id`] instead.
     fn make_name_constant(&mut self, name: &str) -> Value {
         self.builder.make_constant(crate::bytecode::Constant::String(
             std::sync::Arc::new(name.to_string()),
@@ -1957,8 +1985,9 @@ impl<'a> JSASTLower<'a> {
                     // entry and starts holding `undefined`. That first write
                     // initializes the cell, so it goes through `InitLexical`
                     // (a plain `StoreEnv` would hit the dead-zone check).
+                    let id = self.binding_id(&name);
                     self.builder
-                        .init_lexical_name(&name, Value::Primitive(Primitive::Undefined));
+                        .init_lexical_name(id, Value::Primitive(Primitive::Undefined));
                 } else {
                     self.builder
                         .assign(dst, Value::Primitive(Primitive::Undefined));
@@ -1967,8 +1996,8 @@ impl<'a> JSASTLower<'a> {
                 if self.at_script_var_scope() {
                     // 声明与赋值分开：提升的 `var` 用专门的指令创建全局属性，
                     //不再伪装成一次 `StoreEnv undefined`（P2 §2.6）。
-                    let name_const = self.make_name_constant(&name);
-                    self.builder.declare_global_var(name_const);
+                    let id = self.binding_id(&name);
+                    self.builder.declare_global_var(id);
                     self.global_names.insert(name.clone());
                 }
             }
@@ -2198,7 +2227,7 @@ impl<'a> JSASTLower<'a> {
     fn lower_for_in(&mut self, for_in: &ForInStatement<'_>) {
         self.enter_for_head_scope(&for_in.left);
         let obj = self.lower_expression(&for_in.right);
-        let object_fn = self.builder.load_external_variable("Object".to_string());
+        let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
         let keys = self
             .builder
             .call_property(object_fn, "__forInKeys__", vec![obj]);
@@ -2295,9 +2324,9 @@ impl<'a> JSASTLower<'a> {
                         if self.block_cells.contains(id.name.as_str()) {
                             // Fresh cell per iteration; closures capture the
                             // cell, so the loop gets one binding per turn.
-                            let name_const = self.make_name_constant(id.name.as_str());
-                            self.builder.make_cell(name_const.clone());
-                            self.builder.init_lexical(name_const, item.clone());
+                            let id = self.binding_id(id.name.as_str());
+                            self.builder.make_cell(id);
+                            self.builder.init_lexical(id, item.clone());
                         } else {
                             self.builder.assign(dst, item.clone());
                         }
@@ -2338,8 +2367,7 @@ impl<'a> JSASTLower<'a> {
                         self.sync_global(ident.name.as_str(), item);
                     }
                     None => {
-                        self.builder
-                            .store_external_variable(ident.name.to_string(), item);
+                        self.store_global_name(ident.name.as_str(), item);
                     }
                 }
             }
@@ -2592,8 +2620,8 @@ impl<'a> JSASTLower<'a> {
         names.sort();
         names.dedup();
         for name in names {
-            let name_const = self.make_name_constant(&name);
-            self.builder.pop_env_cell(name_const);
+            let id = self.binding_id(&name);
+            self.builder.pop_env_cell(id);
         }
     }
 
@@ -3080,17 +3108,17 @@ impl<'a> JSASTLower<'a> {
             // environment there gave the outer value (`{ let x = 2; }` read 1).
             let is_script_binding = self.symbols.lookup_depth(ident.name.as_str()) == Some(0);
             if is_script_binding && self.global_names.contains(ident.name.as_str()) {
-                return self.builder.load_external_variable(ident.name.to_string());
+                return self.load_global_name(ident.name.as_str());
             }
             // A captured local lives in its cell: read the cell, or a closure
             // would observe the creation-time value instead of the live one.
             if self.is_env_backed(ident.name.as_str()) {
-                return self.builder.load_env(ident.name.as_str());
+                return self.load_global_name(ident.name.as_str());
             }
             var.slot
         } else {
             // Try loading as external/global variable
-            self.builder.load_external_variable(ident.name.to_string())
+            self.load_global_name(ident.name.as_str())
         }
     }
 
@@ -3176,7 +3204,8 @@ impl<'a> JSASTLower<'a> {
                 && self.symbols.lookup(name).is_none()
                 && !self.global_names.contains(name)
             {
-                return self.builder.typeof_env(name.to_string());
+                let id = self.binding_id(name);
+                return self.builder.typeof_env(id);
             }
         }
         let arg = self.lower_expression(expr);
@@ -3245,12 +3274,9 @@ impl<'a> JSASTLower<'a> {
                 // environment: the cached register copy may be stale after a
                 // nested function stored to the same global.
                 if self.global_names.contains(ident.name.as_str()) {
-                    let current = self
-                        .builder
-                        .load_external_variable(ident.name.to_string());
+                    let current = self.load_global_name(ident.name.as_str());
                     let (old_num, new_val) = self.lower_update_step(current, op);
-                    self.builder
-                        .store_external_variable(ident.name.to_string(), new_val);
+                    self.store_global_name(ident.name.as_str(), new_val);
                     return if update.prefix { new_val } else { old_num };
                 }
                 match self.symbols.lookup(ident.name.as_str()) {
@@ -3272,12 +3298,9 @@ impl<'a> JSASTLower<'a> {
                     }
                     None => {
                         // Undeclared target: treat as a global slot.
-                        let current = self
-                            .builder
-                            .load_external_variable(ident.name.to_string());
+                        let current = self.load_global_name(ident.name.as_str());
                         let (old_num, new_val) = self.lower_update_step(current, op);
-                        self.builder
-                            .store_external_variable(ident.name.to_string(), new_val);
+                        self.store_global_name(ident.name.as_str(), new_val);
                         if update.prefix { new_val } else { old_num }
                     }
                 }
@@ -3421,14 +3444,11 @@ impl<'a> JSASTLower<'a> {
                     let value = if assign.operator == AssignmentOperator::Assign {
                         rhs
                     } else {
-                        let current = self
-                            .builder
-                            .load_external_variable(ident.name.to_string());
+                        let current = self.load_global_name(ident.name.as_str());
                         self.compound_binop(assign.operator, current, rhs)
                             .unwrap_or(rhs)
                     };
-                    self.builder
-                        .store_external_variable(ident.name.to_string(), value);
+                    self.store_global_name(ident.name.as_str(), value);
                     return value;
                 }
                 match self.symbols.lookup(ident.name.as_str()) {
@@ -3465,14 +3485,11 @@ impl<'a> JSASTLower<'a> {
                         let value = if assign.operator == AssignmentOperator::Assign {
                             rhs
                         } else {
-                            let current = self
-                                .builder
-                                .load_external_variable(ident.name.to_string());
+                            let current = self.load_global_name(ident.name.as_str());
                             self.compound_binop(assign.operator, current, rhs)
                                 .unwrap_or(rhs)
                         };
-                        self.builder
-                            .store_external_variable(ident.name.to_string(), value);
+                        self.store_global_name(ident.name.as_str(), value);
                         value
                     }
                 }
@@ -3485,7 +3502,7 @@ impl<'a> JSASTLower<'a> {
                 let rhs = self.lower_expression(&assign.right);
                 // PutValue 在 RHS 之后才做 base 的 RequireObjectCoercible 与
                 // 键的 ToPropertyKey。
-                let object_fn = self.builder.load_external_variable("Object".to_string());
+                let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
                 let _ = self.builder.call_property(
                     object_fn,
                     "__requireObjectCoercible__",
@@ -3808,7 +3825,7 @@ impl<'a> JSASTLower<'a> {
     fn lower_member_key(&mut self, key: &PropertyKey<'_>, computed: bool) -> MemberKey {
         if computed {
             let value = self.lower_property_key_expression(key);
-            let object_fn = self.builder.load_external_variable("Object".to_string());
+            let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
             let key = self
                 .builder
                 .call_property(object_fn, "__toPropertyKey__", vec![value]);
@@ -3837,7 +3854,7 @@ impl<'a> JSASTLower<'a> {
         let value = self.lower_expression(expr);
         let object_fn = self
             .builder
-            .load_external_variable("Object".to_string());
+            .load_external_variable(self.binding_id("Object"));
         let _ = self.builder.call_property(
             object_fn,
             "__requireObjectCoercible__",
@@ -3848,7 +3865,7 @@ impl<'a> JSASTLower<'a> {
 
     /// 对已经求值出的键做 ToPropertyKey（赋值场景下必须等 RHS 求值完再做）。
     fn lower_property_key_value(&mut self, value: Value) -> Value {
-        let object_fn = self.builder.load_external_variable("Object".to_string());
+        let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
         self.builder
             .call_property(object_fn, "__toPropertyKey__", vec![value])
     }
@@ -3889,7 +3906,7 @@ impl<'a> JSASTLower<'a> {
             ),
             MemberKey::Dynamic(value) => value.clone(),
         };
-        let object_fn = self.builder.load_external_variable("Object".to_string());
+        let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
         self.builder.call_property(
             object_fn,
             "defineProperty",
@@ -4068,7 +4085,7 @@ impl<'a> JSASTLower<'a> {
                             // 改原型。
                             if is_proto_key {
                                 let object_fn =
-                                    self.builder.load_external_variable("Object".to_string());
+                                    self.builder.load_external_variable(self.binding_id("Object"));
                                 self.builder.call_property(
                                     object_fn,
                                     "__objectLiteralProto__",
@@ -4183,22 +4200,18 @@ impl<'a> JSASTLower<'a> {
                 continue;
             }
             let slot = self.symbols.lookup(name.as_str()).map(|v| v.slot);
-            let name_const = self
-                .builder
-                .make_constant(crate::bytecode::Constant::String(std::sync::Arc::new(
-                    name.clone(),
-                )));
+            let id = self.binding_id(name.as_str());
             match slot {
                 // A cell-backed name captures the *cell*; a block-scoped one
                 // captures its current value (per-iteration semantics).
                 Some(slot) => {
                     let copy_fallback = !self.is_env_backed(name.as_str());
-                    self.builder.closure_var(name_const, slot, copy_fallback);
+                    self.builder.closure_var(id, slot, copy_fallback);
                 }
                 // No binding here: the callee must resolve the name through the
                 // environment (or a cell it inherited) at read time.
                 None => self.builder.closure_var(
-                    name_const,
+                    id,
                     Value::Primitive(Primitive::Undefined),
                     false,
                 ),
@@ -4569,7 +4582,7 @@ impl<'a> JSASTLower<'a> {
         let symbols = self.nested_function_symbols(captured_names);
 
         let mut func_builder = FunctionBuilder::new(self.builder.module_mut(), &mut func);
-        let mut func_lower = JSASTLower::new(&mut func_builder, symbols, self.source);
+        let mut func_lower = JSASTLower::new(&mut func_builder, symbols, std::rc::Rc::clone(&self.bindings), self.source);
 
         // Set up arrow function this capture if provided
         func_lower.arrow_this_var = captured_this;
@@ -4600,7 +4613,8 @@ impl<'a> JSASTLower<'a> {
             if func_lower.is_captured_local("arguments") {
                 // A nested function reads `arguments` through the cell, so the
                 // object is stored there; the register is a placeholder.
-                func_lower.builder.init_lexical_name("arguments", args_val);
+                let arguments_id = func_lower.binding_id("arguments");
+                func_lower.builder.init_lexical_name(arguments_id, args_val);
                 let dst = func_lower.builder.alloc();
                 func_lower
                     .symbols
@@ -4656,7 +4670,8 @@ impl<'a> JSASTLower<'a> {
                 let default_val = func_lower.lower_expression_named(init, hint);
                 func_lower.in_param_default = false;
                 if param_cell {
-                    func_lower.builder.store_env(&param_name, default_val);
+                    let id = func_lower.binding_id(&param_name);
+                    func_lower.builder.store_env(id, default_val);
                 } else {
                     func_lower.builder.assign(arg, default_val);
                 }
@@ -4666,7 +4681,8 @@ impl<'a> JSASTLower<'a> {
             }
 
             if param_cell {
-                func_lower.builder.init_lexical_name(&param_name, arg);
+                let id = func_lower.binding_id(&param_name);
+                func_lower.builder.init_lexical_name(id, arg);
                 func_lower
                     .symbols
                     .insert(param_name, Variable::new(func_lower.builder.alloc()));
@@ -4722,7 +4738,8 @@ impl<'a> JSASTLower<'a> {
             // through its cell, and it is bound *before* the body runs — the
             // closure reads the cell whenever it is finally called.
             if func_lower.is_captured_local(inner_name) {
-                func_lower.builder.init_lexical_name(inner_name, *func_val);
+                let id = func_lower.binding_id(inner_name);
+                func_lower.builder.init_lexical_name(id, *func_val);
             } else {
                 func_lower.builder.assign(dst, *func_val);
             }
@@ -4736,7 +4753,8 @@ impl<'a> JSASTLower<'a> {
             let func_val = Value::Function(func_id);
             let dst = func_lower.builder.alloc();
             if func_lower.is_captured_local(func_name) {
-                func_lower.builder.init_lexical_name(func_name, func_val);
+                let id = func_lower.binding_id(func_name);
+                func_lower.builder.init_lexical_name(id, func_val);
             } else {
                 func_lower.builder.assign(dst, func_val);
             }
@@ -5099,7 +5117,7 @@ impl<'a> JSASTLower<'a> {
             self.builder.array_push(consumed_arr, k.clone());
         }
 
-        let obj_fn = self.builder.load_external_variable("Object".to_string());
+        let obj_fn = self.builder.load_external_variable(self.binding_id("Object"));
         let keys = self
             .builder
             .call_property(obj_fn, "keys", vec![value.clone()]);
@@ -5347,7 +5365,7 @@ impl<'a> JSASTLower<'a> {
     /// environment when `name` is a script-scope global.
     fn store_into_identifier(&mut self, name: &str, value: Value) {
         if self.global_names.contains(name) {
-            self.builder.store_external_variable(name.to_string(), value);
+            self.store_global_name(name, value);
             return;
         }
         match self.symbols.lookup(name) {
@@ -5369,7 +5387,7 @@ impl<'a> JSASTLower<'a> {
                 self.builder.assign(slot, value);
                 self.sync_global(name, value);
             }
-            None => self.builder.store_external_variable(name.to_string(), value),
+            None => self.store_global_name(name, value),
         }
     }
 
@@ -5394,7 +5412,7 @@ impl<'a> JSASTLower<'a> {
         self.builder.br_if(empty_source, after_blk, keys_blk);
 
         self.builder.switch_to_block(keys_blk);
-        let obj_fn = self.builder.load_external_variable("Object".to_string());
+        let obj_fn = self.builder.load_external_variable(self.binding_id("Object"));
         let keys = self
             .builder
             .call_property(obj_fn, "keys", vec![src.clone()]);

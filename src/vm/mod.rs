@@ -708,7 +708,7 @@ impl VM {
     /// The pending stack is **separate** from the environment: draining it never
     /// touches the frame's own cells or the ones it inherited (see
     /// [`State::pending_captured`]).
-    fn take_pending_captured_vars(&mut self) -> Vec<(String, EnvCell)> {
+    fn take_pending_captured_vars(&mut self) -> Vec<(u32, EnvCell)> {
         std::mem::take(&mut self.state.pending_captured)
     }
 
@@ -735,7 +735,7 @@ impl VM {
     fn make_capturing_function_object(
         &mut self,
         func_id: u32,
-        captured_vars: Vec<(String, EnvCell)>,
+        captured_vars: Vec<(u32, EnvCell)>,
     ) -> Value {
         let (name, arity, source, is_method, is_generator) = self
             .code(func_id)
@@ -4264,9 +4264,14 @@ pub(crate) fn promise_static_any(
     /// existing property whose value is `undefined` still resolves.
     fn get_global_binding(
         &mut self,
-        name: &str,
+        binding: u32,
         module: &Module,
     ) -> Result<Option<Value>, RuntimeError> {
+        let name = module
+            .bindings
+            .get(binding as usize)
+            .map(String::as_str)
+            .unwrap_or("");
         let key = PropertyKey::intern(&mut self.heap, name);
         let global = self.state.global_object.clone();
         let Value::Object(obj) = global else {
@@ -4715,7 +4720,7 @@ pub(crate) fn promise_static_any(
         func_id: u32,
         this: Value,
         args: Vec<Value>,
-        captured_vars: Vec<(String, EnvCell)>,
+        captured_vars: Vec<(u32, EnvCell)>,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
         let id = self.next_generator_id;
@@ -4784,7 +4789,7 @@ pub(crate) fn promise_static_any(
         func_id: u32,
         this: &Value,
         args: &[Value],
-        captured_vars: &[(String, EnvCell)],
+        captured_vars: &[(u32, EnvCell)],
         module: &Module,
     ) -> Result<(), RuntimeError> {
         let Some(location) = module.entry_pc(func_id) else {
@@ -4801,8 +4806,8 @@ pub(crate) fn promise_static_any(
         // Same boundary rule as `open_frame`: the frame's environment starts
         // before the inherited cells, so `env_cell` can scan from here.
         let closure_depth = self.state.closure_var_stack.len();
-        for (name, cell) in captured_vars {
-            self.state.push_env_cell(name.clone(), cell.clone());
+        for (binding, cell) in captured_vars {
+            self.state.push_env_cell(*binding, cell.clone());
         }
         let seh_depth = self.state.seh_stack.len();
                         self.state.note_frame(FrameBirth {
@@ -4830,7 +4835,7 @@ pub(crate) fn promise_static_any(
         func_id: u32,
         this: &Value,
         args: &[Value],
-        captured_vars: &[(String, EnvCell)],
+        captured_vars: &[(u32, EnvCell)],
         module: &Module,
     ) -> Result<(), RuntimeError> {
         let saved = self.save_execution_state();
@@ -6775,7 +6780,8 @@ struct State {
     ///
     /// Fresh per `run` (`run` replaces the whole `State`), so one test's
     /// declarations cannot leak into the next.
-    script_env: HashMap<String, Option<Value>>,
+    /// Keyed by the compile-time `BindingId`, never by name (P2 §2.4).
+    script_env: HashMap<u32, Option<Value>>,
     /// The microtask queue. The engine has no event loop, so this is drained at
     /// the end of the top-level `run` and inside `await`.
     promise_jobs: std::collections::VecDeque<PromiseJob>,
@@ -6806,14 +6812,14 @@ struct State {
     /// visible to the other. A frame's own captured locals get their cells from
     /// `MakeCell` (emitted in the function prologue); the cells it inherited from
     /// enclosing frames are pushed by `open_frame` when the frame opens.
-    closure_var_stack: Vec<HashMap<String, EnvCell>>,
+    closure_var_stack: Vec<HashMap<u32, EnvCell>>,
     /// Cells pushed by `ClosureVar` for the `Make*FuncObj` that follows.
     ///
     /// A separate stack from `closure_var_stack` on purpose: capturing must not
     /// *consume* the frame's environment (the old single-stack protocol popped
     /// the frame's own maps when a closure was created, which is how a nested
     /// function declaration lost its enclosing scope).
-    pending_captured: Vec<(String, EnvCell)>,
+    pending_captured: Vec<(u32, EnvCell)>,
     /// 每个活跃调用帧一条。切片 1e 之后它是**唯一的**按帧状态 ——
     /// 以前并存的那些平行栈（`ctrl_stack` / `function_stack` / `this_stack` /
     /// `this_state` / `frame_argc` / `construct_stack` / `new_target_stack`）全部退役。
@@ -7103,7 +7109,12 @@ impl State {
     /// to consult exactly the same chain — a `typeof` that skipped the record
     /// answered `"undefined"` for a name the ordinary read resolves to a
     /// function.
-    fn resolve_env_name(&self, name: &str) -> Result<Option<Value>, RuntimeError> {
+    fn resolve_env(&self, binding: u32, module: &crate::bytecode::Module) -> Result<Option<Value>, RuntimeError> {
+        let name = module
+            .bindings
+            .get(binding as usize)
+            .map(String::as_str)
+            .unwrap_or("");
         // `globalThis` is answered from the realm's global object rather than
         // from the globals map: publishing it *in* the map would make
         // map → object → map, a cycle that (with no GC) pinned every run's
@@ -7111,7 +7122,7 @@ impl State {
         if name == "globalThis" {
             return Ok(Some(self.global_object.clone()));
         }
-        if let Some(cell) = self.env_cell(name) {
+        if let Some(cell) = self.env_cell(binding) {
             // A cell is only ever created for a *declared* binding, so it is
             // always initialised by the time anything can read it through the
             // environment. `None` would be the dead zone of a `let` that a
@@ -7123,7 +7134,7 @@ impl State {
             })?;
             return Ok(Some(value));
         }
-        match self.script_env.get(name) {
+        match self.script_env.get(&binding) {
             Some(Some(value)) => return Ok(Some(value.clone())),
             Some(None) => {
                 return Err(RuntimeError::ReferenceError(format!(
@@ -7143,34 +7154,34 @@ impl State {
     /// The scan stops at the frame's base (`frames.last().closure_depth`): the
     /// entries below it belong to enclosing frames and are visible here only
     /// through the copies `open_frame` pushed into this frame's range.
-    pub(crate) fn env_cell(&self, name: &str) -> Option<EnvCell> {
+    pub(crate) fn env_cell(&self, binding: u32) -> Option<EnvCell> {
         let base = self.frames.last().map_or(0, |f| f.closure_depth);
         self.closure_var_stack
             .get(base..)?
             .iter()
             .rev()
-            .find_map(|map| map.get(name).cloned())
+            .find_map(|map| map.get(&binding).cloned())
     }
 
-    /// Bind `cell` under `name` in the current frame's environment.
-    pub(crate) fn push_env_cell(&mut self, name: String, cell: EnvCell) {
+    /// Bind `cell` under `binding` in the current frame's environment.
+    pub(crate) fn push_env_cell(&mut self, binding: u32, cell: EnvCell) {
         let mut map = HashMap::new();
-        map.insert(name, cell);
+        map.insert(binding, cell);
         self.closure_var_stack.push(map);
     }
 
-    /// Retire the innermost `name` cell in the current frame when a block exits.
+    /// Retire the innermost `binding` cell in the current frame when a block exits.
     ///
     /// The map itself stays on the stack (even empty): frame `closure_depth`
     /// values are indices into this stack, so removing an entry would shift
     /// every later frame's base.
-    pub(crate) fn pop_env_cell(&mut self, name: &str) {
+    pub(crate) fn pop_env_cell(&mut self, binding: u32) {
         let base = self.frames.last().map_or(0, |f| f.closure_depth);
         if let Some(i) = (base..self.closure_var_stack.len())
             .rev()
-            .find(|&i| self.closure_var_stack[i].contains_key(name))
+            .find(|&i| self.closure_var_stack[i].contains_key(&binding))
         {
-            self.closure_var_stack[i].remove(name);
+            self.closure_var_stack[i].remove(&binding);
         }
     }
 
@@ -7635,7 +7646,7 @@ mod tests {
             crate::vm::object::OrdinaryObject::new(),
         ));
         let cell: EnvCell = Rc::new(RefCell::new(Some(Value::Object(obj))));
-        state.pending_captured.push(("captured".to_string(), cell));
+        state.pending_captured.push((7, cell));
 
         let mut roots = crate::vm::gc::Worklist::new();
         crate::vm::gc::Trace::trace(&state, &mut roots);
@@ -8003,6 +8014,7 @@ mod tests {
             HashMap::new(),
             Vec::new(),
             std::collections::HashSet::new(),
+            Vec::new(),
         )
     }
 

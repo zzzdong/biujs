@@ -1,6 +1,5 @@
 module name=Some("main")
-constants 1:
-  c0 = "value"
+constants 0:
 functions 2:
   fn 0: start=0 end=9 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 3

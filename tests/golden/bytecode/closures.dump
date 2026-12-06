@@ -1,17 +1,16 @@
 module name=Some("main")
-constants 3:
+constants 2:
   c0 = "n"
   c1 = "c"
-  c2 = "counter"
 functions 3:
   fn 0: start=0 end=22 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 10
     1: mov [rbp+0], undefined
     2: declare_global_var 1
     3: mov [rbp+1], sym_1
-    4: store_env 2, sym_1
+    4: store_env 0, sym_1
     5: load_const [rbp+2], 1
-    6: load_env [rbp+3], 2
+    6: load_env [rbp+3], 0
     7: call_ex [rbp+3], 0
     8: subc rsp, rsp, 0
     9: mov [rbp+4], rv
@@ -29,12 +28,12 @@ functions 3:
     21: halt
   fn 1: start=22 end=32 exit=31 name="counter" arity=0 flags=-
     22: addc rsp, rsp, 5
-    23: make_cell 0
+    23: make_cell 2
     24: arguments [rbp+0]
     25: mov [rbp+1], sym_1
     26: load_const [rbp+2], 0
-    27: init_lexical 0, 0
-    28: closure_var 0, [rbp+3], 0
+    27: init_lexical 2, 0
+    28: closure_var 2, [rbp+3], 0
     29: make_func_obj [rbp+4], sym_2
     30: mov rv, [rbp+4]
     31: ret
@@ -42,9 +41,9 @@ functions 3:
     32: addc rsp, rsp, 5
     33: arguments [rbp+0]
     34: load_const [rbp+1], 0
-    35: load_env [rbp+2], 0
+    35: load_env [rbp+2], 2
     36: addx [rbp+3], [rbp+2], 1
-    37: store_env 0, [rbp+3]
-    38: load_env [rbp+4], 0
+    37: store_env 2, [rbp+3]
+    38: load_env [rbp+4], 2
     39: mov rv, [rbp+4]
     40: ret
