@@ -31,6 +31,8 @@ impl Trace for Frame {
         self.this.trace(out);
         self.func.trace(out);
         self.new_target.trace(out);
+        // P3 §3.4：寄存器窗口跟着帧走，是活跃 JS 值的一等根。
+        self.registers.trace(out);
     }
 }
 
@@ -92,7 +94,7 @@ impl Trace for State {
         // 留住垃圾（`data_stack.len()` 是历史最高水位，不是当前栈顶）。
         let live = self.rsp.min(self.data_stack.len());
         self.data_stack[..live].trace(out);
-        self.registers.trace(out);
+        // 寄存器已随帧走，由 `self.frames.trace(out)` 覆盖（见 `Trace for Frame`）。
         self.seh_stack.trace(out);
         // `globals` 刻意仍是 `Rc<RefCell<..>>`：它不是堆对象，是全局对象的另一面视图。
         for descriptor in self.globals.borrow().values() {
@@ -166,12 +168,14 @@ mod tests {
         assert!(traced_contains(&vm, &g));
     }
 
-    /// 寄存器堆同样要被枚举 —— 它是**定长数组**，最容易漏。
+    /// 寄存器窗口跟着帧走，也必须被枚举 —— 它是**定长数组**，最容易漏。
     #[test]
     fn vm_roots_include_the_register_file() {
         let mut vm = VM::new();
         let g = vm.heap.alloc(Object::Ordinary(OrdinaryObject::new()));
-        vm.state.registers[3] = Value::Object(g);
+        // 寄存器跟着帧走；测试里显式开一帧再写入。
+        vm.state.open_script_frame().expect("open frame");
+        vm.state.frames[0].registers[3] = Value::Object(g);
         assert!(traced_contains(&vm, &g));
     }
 
@@ -218,6 +222,7 @@ mod tests {
             new_target: Value::Undefined,
             closure_depth: 0,
             seh_depth: 0,
+            registers: std::array::from_fn(|_| Value::Undefined),
         });
         assert!(traced_contains(&vm, &g));
     }

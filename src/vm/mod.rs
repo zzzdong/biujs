@@ -5582,10 +5582,9 @@ pub(crate) fn promise_static_any(
             closure_depth,
             seh_depth,
         });
-        // The register file is global, not per frame, so the body's in-flight
-        // values have to come back before anything else runs.
-        for (slot, value) in self.state.registers.iter_mut().zip(frame.registers.iter()) {
-            *slot = value.clone();
+        // 恢复生成器快照里的寄存器窗口到刚建好的帧（P3 §3.4）。
+        if let Some(active) = self.state.frames.last_mut() {
+            active.registers = frame.registers.clone();
         }
         Ok(())
     }
@@ -5650,7 +5649,12 @@ pub(crate) fn promise_static_any(
             seh: self.state.seh_stack.len(),
             frame_depth: self.state.frames.len(),
             delegate: self.delegate_stack.len(),
-            registers: std::array::from_fn(|i| self.state.registers[i].clone()),
+            registers: self
+                .state
+                .frames
+                .last()
+                .map(|f| f.registers.clone())
+                .unwrap_or_else(|| std::array::from_fn(|_| Value::Undefined)),
         }
     }
 
@@ -5661,12 +5665,9 @@ pub(crate) fn promise_static_any(
         self.state.rbp = saved.rbp;
         self.state.rsp = saved.rsp;
         self.delegate_stack.truncate(saved.delegate);
-        // The register file is *global*, not per frame: a nested run (a
-        // generator body, an `invoke`) overwrites values the caller still has
-        // in registers — an array literal built around `it.next()` is the
-        // common victim.
-        for (slot, value) in self.state.registers.iter_mut().zip(saved.registers.iter()) {
-            *slot = value.clone();
+        // 寄存器已随帧走，恢复当前帧的窗口（P3 §3.4）。
+        if let Some(frame) = self.state.frames.last_mut() {
+            frame.registers = saved.registers.clone();
         }
     }
 
@@ -5721,7 +5722,12 @@ pub(crate) fn promise_static_any(
                 .get(closure_depth..)
                 .unwrap_or_default()
                 .to_vec(),
-            registers: std::array::from_fn(|i| self.state.registers[i].clone()),
+            registers: self
+                .state
+                .frames
+                .last()
+                .map(|f| f.registers.clone())
+                .unwrap_or_else(|| std::array::from_fn(|_| Value::Undefined)),
             delegates: self
                 .delegate_stack
                 .get(delegate_depth..)
@@ -6810,12 +6816,14 @@ struct Frame {
     /// （以前还要在控制栈上再存一份三连）。
     closure_depth: usize,
     seh_depth: usize,
+    /// 本帧的寄存器窗口（P3 §3.4）。调用/退帧不再复制或临时保存整组寄存器：
+    /// 它们跟着帧走，生成器快照因此天然持有自己的窗口。
+    registers: [Value; 19],
 }
 
 /// VM execution state
 struct State {
     data_stack: Vec<Value>,
-    registers: [Value; 19],
     seh_stack: Vec<SehRecord>,
     /// The script's globals — shared with the `globalThis` object (see
     /// `vm::object::GlobalObject`), so both views stay in step.
@@ -6889,7 +6897,6 @@ impl State {
         )));
         Self {
             data_stack: Vec::with_capacity(1024),
-            registers: std::array::from_fn(|_| Value::Undefined),
             seh_stack: Vec::new(),
             globals,
             global_object,
@@ -6982,7 +6989,13 @@ impl State {
                     "cannot read register {reg} as value"
                 )))
             }
-            _ => Ok(self.registers[reg.as_usize()].clone()),
+            // 寄存器属于当前帧；裸 `State` 单测（无帧）回到全 Undefined。
+            _ => Ok(self
+                .frames
+                .last()
+                .and_then(|f| f.registers.get(reg.as_usize()))
+                .cloned()
+                .unwrap_or(Value::Undefined)),
         }
     }
 
@@ -6992,7 +7005,10 @@ impl State {
                 "cannot write register {reg} as value"
             ))),
             _ => {
-                self.registers[reg.as_usize()] = value;
+                let Some(frame) = self.frames.last_mut() else {
+                    return Ok(()); // 裸 State 单测：没有帧可写
+                };
+                frame.registers[reg.as_usize()] = value;
                 Ok(())
             }
         }
@@ -7130,6 +7146,7 @@ impl State {
             new_target: birth.new_target,
             closure_depth: birth.closure_depth,
             seh_depth: birth.seh_depth,
+            registers: std::array::from_fn(|_| Value::Undefined),
         });
     }
 
@@ -7852,6 +7869,7 @@ mod tests {
     fn test_state_register() {
         let mut heap = Heap::new();
         let mut state = State::new(&mut heap);
+        state.open_script_frame().expect("open frame");
         state
             .set_register(Register::R0, Value::Number(42.0))
             .unwrap();

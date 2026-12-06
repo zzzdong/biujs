@@ -240,11 +240,15 @@ impl VM {
                         }
                     }
                     // 本帧收掉了；它自己带着所有按帧的值，退帧只有上面这一处。
+                    // 寄存器现在按帧持有：退帧前取本帧 Rv（construct 语义已修正过它），
+                    // 退帧后写回调用方帧。
+                    let rv_for_caller = self.state.get_register(Register::Rv)?;
                     self.unwind_frames_to(
                         self.state.frames.len() - 1,
                         saved_closure_depth,
                         saved_seh_depth,
                     );
+                    self.state.set_register(Register::Rv, rv_for_caller)?;
                     // ES 9.2.2 step 13c: a derived constructor that returns a
                     // primitive other than `undefined` raises a TypeError. The
                     // frame is fully unwound by now — its own SEH records in

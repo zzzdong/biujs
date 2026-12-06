@@ -12,20 +12,21 @@
 | P0 | 验收基线可信化 | 已完成（2026-12-05） | 官方 harness、suite manifest、逐 test ID 制品与比较器、R1–R7；全量 17920/10655/423，无逐 ID 回退 |
 | P1 | Realm 与全局环境 | 已完成（2026-12-05） | TLS 原型表删除（Realm 入 Heap）、R6/R7 修复、双 VM 隔离；全量 17921/10655/422，无回退 |
 | P2 | Strict frontend 与 Binding | 已完成（2026-12-06） | 逐函数 strict、块级 cell、BindingId、for 每轮 environment、声明/赋值分离；R2/R3 解除 ignore |
-| P3 | 函数身份、FunctionCode、GC | 进行中（3.1–3.3 完成） | FunctionCode 局部 pc、verifier、R1 函数表达式身份；待做 GC generation / RootScope |
+| P3 | 函数身份、FunctionCode、GC | 进行中（3.1–3.4 完成） | 局部 pc、verifier、R1 函数身份、Frame 寄存器窗口；待做 GC generation / RootScope |
 | P4 | 数组、RuntimeOps、NativeSpec | 待开始 | 单一元素模型、唯一规范操作、无 legacy 分派 |
 | P5 | EH/SSA、帧几何、字节码验证 | 待开始 | 逐边 phi、verifier、frame-owned continuation |
 | P6 | Host 与编译器决策 | 待开始 | 嵌入边界、console/$262 迁出、AST 直出评估 |
 
 ## 下一步
 
-1. P3 的 3.1/3.2/3.3 完成：FunctionCode 局部 pc、Module verifier、
-   MakeFuncObj 每次求值新建对象（R1 解除 ignore）。
+1. P3 的 3.1–3.4 完成：FunctionCode 局部 pc、Module verifier、R1 函数身份、
+   Frame 持有自己的寄存器窗口（`Rv` 在退帧时交给调用方，生成器快照按帧保存）。
 2. 关键教训：函数声明/类仍走 memo 裸引用以保证 `C.prototype.constructor === C`
    与 `new.target` 身份一致；`MakeFuncObj` 建新对象时同步刷新 memo 表，
    从而同时满足"函数表达式每次新建"和"声明身份稳定"。遇到 962 条回退时
    没有回退方向，而是定位到修复点选错（`get_value(Symbol)` 而非 MakeFuncObj）。
-3. 全量 17925/10655/418（97.72%），逐 test ID 逐位一致；继续 P3 的 GC 部分。
+3. 全量 17925/10655/418（97.72%），逐 test ID 逐位一致；GC stress 通过。
+   继续 P3 的 GC 部分（§3.5 需先完成 Value::String→Atom 才有空间放 generation）。
 3. 每批继续以 `docs/test262-baseline.jsonl` 为逐 test ID 基线，`compare-test262.py` 判回退。
 
 ## 每批验收
