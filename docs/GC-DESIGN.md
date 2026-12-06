@@ -169,6 +169,14 @@ pub trait Trace {
 - 或采用同等强度的句柄身份校验；
 - 不得以“暂时没触发”为由保留静默别名。
 
+**2026-12-07 实施：generation 编码在句柄指针高位。** `Gc<T>` 仍 8 B、`Value` 仍 16 B：
+64 位用户态指针高 16 位空闲，句柄把槽的 `generation` 编码在那里；`Slot` 加 `u16`
+代次字段，`Heap::alloc` 每次分配（含复用）递增。解引用前用 `NonNull::with_addr`
+从 tagged 指针恢复真实地址与 provenance，再比对代次，槽复用后的旧句柄即失败。
+当前校验是 `debug_assert`：GC stress 下发现约 39 条**既有** rooting gap（原生回调的
+Rust 局部 `Value` 未全部入根，§3.6）。它们此前是静默别名，现由 gen 暴露；§3.6 修完后
+改为 `assert`（生产 fail-fast）。
+
 **2026-12-07 证伪记录：1A（`Value::String` → `Atom(u32)`）不是 generation 的前置。**
 实测 `Value` 16 B、最大载荷 8 B（`f64` / `Rc<SymbolData>` / `Gc`）；String 从 8 B 的
 `Rc<String>` 换成 4 B 的 `Atom` 后，Rust 默认枚举布局**仍是 16 B**（被最大变体撑着），

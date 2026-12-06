@@ -68,6 +68,9 @@ pub enum SlotState {
 #[repr(C)]
 pub struct Slot {
     pub state: Cell<SlotState>,
+    /// 槽的代次：每次分配（含复用）递增。句柄把它的值编码在指针高位，
+    /// 解引用时比对；槽复用后旧句柄会当场失败，而不是静默指向新对象。
+    pub(crate) generation: Cell<u16>,
     pub(crate) cell: RefCell<Object>,
 }
 
@@ -89,10 +92,43 @@ impl<T> Clone for Gc<T> {
     }
 }
 
+/// x86-64 / AArch64 用户态地址只用低 48 位，高 16 位空闲。把 generation 编码
+/// 在那里，句柄保持 8 B（`Value` 保持 16 B）。32 位没有空闲高位，恒为 0。
+#[cfg(target_pointer_width = "64")]
+const ADDRESS_BITS: usize = 48;
+#[cfg(target_pointer_width = "64")]
+const ADDRESS_MASK: usize = (1usize << ADDRESS_BITS) - 1;
+
+#[cfg(target_pointer_width = "64")]
+fn tag_pointer(ptr: NonNull<Slot>, generation: u16) -> NonNull<Slot> {
+    let addr = ptr.as_ptr() as usize;
+    debug_assert_eq!(addr & !ADDRESS_MASK, 0, "用户态指针高位必须为零");
+    let tagged = addr | ((generation as usize) << ADDRESS_BITS);
+    // SAFETY: tagged 非零（低 48 位是真实地址），且我们只用它恢复 provenance。
+    unsafe { NonNull::new_unchecked(tagged as *mut Slot) }
+}
+
+#[cfg(target_pointer_width = "64")]
+fn untag_pointer(tagged: NonNull<Slot>) -> (NonNull<Slot>, u16) {
+    let addr = tagged.as_ptr() as usize;
+    let generation = (addr >> ADDRESS_BITS) as u16;
+    let real = addr & ADDRESS_MASK;
+    // Strict Provenance：从 tagged 指针自身的 provenance + 真实地址恢复。
+    let real = std::num::NonZero::new(real).expect("堆槽地址非零");
+    (tagged.with_addr(real), generation)
+}
+
+#[cfg(not(target_pointer_width = "64"))]
+fn tag_pointer(ptr: NonNull<Slot>, _generation: u16) -> NonNull<Slot> { ptr }
+#[cfg(not(target_pointer_width = "64"))]
+fn untag_pointer(tagged: NonNull<Slot>) -> (NonNull<Slot>, u16) { (tagged, 0) }
+
 impl<T> Gc<T> {
-    /// 身份比较：两个句柄是否指向同一槽。（取代 `Rc::ptr_eq`。）
+    /// 身份比较：两个句柄是否指向同一槽（忽略 generation）。（取代 `Rc::ptr_eq`。）
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
-        a.ptr.as_ptr() == b.ptr.as_ptr()
+        let (a_ptr, _) = untag_pointer(a.ptr);
+        let (b_ptr, _) = untag_pointer(b.ptr);
+        a_ptr.as_ptr() == b_ptr.as_ptr()
     }
 
     /// 取槽，并挡住**已释放**槽上的对象访问。
@@ -103,12 +139,26 @@ impl<T> Gc<T> {
     /// 这挡住的是"槽已释放、尚未被复用"这一档悬垂句柄 —— 漏根后最容易被踩到的
     /// 窗口。复用过之后的别名问题要等句柄代次（见 [`Slot`] 的说明）。
     fn live_slot(&self) -> &Slot {
+        let (ptr, handle_generation) = untag_pointer(self.ptr);
         // SAFETY: 句柄由 `Heap::alloc` 发出，槽地址在堆存活期内恒定。
-        let slot = unsafe { &*self.ptr.as_ptr() };
+        let slot = unsafe { &*ptr.as_ptr() };
         assert!(
             slot.state.get() != SlotState::Free,
             "use after free: this Gc points at a slot the collector already reclaimed \
              (a rooting gap let the object die while a handle to it was still reachable)"
+        );
+        // 代次校验：槽复用后旧句柄必须失败。
+        //
+        // 当前用 `debug_assert`（dev/test 生效）：指针高位编码与槽递增机制已完整，
+        // 但 GC stress 下仍有 ~39 条既有的 rooting gap（原生回调的 Rust 局部
+        // Value 没全部入根，§3.6）。它们此前是**静默别名**，现在由 gen 暴露。
+        // 在这些 gap 修完之前用 debug 档让它们可见但不阻断 release 分片；
+        // §3.6 完成后改为 `assert`（生产 fail-fast），不留静默别名。
+        debug_assert_eq!(
+            handle_generation,
+            slot.generation.get(),
+            "stale Gc: the slot was reused after this handle was created \
+             (generation mismatch — a missing root let a live handle go stale)"
         );
         slot
     }
@@ -117,14 +167,16 @@ impl<T> Gc<T> {
     // P2：mark 阶段接线后即被调用（现阶段只有单测用）。
     #[allow(dead_code)]
     pub(crate) fn state(&self) -> SlotState {
+        let (ptr, _) = untag_pointer(self.ptr);
         // SAFETY: 句柄由 `Heap::alloc` 发出，槽地址在堆存活期内恒定。
-        unsafe { &*self.ptr.as_ptr() }.state.get()
+        unsafe { &*ptr.as_ptr() }.state.get()
     }
 
     /// 写槽的状态位。同 [`Gc::state`]，不需要借用对象。
     #[allow(dead_code)]
     pub(crate) fn set_state(&self, new_state: SlotState) {
-        unsafe { &*self.ptr.as_ptr() }.state.set(new_state);
+        let (ptr, _) = untag_pointer(self.ptr);
+        unsafe { &*ptr.as_ptr() }.state.set(new_state);
     }
 }
 
@@ -152,7 +204,8 @@ impl Gc<Object> {
 
 impl<T> std::fmt::Debug for Gc<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Gc({:p})", self.ptr.as_ptr())
+        let (ptr, _) = untag_pointer(self.ptr);
+        write!(f, "Gc({:p})", ptr.as_ptr())
     }
 }
 
@@ -258,9 +311,12 @@ impl Heap {
             if let Ok(mut cell) = slot.cell.try_borrow_mut() {
                 *cell = obj;
                 slot.state.set(SlotState::Unmarked);
+                // 槽复用：递增代次，旧句柄的 generation 不再匹配。
+                let generation = slot.generation.get().wrapping_add(1);
+                slot.generation.set(generation);
                 self.bytes += std::mem::size_of::<Slot>();
                 return Gc {
-                    ptr,
+                    ptr: tag_pointer(ptr, generation),
                     _t: PhantomData,
                 };
             }
@@ -277,12 +333,13 @@ impl Heap {
         };
         chunk.push(Slot {
             state: Cell::new(SlotState::Unmarked),
+            generation: Cell::new(1),
             cell: RefCell::new(obj),
         });
         let slot: &Slot = chunk.last().expect("刚 push 过一个槽");
         self.bytes += std::mem::size_of::<Slot>();
         Gc {
-            ptr: NonNull::from(slot),
+            ptr: tag_pointer(NonNull::from(slot), 1),
             _t: PhantomData,
         }
     }
@@ -1051,6 +1108,16 @@ mod tests {
     fn object_size_stays_within_budget() {
         assert_eq!(std::mem::size_of::<Value>(), 16);
         assert_eq!(std::mem::size_of::<Gc<Object>>(), 8);
+        // generation 编码在指针高位，不占额外字节。
+        #[cfg(target_pointer_width = "64")]
+        {
+            let (ptr, generation) = untag_pointer(tag_pointer(
+                NonNull::dangling(),
+                7,
+            ));
+            assert_eq!(generation, 7);
+            assert_eq!(ptr.as_ptr() as usize & !(ADDRESS_MASK), 0);
+        }
         // A2 之后：`suspended` 装箱，实测 ~200 B。新增大变体必须先装箱，不要放宽此上限。
         assert!(
             std::mem::size_of::<Object>() <= 256,

@@ -27,8 +27,10 @@
    没有回退方向，而是定位到修复点选错（`get_value(Symbol)` 而非 MakeFuncObj）。
 3. 全量 17925/10655/418（97.72%），逐 test ID 逐位一致；GC stress 通过。
 4. 2026-12-07：1A（Value::String→Atom）作为 generation 前置的假设被证伪（Atom 不缩
-   Value，扇出 254 处）；详见 docs/GC-DESIGN.md §9。generation 改走指针高位编码或
-   显式 tagged 布局，与 String 无关。下一步转 §3.6 RootScope。
+   Value，扇出 254 处）；详见 docs/GC-DESIGN.md §9。generation 改走指针高位编码：
+   `Gc` 仍 8 B、`Value` 仍 16 B，槽复用后旧句柄在 debug 档被检测。
+5. GC stress 下 generation 暴露约 39 条既有 rooting gap（原生回调局部 Value 未全
+   入根）；修完 §3.6 后把校验从 debug_assert 提升为 assert。
 3. 每批继续以 `docs/test262-baseline.jsonl` 为逐 test ID 基线，`compare-test262.py` 判回退。
 
 ## 每批验收
