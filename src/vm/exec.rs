@@ -85,9 +85,10 @@ impl VM {
             self.state.rsp,
             self.state.pc()
         );
-        // Borrowed, not cloned: `module` and `self` are distinct, so the
-        // instruction can be matched in place — no 48-byte copy per step.
-        let inst = match module.instructions.get(self.state.pc()) {
+        // 局部 pc：从当前帧的函数取指令流（P3 §3.1）。
+        let func_id = self.current_func_id();
+        let instructions = &module.functions[func_id as usize].instructions;
+        let inst = match instructions.get(self.state.pc()) {
             Some(i) => i,
             None => return Ok(false),
         };
@@ -1010,6 +1011,7 @@ impl VM {
         let seh_depth = self.state.seh_stack.len();
         self.state.note_frame(FrameBirth {
             pc: location,
+            func_id: func_id,
             func: function_val.clone(),
             this,
             this_state: THIS_NONE,
@@ -2076,7 +2078,8 @@ impl VM {
                 if self.running_generator_prologue {
                     self.generator_yielded = Some(Value::Undefined);
                     self.generator_yield_pc = self.state.pc();
-                    self.state.jump(module.instructions.len());
+                    let len = module.functions[self.current_func_id() as usize].instructions.len();
+                    self.state.jump(len);
                 }
             }
             Instr::Yield { value, .. } => {
@@ -2090,7 +2093,8 @@ impl VM {
                 // `yield expr` evaluates to the value the resumer supplied.
                 self.generator_yielded = Some(value);
                 self.generator_yield_pc = self.state.pc();
-                self.state.jump(module.instructions.len());
+                let len = module.functions[self.current_func_id() as usize].instructions.len();
+                self.state.jump(len);
             }
             Instr::Await { dst, src } => {
                 // Same `-1` marker as `Yield`: a bare `await` has nothing to
@@ -2146,6 +2150,7 @@ impl VM {
                         self.state.jump_offset(1);
                                                                         self.state.note_frame(FrameBirth {
                             pc: location,
+                            func_id: func_id as u32,
                             func: callee_func,
                             this: Value::Undefined,
                             this_state: THIS_NONE,
@@ -3635,7 +3640,9 @@ impl VM {
                 //
                 // 处理器地址是**运行时真正要用的那部分**，所以它必须来自唯一的权威来源；
                 // 指令操作数保留下来只作互校（见下），不再参与决定控制流。
-                let region = module.eh_region_starting_at(self.state.pc()).ok_or_else(|| {
+                let region = module
+                    .eh_region_starting_at(self.current_func_id(), self.state.pc())
+                    .ok_or_else(|| {
                     RuntimeError::InternalError(format!(
                         "Try(pc={}) 没有对应的 EH 区域声明 —— 编译期漏声明",
                         self.state.pc()
@@ -3649,7 +3656,7 @@ impl VM {
                 if let Instr::Try {
                     catch_offset,
                     finally_offset,
-                } = module.instructions[self.state.pc()]
+                } = module.functions[self.current_func_id() as usize].instructions[self.state.pc()]
                 {
                     let abs = |off: isize| -> usize {
                         if off == 0 {
@@ -3695,7 +3702,7 @@ impl VM {
                 // M1.1 之后配对是结构化的（`PopSeh { region }` → 区域表的 `exits`），
                 // 所以每条 `EndTry` 的 pc 必然登记在某个区域上。留着它当守卫：
                 // 它一响就说明发射端与表之间又出现了新的分叉。
-                let region = module.eh_region_ending_at(self.state.pc());
+                let region = module.eh_region_ending_at(self.current_func_id(), self.state.pc());
                 debug_assert!(
                     region.is_some(),
                     "EndTry(pc={}) 不是任何区域的退出点 —— 发射端与 EH 表分叉了",
@@ -3936,6 +3943,7 @@ impl VM {
                         self.state.jump_offset(1);
                                                                         self.state.note_frame(FrameBirth {
                             pc: location,
+                            func_id: func_id,
                             func: callee_func,
                             this: new_obj_val,
                             this_state: initial_this_state,

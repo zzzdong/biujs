@@ -31,19 +31,17 @@ pub struct FnFlags {
 
 /// 一个函数的自包含描述。
 ///
-/// **这一版是"属性的自包含"**：`Module` 仍在编译期把 `FunctionCode` 装进函数对象，
-/// 而指令流与常量仍是**全模块共享**的一段（pc 也是全局的）—— 把 `instructions`
-/// 搬进 `FunctionCode`、让 pc 变成函数内局部，是 M2（帧模型）的事，
-/// 见 `architecture-redesign.md` §4.3 / §4.10。
+/// 每个函数**自持有**指令流与 EH 表，pc 是函数内局部坐标（P3 §3.1）。
+/// `Module` 只保留共享的常量、绑定名与模板表。
 ///
 /// 此前散在 `Module` 上的 `symtab` / `func_info` / `generators` / `asyncs` /
 /// `derived_ctors` / `exit_pc` 六张表全部并入这里（见 `Module::functions`）。
 ///
 /// P3 §3.1：EH 区域表也从 `Module` 移入，成为函数自身的属性。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct FunctionCode {
-    /// 入口 pc（就是原来的 `symtab[func_id]`）。
-    pub start: usize,
+    /// 本函数的指令流（pc 从 0 起算）。
+    pub instructions: Vec<Instr>,
     /// **编译期能确定的**声明名（`fn.name` 的第一来源）。
     ///
     /// 不是空就一定对，是空也不一定错：对象字面量方法、属性赋值、变量初始化
@@ -55,7 +53,7 @@ pub struct FunctionCode {
     /// 形参个数（`fn.length` 的来源）。
     pub arity: usize,
     pub flags: FnFlags,
-    /// 尾 `Ret` 的 pc。
+    /// 尾 `Ret` 的局部 pc。
     ///
     /// 被 *return* 完成恢复的挂起生成器要重入函数体到一个 `Ret`，好让 `Opcode::Ret`
     /// 的 `finally` 分发跑起来（也好让 finally 的 `ResumeExc` 收尾时有一个 `Ret` 可落）。
@@ -65,7 +63,7 @@ pub struct FunctionCode {
     pub exit_pc: Option<usize>,
     /// 函数源码片段（`Function.prototype.toString` 用；合成函数为空）。
     pub source: String,
-    /// 本函数的 try 区域表（编译期声明，pc 仍是模块坐标）。
+    /// 本函数的 try 区域表（编译期声明，局部 pc）。
     pub eh_regions: Vec<EhRegion>,
 }
 
@@ -86,7 +84,6 @@ pub struct Module {
     /// 这是"按函数属性"的唯一来源：以前那六张表（入口 pc、名字/arity、
     /// 生成器 / async / 派生构造器三个 id 集合、尾 `Ret` 的 pc）都并进了这里。
     pub functions: Vec<FunctionCode>,
-    pub instructions: Vec<Instr>,
     /// 每个函数的 try 区域表，**由编译期（`codegen`）声明**，不再是扫指令流派生出来的。
     ///
     /// 为什么必须声明而不是派生：`EndTry` 与 `Try` **不是一一配对**（`try` 体以终结指令
@@ -173,7 +170,6 @@ impl Module {
         name: impl Into<Option<String>>,
         constants: Vec<Constant>,
         functions: Vec<FunctionCode>,
-        instructions: Vec<Instr>,
         templates: Vec<TemplateSite>,
         declared_bindings: HashSet<u32>,
         bindings: Vec<String>,
@@ -183,7 +179,6 @@ impl Module {
             constants,
             bindings,
             functions,
-            instructions,
             templates,
             declared_bindings,
             const_bindings: HashSet::new(),
@@ -225,9 +220,9 @@ impl Module {
         self.code_block(func_id).and_then(|block| block.exit_pc)
     }
 
-    /// 这个函数的入口 pc。
+    /// 这个函数的入口 pc —— 局部坐标系下恒为 0。
     pub fn entry_pc(&self, func_id: u32) -> Option<usize> {
-        self.code_block(func_id).map(|block| block.start)
+        self.code_block(func_id).map(|_| 0)
     }
 
     /// 按声明名找函数 id（工具与测试用；名字可能重复，返回第一个）。
@@ -259,17 +254,25 @@ impl Module {
         })
     }
 
-    /// 以 `pc` 开头的那个 try 区域。
-    pub fn eh_region_starting_at(&self, pc: usize) -> Option<EhRegion> {
-        self.eh_index().by_start.get(&pc).cloned()
+    /// 以 `pc` 开头的那个 try 区域（局部 pc，按函数查）。
+    pub fn eh_region_starting_at(&self, func_id: u32, pc: usize) -> Option<EhRegion> {
+        self.code_block(func_id)?
+            .eh_regions
+            .iter()
+            .find(|r| r.start == pc)
+            .cloned()
     }
 
     /// 以 `pc` **退出**的那个 try 区域（即：这条 `EndTry` 关的是哪个区域）。
     ///
     /// `None` 有三种含义，调用方要分得清：(a) `pc` 上根本不是 `EndTry`；
     /// (b) 这条区域在编译期就没声明退出点（体以终结指令结束）；(c) `pc` 不在任何区域内。
-    pub fn eh_region_ending_at(&self, pc: usize) -> Option<EhRegion> {
-        self.eh_index().by_exit.get(&pc).cloned()
+    pub fn eh_region_ending_at(&self, func_id: u32, pc: usize) -> Option<EhRegion> {
+        self.code_block(func_id)?
+            .eh_regions
+            .iter()
+            .find(|r| r.exits.contains(&pc))
+            .cloned()
     }
 
     /// 某个函数的字节码体：它的指令范围（入口 pc + 下一个函数的入口）。
@@ -278,19 +281,11 @@ impl Module {
     /// （单测里常见）可能既没有 `Ret` 也没有入口，那时返回 `None` —— 调用方各自兜底，
     /// 见 `VM::drive_bytecode_frame` 里哨兵返回地址的处理。
     pub fn body_of(&self, func_id: u32) -> Option<FunctionBody> {
-        let start = self.entry_pc(func_id)?;
-        // 结束 = 下一个函数的起点（函数按入口 pc 顺序排在指令流里），最后一个则到程序末尾。
-        //
-        // **不能用 `exit_pc + 1`**：catch / finally 块是发射在函数尾 `Ret` **之后**的，
-        // 那样算出来的范围会把处理器切在函数外面（实测抓到过：handler pc 51 而 end 51）。
-        let end = self
-            .functions
-            .iter()
-            .map(|block| block.start)
-            .filter(|pc| *pc > start)
-            .min()
-            .unwrap_or(self.instructions.len());
-        Some(FunctionBody { start, end })
+        let function = self.code_block(func_id)?;
+        Some(FunctionBody {
+            start: 0,
+            end: function.instructions.len(),
+        })
     }
 
     /// 某个函数的 EH 区域表。
@@ -399,18 +394,10 @@ impl Module {
                 );
             }
 
-            for pc in body.start..body.end {
-                if let Some(instruction) = self.instructions.get(pc) {
+            if let Some(function) = self.functions.get(id as usize) {
+                for (pc, instruction) in function.instructions.iter().enumerate() {
                     let _ = writeln!(out, "    {pc}: {instruction}");
                 }
-            }
-        }
-
-        // Hand-built modules (unit tests) may have instructions but no
-        // `functions`; they still deserve a dump.
-        if self.functions.is_empty() {
-            for (pc, instruction) in self.instructions.iter().enumerate() {
-                let _ = writeln!(out, "  {pc}: {instruction}");
             }
         }
 
@@ -1931,7 +1918,6 @@ mod tests {
             Some("test".to_string()),
             vec![],
             vec![],
-            vec![],
             Vec::new(),
             HashSet::new(),
             Vec::new(),
@@ -1939,7 +1925,6 @@ mod tests {
         assert_eq!(module.name, Some("test".to_string()));
         assert!(module.constants.is_empty());
         assert!(module.functions.is_empty());
-        assert!(module.instructions.is_empty());
     }
 
     #[test]
@@ -1948,18 +1933,17 @@ mod tests {
             Some("main".to_string()),
             vec![Constant::from("hello")],
             vec![FunctionCode {
-                start: 0,
+                instructions: vec![Instr::Halt {}],
                 name: "f".to_string(),
                 arity: 1,
                 flags: FnFlags {
                     generator: true,
                     ..FnFlags::default()
                 },
-                exit_pc: Some(3),
+                exit_pc: Some(0),
                 source: String::new(),
                 eh_regions: Vec::new(),
             }],
-            vec![Instr::Halt {}],
             Vec::new(),
             HashSet::new(),
             Vec::new(),
@@ -2030,13 +2014,14 @@ mod tests {
         for (id, body) in &bodies {
             assert!(body.start < body.end, "{id} 的范围是空的: {body:?}");
             // 最后一条必须是 `Ret`：函数的出口由它定义（`exit_pc` 就是它的 pc）。
-            let last = module.instructions[body.end - 1];
+            let function = module.code_block(*id).expect("body 来自 functions");
+            let last = function.instructions[body.end - 1];
             assert_eq!(
                 last.kind(),
                 Kind::Return,
                 "{id} 的出口不是 Ret，而是 {last}"
             );
-            assert!(body.end <= module.instructions.len(), "{id} 的范围越过了程序末尾");
+            assert!(body.end <= function.instructions.len(), "{id} 的范围越过了函数末尾");
             // 尾 `Ret` 必须在范围内 —— 而范围**还要覆盖它之后的 catch/finally**：
             // 早先用 `exit_pc + 1` 当 end，正好把处理器切在了函数外面（实测抓到过）。
             if let Some(exit) = module.func_exit_pc(*id) {
@@ -2058,17 +2043,9 @@ mod tests {
             "{id} 的范围 {body:?} 连尾 Ret({exit}) 都没包住"
         );
 
-        // 所有函数都顺序排在指令流里，因此范围两两不重叠。
-        for pair in bodies.windows(2) {
-            assert!(
-                pair[0].1.end <= pair[1].1.start,
-                "{} 的范围 {:?} 与 {} 的 {:?} 重叠了 —— 函数边界的假设不成立",
-                pair[0].0,
-                pair[0].1,
-                pair[1].0,
-                pair[1].1
-            );
-        }
+        // 局部 pc 下所有函数都从 0 起、各自有独立指令流；不重叠检查改为
+        // "每个函数的范围不超过自己的指令流长度"（上面已逐函数验过）。
+        assert!(bodies.iter().all(|(_, body)| body.start == 0));
     }
 
     /// EH 区域表由**编译期声明**（IR 的 `PushSeh` / `PopSeh { region }`），所以有一组强
@@ -2089,8 +2066,9 @@ mod tests {
             .expect("compilation failed");
 
         let emitted_tries: Vec<usize> = module
-            .instructions
+            .functions
             .iter()
+            .flat_map(|f| f.instructions.iter())
             .enumerate()
             .filter(|(_, i)| matches!(i, Instr::Try { .. }))
             .map(|(pc, _)| pc)
@@ -2125,43 +2103,55 @@ mod tests {
             emitted_tries.len(),
             "区域数必须等于实际发射的 Try 条数 —— 差一个就是声明漏了或多了"
         );
-        // 起点两两不同（否则 by_start 索引会互相覆盖）。
-        regions.sort_by_key(|r| r.start);
-        assert_eq!(
-            regions.iter().map(|r| r.start).collect::<std::collections::HashSet<_>>().len(),
-            regions.len(),
-            "两条区域用了同一个 start: {regions:?}"
-        );
+        // 局部 pc 下，不同函数的起 Can 相同；只需**同一函数内**两两不同。
+        for (id, _) in module.bodies() {
+            let starts: Vec<usize> = module
+                .eh_regions_of(id)
+                .iter()
+                .map(|r| r.start)
+                .collect();
+            assert_eq!(
+                starts.iter().copied().collect::<std::collections::HashSet<_>>().len(),
+                starts.len(),
+                "函数 {id} 里两条区域用了同一个 start"
+            );
+        }
 
         // **新的强守卫（取代"深度计数"那条被证伪的规则）**：
         // 每条 `Try` 的起点都在 `by_start` 里；每条 `EndTry` 的 pc **恰好**被一条区域认领。
         // 若配对靠深度计数，这里必然在"嵌套 + catch 里再 throw"时会响。
-        let mut claimed: Vec<usize> = Vec::new();
-        for region in &regions {
-            assert!(
-                module.eh_region_starting_at(region.start).is_some(),
-                "by_start 索引里没有 {}",
-                region.start
+        // 局部 pc：按函数逐一对账"声明的 exits"与"发射的 EndTry"。
+        for (id, _) in module.bodies() {
+            let mut claimed: Vec<usize> = Vec::new();
+            for region in module.eh_regions_of(id) {
+                assert!(
+                    module.eh_region_starting_at(id, region.start).is_some(),
+                    "函数 {id} 的 by_start 索引里没有 {}",
+                    region.start
+                );
+                claimed.extend(region.exits.iter().copied());
+            }
+            let mut emitted: Vec<usize> = module
+                .code_block(id)
+                .unwrap()
+                .instructions
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| matches!(i, Instr::EndTry { .. }))
+                .map(|(pc, _)| pc)
+                .collect();
+            claimed.sort_unstable();
+            emitted.sort_unstable();
+            assert_eq!(
+                claimed, emitted,
+                "函数 {id}: 每条 EndTry 必须恰好被一条区域认领"
             );
-            claimed.extend(region.exits.iter().copied());
-        }
-        let emitted_end_tries: Vec<usize> = module
-            .instructions
-            .iter()
-            .enumerate()
-            .filter(|(_, i)| matches!(i, Instr::EndTry { .. }))
-            .map(|(pc, _)| pc)
-            .collect();
-        claimed.sort_unstable();
-        assert_eq!(
-            claimed, emitted_end_tries,
-            "每条 EndTry 必须恰好被一条区域认领（且每个声明出来的退出点都必须真的有一条 EndTry）"
-        );
-        for pc in &claimed {
-            assert!(
-                module.eh_region_ending_at(*pc).is_some(),
-                "{pc} 上的 EndTry 认不到区域"
-            );
+            for pc in &claimed {
+                assert!(
+                    module.eh_region_ending_at(id, *pc).is_some(),
+                    "函数 {id}: {pc} 上的 EndTry 认不到区域"
+                );
+            }
         }
 
         // 逐个函数核对表格的**语义**：名字 → id 走 `FunctionCode.name`。
@@ -2249,8 +2239,9 @@ mod tests {
         );
         assert_eq!(
             module
-                .instructions
+                .functions
                 .iter()
+                .flat_map(|f| f.instructions.iter())
                 .filter(|i| matches!(i, Instr::EndTry { .. }))
                 .count(),
             0,
@@ -2290,8 +2281,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("没有函数 {name}"));
             assert_eq!(
                 module.entry_pc(id),
-                module.code_block(id).map(|cb| cb.start),
-                "{name}: entry_pc 与 code_block.start 不一致"
+                module.code_block(id).map(|_| 0),
+                "{name}: 局部 pc 下入口恒为 0"
             );
             module.code_block(id).expect("code_block")
         };
@@ -2349,22 +2340,14 @@ mod tests {
                 .collect::<Vec<_>>()
         );
 
-        // 入口 pc 两两不同，且都落在指令流内（函数在流里顺序排列）。
-        let mut starts: Vec<usize> = module.functions.iter().map(|cb| cb.start).collect();
-        let total = starts.len();
-        starts.sort_unstable();
-        starts.dedup();
-        assert_eq!(starts.len(), total, "两个函数用了同一个入口 pc");
-        assert!(
-            *starts.last().unwrap() < module.instructions.len(),
-            "有函数的入口 pc 越过了指令流末尾"
-        );
+        // 局部 pc 下每个函数的入口都是 0，各自有独立指令流。
+        assert!(module.functions.iter().all(|f| !f.instructions.is_empty()));
 
         // `exit_pc` 有值 **⇔** 那个 pc 上真的是一条 `Ret`。
         for (id, _) in module.bodies() {
             if let Some(exit) = module.func_exit_pc(id) {
                 assert_eq!(
-                    module.instructions[exit].opcode(),
+                    module.code_block(id).unwrap().instructions[exit].opcode(),
                     Opcode::Ret,
                     "{id} 的 exit_pc({exit}) 上不是 Ret"
                 );

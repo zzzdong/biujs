@@ -12,20 +12,20 @@ functions 2:
     6: mov [rbp+2], rv
     7: mov rv, [rbp+2]
     8: halt
-  fn 1: start=9 end=24 exit=23 name="f" arity=0 flags=-
-    eh start=14 exits=[] catch=Some(18) finally=Some(18)
-    9: addc rsp, rsp, 6
-    10: arguments [rbp+0]
-    11: mov [rbp+1], undefined
-    12: mov [rbp+2], sym_1
-    13: mov [rbp+3], undefined
-    14: try 4, 4
-    15: br 1
-    16: mov rv, 1
-    17: ret
-    18: load_const [rbp+4], 0
-    19: mov [rbp+5], 2
-    20: resume_exception 14
-    21: br 1
-    22: mov rv, undefined
-    23: ret
+  fn 1: start=0 end=15 exit=14 name="f" arity=0 flags=-
+    eh start=5 exits=[] catch=Some(9) finally=Some(9)
+    0: addc rsp, rsp, 6
+    1: arguments [rbp+0]
+    2: mov [rbp+1], undefined
+    3: mov [rbp+2], sym_1
+    4: mov [rbp+3], undefined
+    5: try 4, 4
+    6: br 1
+    7: mov rv, 1
+    8: ret
+    9: load_const [rbp+4], 0
+    10: mov [rbp+5], 2
+    11: resume_exception 5
+    12: br 1
+    13: mov rv, undefined
+    14: ret

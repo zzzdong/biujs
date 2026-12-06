@@ -27,35 +27,35 @@ functions 2:
     16: mov [rbp+8], rv
     17: mov rv, [rbp+8]
     18: halt
-  fn 1: start=19 end=50 exit=49 name="tag" arity=2 flags=-
-    19: addc rsp, rsp, 16
-    20: arguments [rbp+0]
-    21: mov [rbp+1], [rbp-1]
-    22: mov [rbp+2], [rbp-2]
-    23: mov [rbp+3], sym_1
-    24: load_env [rbp+4], 2
-    25: push [rbp+1]
-    26: call_method [rbp+4], 0, 1
-    27: subc rsp, rsp, 1
-    28: mov [rbp+5], rv
-    29: load_env [rbp+6], 2
-    30: push 0
-    31: call_method [rbp+6], 1, 1
-    32: subc rsp, rsp, 1
-    33: mov [rbp+7], rv
-    34: index_get [rbp+8], [rbp+1], [rbp+7]
-    35: addx [rbp+9], [rbp+8], [rbp+2]
-    36: load_env [rbp+10], 2
-    37: push [rbp+1]
-    38: call_method [rbp+10], 0, 1
-    39: subc rsp, rsp, 1
-    40: mov [rbp+11], rv
-    41: load_env [rbp+12], 2
-    42: push 1
-    43: call_method [rbp+12], 1, 1
-    44: subc rsp, rsp, 1
-    45: mov [rbp+13], rv
-    46: index_get [rbp+14], [rbp+1], [rbp+13]
-    47: addx [rbp+15], [rbp+9], [rbp+14]
-    48: mov rv, [rbp+15]
-    49: ret
+  fn 1: start=0 end=31 exit=30 name="tag" arity=2 flags=-
+    0: addc rsp, rsp, 16
+    1: arguments [rbp+0]
+    2: mov [rbp+1], [rbp-1]
+    3: mov [rbp+2], [rbp-2]
+    4: mov [rbp+3], sym_1
+    5: load_env [rbp+4], 2
+    6: push [rbp+1]
+    7: call_method [rbp+4], 0, 1
+    8: subc rsp, rsp, 1
+    9: mov [rbp+5], rv
+    10: load_env [rbp+6], 2
+    11: push 0
+    12: call_method [rbp+6], 1, 1
+    13: subc rsp, rsp, 1
+    14: mov [rbp+7], rv
+    15: index_get [rbp+8], [rbp+1], [rbp+7]
+    16: addx [rbp+9], [rbp+8], [rbp+2]
+    17: load_env [rbp+10], 2
+    18: push [rbp+1]
+    19: call_method [rbp+10], 0, 1
+    20: subc rsp, rsp, 1
+    21: mov [rbp+11], rv
+    22: load_env [rbp+12], 2
+    23: push 1
+    24: call_method [rbp+12], 1, 1
+    25: subc rsp, rsp, 1
+    26: mov [rbp+13], rv
+    27: index_get [rbp+14], [rbp+1], [rbp+13]
+    28: addx [rbp+15], [rbp+9], [rbp+14]
+    29: mov rv, [rbp+15]
+    30: ret

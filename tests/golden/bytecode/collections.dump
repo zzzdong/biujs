@@ -80,10 +80,10 @@ functions 2:
     61: addx [rbp+28], [rbp+25], [rbp+27]
     62: mov rv, [rbp+28]
     63: halt
-  fn 1: start=64 end=70 exit=69 name="" arity=0 flags=-
-    64: addc rsp, rsp, 3
-    65: arguments [rbp+0]
-    66: load_this [rbp+1]
-    67: prop_get [rbp+2], [rbp+1], 2
-    68: mov rv, [rbp+2]
-    69: ret
+  fn 1: start=0 end=6 exit=5 name="" arity=0 flags=-
+    0: addc rsp, rsp, 3
+    1: arguments [rbp+0]
+    2: load_this [rbp+1]
+    3: prop_get [rbp+2], [rbp+1], 2
+    4: mov rv, [rbp+2]
+    5: ret

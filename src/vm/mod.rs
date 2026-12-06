@@ -718,6 +718,11 @@ impl VM {
     /// memoized object (`materialize_function`) is keyed by `func_id` and stands
     /// for "the" object of a declaration, which cannot carry per-evaluation
     /// captures.
+    /// 当前帧正在执行的函数 id（局部 pc 的坐标）。
+    fn current_func_id(&self) -> u32 {
+        self.state.frames.last().map_or(0, |f| f.func_id)
+    }
+
     /// 本次运行的每函数描述（`FunctionCode` 的运行期快照，见 `current_code`）。
     fn code(&self, func_id: u32) -> Option<&FunctionCode> {
         self.current_code.as_ref()?.get(func_id as usize)
@@ -4812,6 +4817,7 @@ pub(crate) fn promise_static_any(
         let seh_depth = self.state.seh_stack.len();
                         self.state.note_frame(FrameBirth {
             pc: location,
+            func_id,
             func: callee_func,
             this: this.clone(),
             this_state: THIS_NONE,
@@ -5008,7 +5014,15 @@ pub(crate) fn promise_static_any(
             // `yield expr` evaluates to the value the resumer supplied. The
             // instruction itself does not run again, so the destination is read
             // from the bytecode and written here, with the restored `rbp`.
-            if let Some(inst) = module.instructions.get(resume_pc) {
+            let gen_func_id = match &frame.function_val {
+                Value::Function(id) => Some(*id),
+                Value::Object(obj) => crate::vm::value::function_object_id(obj),
+                _ => None,
+            };
+            let inst = gen_func_id
+                .and_then(|id| module.functions.get(id as usize))
+                .and_then(|f| f.instructions.get(resume_pc));
+            if let Some(inst) = inst {
                 // 命名字段解构：目的寄存器是 `Yield` 声明的第一个操作数，
                 // 不再依赖"槽位 0"这个位置约定。
                 if let Instr::Yield { dst, .. } = inst {
@@ -5122,7 +5136,10 @@ pub(crate) fn promise_static_any(
                         Some(
                             module
                                 .func_exit_pc(func_id)
-                                .unwrap_or(module.instructions.len()),
+                                .unwrap_or_else(|| {
+                                    module.functions.get(func_id as usize)
+                                        .map_or(0, |f| f.instructions.len())
+                                }),
                         )
                     }
                     Err(err) => match self.deliver_into_frame(err, saved.frame_depth) {
@@ -5528,8 +5545,17 @@ pub(crate) fn promise_static_any(
         // finally 不跑），退帧时也漏弹它们。
         let seh_depth = self.state.seh_stack.len();
         self.state.seh_stack.extend(frame.seh.iter().cloned());
-                        self.state.note_frame(FrameBirth {
-            pc: module.instructions.len(),
+                        let func_id = match &callee_func {
+            Value::Function(id) => Some(*id),
+            Value::Object(obj) => crate::vm::value::function_object_id(obj),
+            _ => None,
+        };
+        let sentinel_pc = func_id
+            .and_then(|id| module.functions.get(id as usize))
+            .map_or(0, |f| f.instructions.len());
+        self.state.note_frame(FrameBirth {
+            pc: sentinel_pc,
+            func_id: func_id.unwrap_or(0),
             func: callee_func,
             this: frame.this.clone(),
             this_state: THIS_NONE,
@@ -5550,7 +5576,10 @@ pub(crate) fn promise_static_any(
     /// One past the last instruction: `Ret` (and `Yield`) land here, which is
     /// what terminates the nested `step` loop.
     fn resume_sentinel(&self, module: &Module) -> usize {
-        module.instructions.len()
+        module
+            .functions
+            .get(self.current_func_id() as usize)
+            .map_or(0, |f| f.instructions.len())
     }
 
     /// `{ value, done }` — the shape every iterator result has.
@@ -6676,6 +6705,9 @@ impl Default for VM {
 /// `Frame` 的全部字段），`note_frame` 把它整体搬进 `Frame`。
 struct FrameBirth {
     pc: usize,
+    /// 正在执行的函数 id —— 局部 pc 的坐标，独立于 `func`（后者在 construct
+    /// 路径上可能是 new.target，P3 §3.1）。
+    func_id: u32,
     func: Value,
     this: Value,
     this_state: u8,
@@ -6711,6 +6743,8 @@ struct Frame {
     /// 绝不允许"顺着上一条指令落下来"—— 那样会在新帧里执行调用方的指令
     /// （实测踩过：`deep-arch-log.md` §12）。
     pc: usize,
+    /// 正在执行的函数 id（局部 pc 的坐标）。
+    func_id: u32,
     /// 本帧的**窗口基址**，也就是本帧出生那一刻的 `rbp`。
     ///
     /// 为什么它是**出生参数**而不是派生值：`rbp` 现在只有一个写入时机（开帧），
@@ -6874,6 +6908,7 @@ impl State {
         let seh_depth = self.seh_stack.len();
         self.note_frame(FrameBirth {
             pc: 0,
+            func_id: 0,
             func: Value::Undefined,
             // ES: the top-level `this` of a script is the global object, in
             // strict mode included. It used to be `undefined`, which made
@@ -7067,6 +7102,7 @@ impl State {
         let rsp = self.rsp;
         self.frames.push(Frame {
             pc: birth.pc,
+            func_id: birth.func_id,
             base,
             rsp,
             func: birth.func,
@@ -7762,6 +7798,7 @@ mod tests {
         state.enter_frame().expect("enter_frame");
         state.note_frame(FrameBirth {
             pc: 42,
+            func_id: 1,
             func: Value::Undefined,
             this: Value::Undefined,
             this_state: THIS_NONE,
@@ -8004,13 +8041,19 @@ mod tests {
         instructions: Vec<Instr>,
         constants: Vec<Constant>,
     ) -> crate::bytecode::Module {
+        // 手搭模块：把指令流放进函数 0（局部 pc 下脚本也是普通函数）。
         crate::bytecode::Module::new(
             Some("test".to_string()),
             constants,
-            // 手搭的模块没有"按函数的属性"；调用方要走 `entry_pc` / `is_generator`
-            // 之类的地方各自兜底。
-            Vec::new(),
-            instructions,
+            vec![crate::bytecode::FunctionCode {
+                instructions,
+                name: String::new(),
+                arity: 0,
+                flags: crate::bytecode::FnFlags::default(),
+                exit_pc: None,
+                source: String::new(),
+                eh_regions: Vec::new(),
+            }],
             Vec::new(),
             std::collections::HashSet::new(),
             Vec::new(),

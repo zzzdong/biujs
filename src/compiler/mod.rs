@@ -113,7 +113,6 @@ impl Compiler {
         unit.define_function(main_id, main_func);
 
         // 6. Run SSA + Codegen for ALL functions in the unit
-        let mut all_codes: Vec<crate::bytecode::Instr> = Vec::new();
 
         let function_count = unit.functions.len();
         // 每个函数的**声明属性**：先一次性读出来，免得与下面的可变借用来回交错。
@@ -164,8 +163,8 @@ impl Compiler {
             // Run codegen -> bytecode
             let mut codegen = Codegen::new(throw_to_handlers);
             let func_codes = codegen.generate_code(cfg).to_vec();
-            // 区域表是**块 id 解析成 pc** 之后的产物（pc 从 0 开始，属于本函数），
-            // 所以要在下面按 `offset` 平移到整个模块的坐标系里。
+            // 区域表是**块 id 解析成 pc** 之后的产物，pc 从 0 起算、属于本函数；
+            // P3 §3.1 后不再平移到模块坐标，指令流按函数独立持有。
             let func_eh: Vec<EhRegion> = codegen
                 .eh_regions()
                 .iter()
@@ -177,32 +176,13 @@ impl Compiler {
                 })
                 .collect();
 
-            // Record offset and append bytecodes
-            let offset = all_codes.len();
-            let func_eh: Vec<EhRegion> = func_eh
-                .into_iter()
-                .map(|r| EhRegion {
-                    start: r.start + offset,
-                    exits: r.exits.into_iter().map(|pc| pc + offset).collect(),
-                    catch: r.catch.map(|pc| pc + offset),
-                    finally: r.finally.map(|pc| pc + offset),
-                })
-                .collect();
-            // The function's exit is its trailing `Ret` — the one the lowering
-            // appends after sealing the last block. A suspended generator
-            // resumed with a return completion re-enters here (see
-            // `CodeBlock::exit_pc`).
-            //
-            // Deliberately `Opcode::Ret` and not `Kind::Return`: the module-level
-            // code ends with `Halt`, which is also `Kind::Return` (`bytecode.rs`),
-            // but its pc is not a function exit.
+            // 函数尾 `Ret` 的局部 pc（生成器 return 完成重入用）。
             let exit_pc = func_codes
                 .iter()
-                .rposition(|code| matches!(code.opcode(), crate::bytecode::Opcode::Ret))
-                .map(|idx| offset + idx);
+                .rposition(|code| matches!(code.opcode(), crate::bytecode::Opcode::Ret));
             let (name, arity, flags, source) = metas[idx].clone();
             functions.push(FunctionCode {
-                start: offset,
+                instructions: func_codes,
                 name,
                 arity,
                 flags,
@@ -210,25 +190,6 @@ impl Compiler {
                 source,
                 eh_regions: func_eh,
             });
-            all_codes.extend(func_codes);
-            // 绝对 pc 操作数平移：`DelayedJump` 的跳转目标与 `ResumeExc` 的区域
-            // 身份都是**函数局部**坐标（codegen 的 `block_map` / `eh_decls` 都从 0
-            // 起算），而这个函数在模块坐标系里坐在 `offset` 上。漏掉这一步的表现：
-            // 非首个函数里 break/continue 穿过 try-finally 时跳进别人的指令流 ——
-            // 实测静默跑偏（后续语句消失），或 `SubC rsp` 下溢 panic
-            // （release `panic = "abort"` 下直接没进程）。
-            // EH 区域表在下面平移，指令操作数在这里平移 —— 两处必须同步。
-            for inst in &mut all_codes[offset..] {
-                match inst {
-                    Instr::DelayedJump { target, .. } => {
-                        target.set(target.as_immd() + offset as isize)
-                    }
-                    Instr::ResumeExc { region } => {
-                        region.set(region.as_immd() + offset as isize)
-                    }
-                    _ => {}
-                }
-            }
         }
 
         // 6. Build module with all functions
@@ -236,7 +197,6 @@ impl Compiler {
             Some("main".to_string()),
             unit.constants,
             functions,
-            all_codes,
             unit.templates,
             declared_bindings,
             binding_table.borrow().clone().into_names(),

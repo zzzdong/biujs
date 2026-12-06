@@ -207,6 +207,7 @@ mod tests {
         let g = vm.heap.alloc(Object::Ordinary(OrdinaryObject::new()));
         vm.state.frames.push(Frame {
             pc: 0,
+            func_id: 0,
             base: 0,
             rsp: 0,
             this: Value::Object(g),
