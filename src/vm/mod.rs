@@ -6201,6 +6201,17 @@ pub(crate) fn promise_static_any(
         new_target_override: Option<&Value>,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
+        // 与 `invoke_with_new_target` 对称：构造实参（如 Promise capability 的
+        // executor）跨本函数内部的字节码安全点，必须作为宿主侧根存活（§3.6）。
+        let mut roots = self.roots();
+        roots.push(callee);
+        roots.push(&new_obj);
+        for arg in args {
+            roots.push(arg);
+        }
+        if let Some(nt) = new_target_override {
+            roots.push(nt);
+        }
         if let Some(name) = crate::builtins::native_function_name(callee) {
             return self.call_native_by_name(&name, new_obj, args, module);
         }

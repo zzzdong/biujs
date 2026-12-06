@@ -1330,6 +1330,11 @@ impl VM {
         let out = Value::Object(self.heap.alloc(Object::Ordinary(
             crate::vm::object::OrdinaryObject::new(),
         )));
+        // `get_member` / `to_property_descriptor` 可回调进 JS（getter / valueOf）
+        // 并跨安全点；`props` 与产出对象都必须是宿主侧根（§3.6）。
+        let mut roots = self.roots();
+        roots.push(props);
+        roots.push(&out);
         for key in keys {
             let value = self.get_member(props, &key, module)?;
             let converted = self.to_property_descriptor(&value, module)?;
