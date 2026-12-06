@@ -1,6 +1,6 @@
 # 阶段二基线快照 —— 由 scripts/phase2-status.sh --update 生成
 # 格式：suite<TAB>passed<TAB>skipped<TAB>failed
-# 最近更新：2026-12-05
+# 最近更新：2026-12-06
 # guards: timeout 0 step-limit 0 memory 3 (TEST262_TIMEOUT_MS=15000 TEST262_STEP_LIMIT=0 TEST262_MEMORY_MB=384)
 language/statements/for-of	609	99	43
 language/statements/for-in	73	34	8
@@ -93,7 +93,7 @@ language/expressions/unary-minus	11	3	0
 language/expressions/arrow-function	302	39	2
 language/statements/const	129	7	0
 language/statements/expression	1	2	0
-language/statements/let	136	8	1
+language/statements/let	137	8	0
 language/statements/try	160	36	5
 language/literals/null	3	0	0
 language/identifiers	202	66	0

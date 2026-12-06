@@ -4111,32 +4111,16 @@ impl VM {
                     descriptor
                 });
             }
-            Instr::ClosureVar {
-                name,
-                value,
-                fallback,
-            } => {
+            Instr::ClosureVar { name, value: _ } => {
                 let binding = immd(&name, "ClosureVar binding")? as u32;
-                let value = self.get_value(value)?;
-                let copy_fallback = immd(&fallback, "ClosureVar fallback")? != 0;
-                // Capture the **cell**, not the value. The cell is looked up by
-                // name in the current frame's environment, so a name captured
-                // from an enclosing frame resolves to that very cell (the chain
-                // works at any depth) and a name that is this frame's own
-                // captured local resolves to its prologue cell.
+                // Capture the **cell**, never a snapshot. Every captured
+                // binding has a cell created at its declaration or at the
+                // start of its loop iteration (P2 §2.5); a missing cell means
+                // the name resolves through the global environment at read
+                // time, so there is nothing to capture here.
                 if let Some(cell) = self.state.env_cell(binding) {
                     self.state.pending_captured.push((binding, cell));
-                } else if copy_fallback {
-                    // `for (let …)` head bindings keep the per-iteration copy
-                    // semantics: no cell is registered here, so the next
-                    // iteration's closure gets its own snapshot (P2 §2.5).
-                    let cell = crate::vm::new_env_cell(Some(value));
-                    self.state.pending_captured.push((binding, cell));
                 }
-                // Otherwise the name is neither a local here nor a cell in
-                // scope: it resolves through the global environment at read
-                // time, and capturing a snapshot would shadow the global with a
-                // frozen `undefined`.
             }
             Instr::CallNative { callee, argc } => {
                 let callable = self.get_value(callee)?;

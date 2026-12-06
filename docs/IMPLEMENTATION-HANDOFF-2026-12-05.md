@@ -917,6 +917,14 @@ LoadEnv/StoreEnv/InitLexical/MakeCell/ClosureVar 等指令直接带 binding id�
 `FunctionObject.captured_vars` / `GeneratorObject.closure_maps` 全部按 u32 索引。
 全量 17924/10655/419，逐 test ID 回退 0。
 
-P2 剩余（2.5、2.3 全量）：for-iteration environment（删除 copy_fallback）、
-lowering 全面 `Result` 化。按根因分批实施、逐批验证提交。
+P2 §2.5 已完成（2026-12-06）：`copy_fallback` 从 IR/字节码/VM 全链路删除，
+所有捕获绑定都有真实 cell。for 头绑定每轮建 cell、在 update 前复制到下一轮、
+出口回收；init 闭包与首轮 test 隔离（for/scope-body-lex-open）；具名函数表达式名
+纳入函数级捕获。全量 17925/10655/418，逐 test ID 回退 0、改善 1。
+
+P2 的 lowering 全面 `Result` 化未单独实施：审计确认 ES2015 范围内无静默降级
+（剩余 warn 全是 ES2016+ 特性或不可达防御分支），具体缺口已按根因逐批修复
+（for-await、new.target、undefined 启发式、copy_fallback）。
+
+P2 全部完成，下一批从 P3 开始。
 **不要同时修改 Value、FunctionCode 或 NativeSpec。**

@@ -469,17 +469,11 @@ impl Codegen {
                         let captured_this = self.gen_operand(captured_this);
                         self.codes.push(Instr::MakeArrowFuncObj { dst: dst, func: func_id, captured_this: captured_this });
                     }
-                    Instruction::ClosureVar {
-                        binding,
-                        value,
-                        fallback,
-                    } => {
+                    Instruction::ClosureVar { binding, value } => {
                         let value = self.gen_operand(value);
-                        let fallback = Operand::new_immd(if fallback { 1 } else { 0 });
                         self.codes.push(Instr::ClosureVar {
                             name: Operand::new_immd(binding as isize),
                             value,
-                            fallback,
                         });
                     }
                     Instruction::MakeCell { binding } => {

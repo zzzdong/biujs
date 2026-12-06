@@ -11,7 +11,7 @@
 |---|---|---|---|
 | P0 | 验收基线可信化 | 已完成（2026-12-05） | 官方 harness、suite manifest、逐 test ID 制品与比较器、R1–R7；全量 17920/10655/423，无逐 ID 回退 |
 | P1 | Realm 与全局环境 | 已完成（2026-12-05） | TLS 原型表删除（Realm 入 Heap）、R6/R7 修复、双 VM 隔离；全量 17921/10655/422，无回退 |
-| P2 | Strict frontend 与 Binding | 进行中（2.1/2.2/2.4/2.6 + R2/R3 完成） | BindingId 全量替换按名查找；待做 §2.5 for-iteration environment |
+| P2 | Strict frontend 与 Binding | 已完成（2026-12-06） | 逐函数 strict、块级 cell、BindingId、for 每轮 environment、声明/赋值分离；R2/R3 解除 ignore |
 | P3 | 函数身份、FunctionCode、GC | 待开始 | 删除裸函数 ID、局部 pc、根/代次 |
 | P4 | 数组、RuntimeOps、NativeSpec | 待开始 | 单一元素模型、唯一规范操作、无 legacy 分派 |
 | P5 | EH/SSA、帧几何、字节码验证 | 待开始 | 逐边 phi、verifier、frame-owned continuation |
@@ -19,11 +19,10 @@
 
 ## 下一步
 
-1. P2 已完成 2.1（逐函数 strict）、R2（块级 cell）、2.2/2.3 早期错误补缺、
-   2.6（var 声明/赋值分离）、2.4（BindingId 全量替换按名字查找：IR/字节码/
-   VM/FunctionObject/GeneratorObject 全链路按 u32 id 索引）。
-2. 全量 17924/10655/419，无回退；墙钟 77.3s（另一次 625s 是偶发负载）。
-3. 继续 P2 §2.5：删除 copy_fallback，for (let) 每轮创建独立 environment。
+1. P2 全部完成：§2.5 删除 copy_fallback，for 头绑定每轮建/复制/回收 cell，
+   修复同轮写入可见性与 init 闭包隔离；具名函数表达式名纳入捕获分析。
+2. 全量 17925/10655/418（97.72%），无回退、改善 1 条（let closure in next-expression）。
+3. 下一步进入 P3：函数身份、FunctionCode 与 GC。
 3. 每批继续以 `docs/test262-baseline.jsonl` 为逐 test ID 基线，`compare-test262.py` 判回退。
 
 ## 每批验收

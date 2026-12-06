@@ -41,7 +41,7 @@ functions 4:
     34: mov [rbp+1], [rbp-1]
     35: init_lexical 2, [rbp+1]
     36: mov [rbp+2], sym_2
-    37: closure_var 2, [rbp+3], 0
+    37: closure_var 2, [rbp+3]
     38: make_func_obj [rbp+4], sym_3
     39: mov rv, [rbp+4]
     40: ret

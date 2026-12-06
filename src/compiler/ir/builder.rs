@@ -553,18 +553,10 @@ pub trait InstBuilder {
         dst
     }
 
-    /// Capture the **cell** named `name` for the next `make_func_obj` /
+    /// Capture the **cell** named `binding` for the next `make_func_obj` /
     /// `make_arrow_func_obj` (see `Instruction::ClosureVar`).
-    ///
-    /// `copy_fallback` is `true` when `name` is a real local binding here (the
-    /// VM may copy the operand into a fresh cell), `false` when it can only be a
-    /// cell inherited from an enclosing frame (or nothing at all).
-    fn closure_var(&mut self, binding: u32, value: Value, copy_fallback: bool) {
-        self.emit(Instruction::ClosureVar {
-            binding,
-            value,
-            fallback: copy_fallback,
-        });
+    fn closure_var(&mut self, binding: u32, value: Value) {
+        self.emit(Instruction::ClosureVar { binding, value });
     }
 
     /// Bind the shared cell of a captured function-local in this frame's

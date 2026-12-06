@@ -33,7 +33,7 @@ functions 3:
     25: mov [rbp+1], sym_1
     26: load_const [rbp+2], 0
     27: init_lexical 2, 0
-    28: closure_var 2, [rbp+3], 0
+    28: closure_var 2, [rbp+3]
     29: make_func_obj [rbp+4], sym_2
     30: mov rv, [rbp+4]
     31: ret

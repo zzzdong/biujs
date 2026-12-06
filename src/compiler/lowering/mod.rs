@@ -495,9 +495,24 @@ fn collect_lexical_names_deep(stmts: &[Statement<'_>], out: &mut Vec<String>) {
             // A `for (let i …)` head keeps the existing per-iteration *copy*
             // semantics — it is already correct for closures. Only lexical
             // declarations **inside** a block get a shared cell (P2 §2.5).
-            Statement::ForStatement(f) => from_stmt(&f.body, out),
-            Statement::ForOfStatement(f) => from_stmt(&f.body, out),
-            Statement::ForInStatement(f) => from_stmt(&f.body, out),
+            Statement::ForStatement(f) => {
+                if let Some(ForStatementInit::VariableDeclaration(decl)) = &f.init {
+                    from_decl(decl, out);
+                }
+                from_stmt(&f.body, out);
+            }
+            Statement::ForOfStatement(f) => {
+                if let ForStatementLeft::VariableDeclaration(decl) = &f.left {
+                    from_decl(decl, out);
+                }
+                from_stmt(&f.body, out);
+            }
+            Statement::ForInStatement(f) => {
+                if let ForStatementLeft::VariableDeclaration(decl) = &f.left {
+                    from_decl(decl, out);
+                }
+                from_stmt(&f.body, out);
+            }
             Statement::SwitchStatement(s) => {
                 for case in &s.cases {
                     collect_lexical_names_deep(&case.consequent, out);
@@ -947,7 +962,12 @@ impl<'a> JSASTLower<'a> {
     /// before the parameter binding (a captured parameter's value must land in
     /// its cell) and before any hoisted declaration creates a closure that
     /// looks the cell up.
-    fn prepare_captured_locals(&mut self, params: &FormalParameters<'_>, body: &FunctionBody<'_>) {
+    fn prepare_captured_locals(
+        &mut self,
+        params: &FormalParameters<'_>,
+        body: &FunctionBody<'_>,
+        name: Option<&str>,
+    ) {
         self.captured_locals.clear();
         self.block_cells.clear();
         let mut nested_refs = std::collections::HashSet::new();
@@ -956,11 +976,16 @@ impl<'a> JSASTLower<'a> {
         // Script-level `var` / `let` are already shared (global object / script
         // record), so they never need cells. Block-level `let` inside a script
         // *does*: a closure in that block must see later writes (R2).
-        let fn_names = if self.is_script {
+        let mut fn_names = if self.is_script {
             std::collections::HashSet::new()
         } else {
             self.function_scope_names(params, body)
         };
+        // 具名函数表达式的名字绑定在函数自己的环境里；内层闭包引用它时
+        // 必须有 cell（copy_fallback 已删除，P2 §2.5）。
+        if let Some(name) = name {
+            fn_names.insert(name.to_string());
+        }
         let mut deep_lexical = Vec::new();
         collect_lexical_names_deep(&body.statements, &mut deep_lexical);
         let mut all_names = fn_names.clone();
@@ -2519,9 +2544,10 @@ impl<'a> JSASTLower<'a> {
         // ForStatement in oxc: for (init; test; update) body
         //
         // The head's `let`/`const` bindings own a scope that encloses the body
-        // but not the loop's exit: `for (let i = 0; …) {}` must not leave `i`
-        // visible afterwards. (Per-iteration bindings for closures — the ES6
-        // `CreatePerIterationEnvironment` step — are still missing.)
+        // but not the loop's exit. A captured head binding gets a fresh cell
+        // per iteration (ES `CreatePerIterationEnvironment`): init creates the
+        // first cell, the update block copies it into the next, and `after`
+        // retires the last one (P2 §2.5).
         self.symbols.enter_scope();
         self.scope_depth += 1;
         if let Some(ForStatementInit::VariableDeclaration(decl)) = &for_stmt.init {
@@ -2551,7 +2577,27 @@ impl<'a> JSASTLower<'a> {
 
         self.enter_loop_context(after_blk, update_blk);
 
-        // Init
+        // 收集需要在每轮建 cell 的头绑定（被闭包捕获的 let/const）。
+        let mut head_names = Vec::new();
+        if let Some(ForStatementInit::VariableDeclaration(decl)) = &for_stmt.init
+            && decl.kind != VariableDeclarationKind::Var
+        {
+            for declarator in &decl.declarations {
+                let mut one = Vec::new();
+                collect_binding_names(&declarator.id, &mut one);
+                head_names.extend(one);
+            }
+        }
+        let head_cells: Vec<String> = head_names
+            .into_iter()
+            .filter(|name| self.block_cells.contains(name))
+            .collect();
+
+        // Init：先为捕获的头绑定建 cell，声明的初始化写入该 cell。
+        for name in &head_cells {
+            let id = self.binding_id(name);
+            self.builder.make_cell(id);
+        }
         if let Some(init) = &for_stmt.init {
             match init {
                 ForStatementInit::VariableDeclaration(decl) => {
@@ -2565,6 +2611,16 @@ impl<'a> JSASTLower<'a> {
             }
         }
 
+        // 第一次 test 之前也要 CreatePerIterationEnvironment：init 里的闭包
+        // （`for (let x = 1, f = () => x; …)`）捕获的是 init 环境的 binding，
+        // test 里对 x 的写入必须落在**新**环境里（for/scope-body-lex-open）。
+        for name in &head_cells {
+            let id = self.binding_id(name);
+            let current = self.builder.load_env(id);
+            self.builder.pop_env_cell(id);
+            self.builder.make_cell(id);
+            self.builder.init_lexical(id, current);
+        }
         self.builder.jump(cond_blk);
 
         // Condition
@@ -2580,22 +2636,20 @@ impl<'a> JSASTLower<'a> {
         self.builder.switch_to_block(body_blk);
         self.lower_statement(&for_stmt.body);
         if !self.current_block_is_terminated() {
-            if let Some(init) = &for_stmt.init
-                && let ForStatementInit::VariableDeclaration(decl) = init
-            {
-                let mut names = Vec::new();
-                for declarator in &decl.declarations {
-                    let mut one = Vec::new();
-                    collect_binding_names(&declarator.id, &mut one);
-                    names.extend(one);
-                }
-                self.retire_cells(names);
-            }
             self.builder.jump(update_blk);
         }
 
-        // Update
+        // Update：ES 规范把 increment 放在**新环境**里求值 —— 先把本轮 cell
+        // 的值复制进下一轮的新 cell，再在新 cell 上执行 update。这样本轮
+        // 闭包捕获的 cell 不会被 increment 改写（snapshot 语义做不到这点）。
         self.builder.switch_to_block(update_blk);
+        for name in &head_cells {
+            let id = self.binding_id(name);
+            let current = self.builder.load_env(id);
+            self.builder.pop_env_cell(id);
+            self.builder.make_cell(id);
+            self.builder.init_lexical(id, current);
+        }
         if let Some(update) = &for_stmt.update {
             self.lower_expression(update);
         }
@@ -2603,6 +2657,8 @@ impl<'a> JSASTLower<'a> {
 
         self.leave_loop_context();
         self.builder.switch_to_block(after_blk);
+        // 最后一轮的 cell（或 break 路径上残留的）在出口回收。
+        self.retire_cells(head_cells);
         self.scope_depth -= 1;
         self.symbols.leave_scope();
     }
@@ -4202,18 +4258,12 @@ impl<'a> JSASTLower<'a> {
             let slot = self.symbols.lookup(name.as_str()).map(|v| v.slot);
             let id = self.binding_id(name.as_str());
             match slot {
-                // A cell-backed name captures the *cell*; a block-scoped one
-                // captures its current value (per-iteration semantics).
-                Some(slot) => {
-                    let copy_fallback = !self.is_env_backed(name.as_str());
-                    self.builder.closure_var(id, slot, copy_fallback);
-                }
-                // No binding here: the callee must resolve the name through the
-                // environment (or a cell it inherited) at read time.
+                // A cell-backed name captures the *cell*; a name with no
+                // binding here resolves through the environment at read time.
+                Some(slot) => self.builder.closure_var(id, slot),
                 None => self.builder.closure_var(
                     id,
                     Value::Primitive(Primitive::Undefined),
-                    false,
                 ),
             }
         }
@@ -4596,7 +4646,7 @@ impl<'a> JSASTLower<'a> {
         // Decided before anything is emitted: the cells have to exist before
         // the parameter binding writes them and before any hoisted declaration
         // creates a closure that looks them up.
-        func_lower.prepare_captured_locals(formal_params, body);
+        func_lower.prepare_captured_locals(formal_params, body, name.as_deref());
         func_lower.emit_captured_cells();
 
         // `arguments` 必须在**参数默认值之前**建好：ES 10.2.11 的
@@ -5765,6 +5815,44 @@ impl<'a> JSASTLower<'a> {
                 );
                 self.collect_free_idents_from_statement(
                     &while_stmt.body,
+                    referenced,
+                    declared,
+                    nested_only,
+                );
+            }
+            Statement::ForOfStatement(for_of) => {
+                if let ForStatementLeft::VariableDeclaration(decl) = &for_of.left {
+                    for d in &decl.declarations {
+                        declared.insert(self.binding_pattern_name(&d.id));
+                    }
+                }
+                self.collect_free_idents_from_expression(
+                    &for_of.right,
+                    referenced,
+                    declared,
+                    nested_only,
+                );
+                self.collect_free_idents_from_statement(
+                    &for_of.body,
+                    referenced,
+                    declared,
+                    nested_only,
+                );
+            }
+            Statement::ForInStatement(for_in) => {
+                if let ForStatementLeft::VariableDeclaration(decl) = &for_in.left {
+                    for d in &decl.declarations {
+                        declared.insert(self.binding_pattern_name(&d.id));
+                    }
+                }
+                self.collect_free_idents_from_expression(
+                    &for_in.right,
+                    referenced,
+                    declared,
+                    nested_only,
+                );
+                self.collect_free_idents_from_statement(
+                    &for_in.body,
                     referenced,
                     declared,
                     nested_only,

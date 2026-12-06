@@ -575,17 +575,14 @@ pub enum Instruction {
     DeclareGlobalVar {
         binding: u32,
     },
-    /// ClosureVar - Capture the cell named `name` for the next Make*FuncObj.
+    /// ClosureVar - Capture the cell named `binding` for the next Make*FuncObj.
     ///
-    /// `fallback` says what to do when no cell of that name is in scope: with
-    /// `true` the operand value is copied into a fresh cell (the name is a real
-    /// local binding — a block-scoped one, whose per-iteration semantics the
-    /// copy preserves); with `false` the name is left alone so it resolves
-    /// through the global environment at run time.
+    /// P2 §2.5 removed the copy fallback: every captured binding has a real
+    /// cell created at its declaration (or per loop iteration), so there is no
+    /// "snapshot the value instead" path left.
     ClosureVar {
         binding: u32,
         value: Value,
-        fallback: bool,
     },
 }
 
@@ -804,11 +801,7 @@ impl Instruction {
                 func_id,
                 captured_this,
             } => (vec![*dst], vec![*func_id, *captured_this]),
-            Instruction::ClosureVar {
-                binding: _,
-                value,
-                fallback: _,
-            } => (vec![], vec![*value]),
+            Instruction::ClosureVar { binding: _, value } => (vec![], vec![*value]),
             Instruction::MakeCell { .. } => (vec![], vec![]),
             Instruction::PopEnvCell { .. } => (vec![], vec![]),
             Instruction::DeclareGlobalVar { .. } => (vec![], vec![]),
@@ -1157,17 +1150,8 @@ impl std::fmt::Display for Instruction {
             } => {
                 write!(f, "{dst} = make_arrow_func_obj {func_id} {captured_this}")
             }
-            Instruction::ClosureVar {
-                binding,
-                value,
-                fallback,
-            } => {
-                write!(f, "closure_var #{binding}, {value}")?;
-                if !fallback {
-                    write!(f, " (no-fallback)")
-                } else {
-                    Ok(())
-                }
+            Instruction::ClosureVar { binding, value } => {
+                write!(f, "closure_var #{binding}, {value}")
             }
             Instruction::MakeCell { binding } => write!(f, "make_cell #{binding}"),
             Instruction::PopEnvCell { binding } => write!(f, "pop_env_cell #{binding}"),

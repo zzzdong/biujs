@@ -969,12 +969,12 @@ define_instrs! {
         Await { dst: w, src: r } @Suspend,
         ToString { dst: w, src: r },
         ToNumber { dst: w, src: r },
-        MakeRest { dst: w, from: n }
+        MakeRest { dst: w, from: n },
+        ClosureVar { name: n, value: r }
     ;
 // ── arity 3 ──
         SetFunctionNamePrefixed { func: r, name: r, prefix: n },
         MakeRegExp { dst: w, source: n, flags: n },
-        ClosureVar { name: n, value: r, fallback: n },
         AddC { dst: n, src: n, value: n } @Bookkeeping,
         SubC { dst: n, src: n, value: n } @Bookkeeping,
         BrIf { condition: r, true_target: jr, false_target: jr } @Jump,
@@ -1214,10 +1214,8 @@ pub enum Opcode {
     PopEnvCell,
     /// declare_global_var name — create a hoisted `var` global, no overwrite
     DeclareGlobalVar,
-    /// closure_var name, value, fallback — capture the *cell* named `name` for
-    /// the next `Make*FuncObj`. With no cell in scope, `fallback` decides
-    /// whether the operand value is copied into a fresh cell (a real local
-    /// binding) or the name is left to resolve through the global environment.
+    /// closure_var name, value — capture the *cell* named `name` for the next
+    /// `Make*FuncObj`. Every captured binding has a real cell (P2 §2.5).
     ClosureVar,
     /// arguments dst — materialise the current frame's `arguments` object
     Arguments,

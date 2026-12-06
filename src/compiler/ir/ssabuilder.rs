@@ -982,11 +982,7 @@ impl<'a> SSABuilder<'a> {
                 SSABuilder::rename_use(func_id, stacks);
                 SSABuilder::rename_use(captured_this, stacks);
             }
-            Instruction::ClosureVar {
-                binding: _,
-                value,
-                fallback: _,
-            } => {
+            Instruction::ClosureVar { binding: _, value } => {
                 SSABuilder::rename_use(value, stacks);
             }
             Instruction::MakeCell { .. } => {}
