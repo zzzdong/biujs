@@ -180,6 +180,18 @@ pub trait Trace {
 闸门暂时保留：删掉后 stress 下仍有 6 条 Promise/Descriptor 用例暴露调用点的局部
 Value 未入根（§3.6 剩余工作）。
 
+**2026-12-07 进一步定位（删闸门的 6 条）**：在 `invoke_with_new_target` 入口统一入根
+callee/this/args/new.target 后仍然失败，栈显示 stale 发生在入口的 `is_proxy(callee)`——
+说明 **callee 句柄在传入 `invoke` 之前就已陈旧**，入口入根救不了已坏的句柄。
+两条代表性路径：
+- `settle_through`（mod.rs:3790）：callee = `PromiseCapability.resolve/reject`，
+  它们从 `reaction.capability` clone；`Trace for PromiseReaction` 已 trace capability，
+  需进一步查为何其 resolve/reject 句柄仍陈旧；
+- `to_property_descriptors`（exec.rs:1337）：descriptor 对象句柄在 `borrow_mut` 时陈旧。
+结论：删闸门的前置不是"在 invoke 入口补根"，而是保证**存进 VM 状态（job/queue）
+的句柄本身不过期**。这需要先厘清 PromiseCapability 的 resolve/reject 生命周期。
+闸门恢复，避免在未查清前放开收集。
+
 **2026-12-07 证伪记录：1A（`Value::String` → `Atom(u32)`）不是 generation 的前置。**
 实测 `Value` 16 B、最大载荷 8 B（`f64` / `Rc<SymbolData>` / `Gc`）；String 从 8 B 的
 `Rc<String>` 换成 4 B 的 `Atom` 后，Rust 默认枚举布局**仍是 16 B**（被最大变体撑着），
