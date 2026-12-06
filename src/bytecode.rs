@@ -7,11 +7,11 @@ use std::{
 
 pub const MIN_REQUIRED_REGISTER: usize = 3;
 
-/// 一个字节码函数的**声明属性**（`CodeBlock` 的一半）。
+/// 一个字节码函数的**声明属性**（`FunctionCode` 的一半）。
 ///
 /// 用显式结构而不是三个 `HashSet<u32>`：以前"这个函数是不是生成器 / async /
 /// 派生类构造器"要分别查三张按函数 id 建的表，加一种函数类别就再加一张表。
-/// 现在它们是一个函数自己的属性，跟着 `CodeBlock` 走。
+/// 现在它们是一个函数自己的属性，跟着 `FunctionCode` 走。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FnFlags {
     /// `function*`：调用只造迭代器，不跑函数体；而且**不是构造器**。
@@ -25,21 +25,23 @@ pub struct FnFlags {
     /// 本函数体是严格代码：自身 directive 或外层严格继承而来。
     ///
     /// 以前只有脚本顶层一个 `Module.strict`，函数内的 `"use strict"` 无效；
-    /// 严格性属于**函数**，所以跟着 `CodeBlock` 走（P2 §2.1）。
+    /// 严格性属于**函数**，所以跟着 `FunctionCode` 走（P2 §2.1）。
     pub strict: bool,
 }
 
 /// 一个函数的自包含描述。
 ///
-/// **这一版是"属性的自包含"**：`Module` 仍在编译期把 `CodeBlock` 装进函数对象，
+/// **这一版是"属性的自包含"**：`Module` 仍在编译期把 `FunctionCode` 装进函数对象，
 /// 而指令流与常量仍是**全模块共享**的一段（pc 也是全局的）—— 把 `instructions`
-/// 搬进 `CodeBlock`、让 pc 变成函数内局部，是 M2（帧模型）的事，
+/// 搬进 `FunctionCode`、让 pc 变成函数内局部，是 M2（帧模型）的事，
 /// 见 `architecture-redesign.md` §4.3 / §4.10。
 ///
 /// 此前散在 `Module` 上的 `symtab` / `func_info` / `generators` / `asyncs` /
-/// `derived_ctors` / `exit_pc` 六张表全部并入这里（见 `Module::code_blocks`）。
+/// `derived_ctors` / `exit_pc` 六张表全部并入这里（见 `Module::functions`）。
+///
+/// P3 §3.1：EH 区域表也从 `Module` 移入，成为函数自身的属性。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CodeBlock {
+pub struct FunctionCode {
     /// 入口 pc（就是原来的 `symtab[func_id]`）。
     pub start: usize,
     /// **编译期能确定的**声明名（`fn.name` 的第一来源）。
@@ -63,6 +65,8 @@ pub struct CodeBlock {
     pub exit_pc: Option<usize>,
     /// 函数源码片段（`Function.prototype.toString` 用；合成函数为空）。
     pub source: String,
+    /// 本函数的 try 区域表（编译期声明，pc 仍是模块坐标）。
+    pub eh_regions: Vec<EhRegion>,
 }
 
 #[derive(Debug, Clone)]
@@ -81,7 +85,7 @@ pub struct Module {
     ///
     /// 这是"按函数属性"的唯一来源：以前那六张表（入口 pc、名字/arity、
     /// 生成器 / async / 派生构造器三个 id 集合、尾 `Ret` 的 pc）都并进了这里。
-    pub code_blocks: Vec<CodeBlock>,
+    pub functions: Vec<FunctionCode>,
     pub instructions: Vec<Instr>,
     /// 每个函数的 try 区域表，**由编译期（`codegen`）声明**，不再是扫指令流派生出来的。
     ///
@@ -91,7 +95,6 @@ pub struct Module {
     ///
     /// 配对的权威来源是 IR 的 `PopSeh { region }`（`region` = 区域身份块 id），
     /// `codegen` 解析成 pc 后放在这里。
-    pub eh_regions: HashMap<u32, Vec<EhRegion>>,
     /// 脚本**声明过**的名字（`var` / `let` / `const` / `class` / 函数声明）。
     ///
     /// `StoreEnv` 用它区分"写到一个已声明的绑定"与"写到一个不可解析的名字"：
@@ -125,7 +128,7 @@ struct EhIndex {
 /// 那时改的是这里，而不是再散到 VM 的各条 arm 里。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FunctionBody {
-    /// 入口 pc（来自 `CodeBlock::start`）。
+    /// 入口 pc（来自 `FunctionCode::start`）。
     pub start: usize,
     /// 下一个函数的入口（或程序末尾）。**注意它不等于"尾 `Ret` 的后一位"**：
     /// catch / finally 块发射在尾 `Ret` 之后，所以范围必须覆盖它们。
@@ -169,9 +172,8 @@ impl Module {
     pub fn new(
         name: impl Into<Option<String>>,
         constants: Vec<Constant>,
-        code_blocks: Vec<CodeBlock>,
+        functions: Vec<FunctionCode>,
         instructions: Vec<Instr>,
-        eh_regions: HashMap<u32, Vec<EhRegion>>,
         templates: Vec<TemplateSite>,
         declared_bindings: HashSet<u32>,
         bindings: Vec<String>,
@@ -180,9 +182,8 @@ impl Module {
             name: name.into(),
             constants,
             bindings,
-            code_blocks,
+            functions,
             instructions,
-            eh_regions,
             templates,
             declared_bindings,
             const_bindings: HashSet::new(),
@@ -192,10 +193,10 @@ impl Module {
 
     /// 某个函数的描述。**运行期一切"按函数属性"的问题都由它回答。**
     ///
-    /// 手搭的 `Module`（单测）可以没有 `code_blocks`，那时返回 `None` ——
+    /// 手搭的 `Module`（单测）可以没有 `functions`，那时返回 `None` ——
     /// 调用方各自兜底（`is_some_and(...)` 对空的旧 `HashSet` 与 `HashMap` 是等价的）。
-    pub fn code_block(&self, func_id: u32) -> Option<&CodeBlock> {
-        self.code_blocks.get(func_id as usize)
+    pub fn code_block(&self, func_id: u32) -> Option<&FunctionCode> {
+        self.functions.get(func_id as usize)
     }
 
     /// 这个函数是不是生成器（`function*`）。
@@ -231,7 +232,7 @@ impl Module {
 
     /// 按声明名找函数 id（工具与测试用；名字可能重复，返回第一个）。
     pub fn func_id_by_name(&self, name: &str) -> Option<u32> {
-        self.code_blocks
+        self.functions
             .iter()
             .position(|block| block.name == name)
             .map(|idx| idx as u32)
@@ -241,8 +242,8 @@ impl Module {
     fn eh_index(&self) -> &EhIndex {
         self.eh_index.get_or_init(|| {
             let mut index = EhIndex::default();
-            for regions in self.eh_regions.values() {
-                for region in regions {
+            for function in &self.functions {
+                for region in &function.eh_regions {
                     index.by_start.insert(region.start, region.clone());
                     for exit in &region.exits {
                         let prev = index.by_exit.insert(*exit, region.clone());
@@ -273,7 +274,7 @@ impl Module {
 
     /// 某个函数的字节码体：它的指令范围（入口 pc + 下一个函数的入口）。
     ///
-    /// **派生视图，不存新状态**，所以不可能与 `code_blocks` 不一致。手搭的 `Module`
+    /// **派生视图，不存新状态**，所以不可能与 `functions` 不一致。手搭的 `Module`
     /// （单测里常见）可能既没有 `Ret` 也没有入口，那时返回 `None` —— 调用方各自兜底，
     /// 见 `VM::drive_bytecode_frame` 里哨兵返回地址的处理。
     pub fn body_of(&self, func_id: u32) -> Option<FunctionBody> {
@@ -283,7 +284,7 @@ impl Module {
         // **不能用 `exit_pc + 1`**：catch / finally 块是发射在函数尾 `Ret` **之后**的，
         // 那样算出来的范围会把处理器切在函数外面（实测抓到过：handler pc 51 而 end 51）。
         let end = self
-            .code_blocks
+            .functions
             .iter()
             .map(|block| block.start)
             .filter(|pc| *pc > start)
@@ -298,12 +299,14 @@ impl Module {
     /// 不再扫指令流做深度计数配对 —— 那条规则已被实测证伪（§10.3：
     /// 有的 `Try` 根本没有配对的 `EndTry`，而嵌套时那条 `EndTry` 也不是外层的收尾）。
     pub fn eh_regions_of(&self, func_id: u32) -> Vec<EhRegion> {
-        self.eh_regions.get(&func_id).cloned().unwrap_or_default()
+        self.code_block(func_id)
+            .map(|f| f.eh_regions.clone())
+            .unwrap_or_default()
     }
 
     /// 所有函数的体，按入口 pc 排序。给"逐条过一遍"的工具与测试用。
     pub fn bodies(&self) -> Vec<(u32, FunctionBody)> {
-        let mut out: Vec<(u32, FunctionBody)> = (0..self.code_blocks.len() as u32)
+        let mut out: Vec<(u32, FunctionBody)> = (0..self.functions.len() as u32)
             .filter_map(|id| self.body_of(id).map(|body| (id, body)))
             .collect();
         out.sort_by_key(|(_, body)| body.start);
@@ -354,9 +357,9 @@ impl Module {
             }
         }
 
-        let _ = writeln!(out, "functions {}:", self.code_blocks.len());
+        let _ = writeln!(out, "functions {}:", self.functions.len());
         for (id, body) in self.bodies() {
-            let block = self.code_blocks.get(id as usize);
+            let block = self.functions.get(id as usize);
             let name = block.map(|b| b.name.as_str()).unwrap_or("");
             let arity = block.map(|b| b.arity).unwrap_or(0);
             let exit = block
@@ -404,8 +407,8 @@ impl Module {
         }
 
         // Hand-built modules (unit tests) may have instructions but no
-        // `code_blocks`; they still deserve a dump.
-        if self.code_blocks.is_empty() {
+        // `functions`; they still deserve a dump.
+        if self.functions.is_empty() {
             for (pc, instruction) in self.instructions.iter().enumerate() {
                 let _ = writeln!(out, "  {pc}: {instruction}");
             }
@@ -1929,14 +1932,13 @@ mod tests {
             vec![],
             vec![],
             vec![],
-            HashMap::new(),
             Vec::new(),
             HashSet::new(),
             Vec::new(),
         );
         assert_eq!(module.name, Some("test".to_string()));
         assert!(module.constants.is_empty());
-        assert!(module.code_blocks.is_empty());
+        assert!(module.functions.is_empty());
         assert!(module.instructions.is_empty());
     }
 
@@ -1945,7 +1947,7 @@ mod tests {
         let module = Module::new(
             Some("main".to_string()),
             vec![Constant::from("hello")],
-            vec![CodeBlock {
+            vec![FunctionCode {
                 start: 0,
                 name: "f".to_string(),
                 arity: 1,
@@ -1955,9 +1957,9 @@ mod tests {
                 },
                 exit_pc: Some(3),
                 source: String::new(),
+                eh_regions: Vec::new(),
             }],
             vec![Instr::Halt {}],
-            HashMap::new(),
             Vec::new(),
             HashSet::new(),
             Vec::new(),
@@ -2162,7 +2164,7 @@ mod tests {
             );
         }
 
-        // 逐个函数核对表格的**语义**：名字 → id 走 `CodeBlock.name`。
+        // 逐个函数核对表格的**语义**：名字 → id 走 `FunctionCode.name`。
         let id_of = |name: &str| -> u32 {
             module
                 .func_id_by_name(name)
@@ -2258,7 +2260,7 @@ mod tests {
         assert!(regions[0].catch.is_some());
     }
 
-    /// `CodeBlock` 是"按函数属性"的**唯一来源**（M1.3 把散在 `Module` 上的六张表
+    /// `FunctionCode` 是"按函数属性"的**唯一来源**（M1.3 把散在 `Module` 上的六张表
     /// —— 入口 pc、名字/arity、三个 id 集合、尾 `Ret` 的 pc —— 并成了它）。
     ///
     /// 这条守卫钉住"每一项都描述的是**它自己那个**函数"。归并多张表最容易出的错
@@ -2280,9 +2282,9 @@ mod tests {
             .expect("compilation failed");
 
         // 每个函数都有描述，且 `code_block(id)` 的 id 就是它在 Vec 里的下标。
-        assert!(!module.code_blocks.is_empty(), "至少要有几个函数");
+        assert!(!module.functions.is_empty(), "至少要有几个函数");
 
-        let cb_of = |name: &str| -> &CodeBlock {
+        let cb_of = |name: &str| -> &FunctionCode {
             let id = module
                 .func_id_by_name(name)
                 .unwrap_or_else(|| panic!("没有函数 {name}"));
@@ -2320,9 +2322,9 @@ mod tests {
         // 是 B24 的根因（`{ *m(){} }` 走的是另一条注册路径）。
         //
         // 这里按"标志的**个数**"验，不按名字找它：对象字面量方法的名字由运行期的
-        // `SetFunctionName` 补上，所以 `CodeBlock.name` 是空串（实测 `obj.m.name`
+        // `SetFunctionName` 补上，所以 `FunctionCode.name` 是空串（实测 `obj.m.name`
         // 在运行期仍是 `"m"`）。名字这条契约由 `features` 侧的 `obj.m.name` 断言覆盖。
-        let generator_ids: Vec<u32> = (0..module.code_blocks.len() as u32)
+        let generator_ids: Vec<u32> = (0..module.functions.len() as u32)
             .filter(|id| module.is_generator(*id))
             .collect();
         assert!(generator_ids.contains(&gen_id), "函数声明的生成器: {generator_ids:?}");
@@ -2338,17 +2340,17 @@ mod tests {
         // 编译期名字为空串的有两处：匿名函数表达式（数组元素不会被 NamedEvaluation
         // 取名 ⇒ 空串是**最终**答案）与对象字面量方法（空串是**中间态**）。
         assert!(
-            module.code_blocks.iter().any(|cb| cb.name.is_empty()),
+            module.functions.iter().any(|cb| cb.name.is_empty()),
             "至少要有一个名字为空串的函数: {:?}",
             module
-                .code_blocks
+                .functions
                 .iter()
                 .map(|cb| cb.name.as_str())
                 .collect::<Vec<_>>()
         );
 
         // 入口 pc 两两不同，且都落在指令流内（函数在流里顺序排列）。
-        let mut starts: Vec<usize> = module.code_blocks.iter().map(|cb| cb.start).collect();
+        let mut starts: Vec<usize> = module.functions.iter().map(|cb| cb.start).collect();
         let total = starts.len();
         starts.sort_unstable();
         starts.dedup();

@@ -33,7 +33,7 @@ use crate::builtins::Builtins;
 use crate::vm::object::{PromiseObject, PromiseReaction, PromiseState};
 use crate::vm::iterator::iterator_symbol_key;
 use crate::bytecode::{
-    CodeBlock, Constant, Instr, Module, Operand, Primitive, Register,
+    Constant, FunctionCode, Instr, Module, Operand, Primitive, Register,
 };
 
 /// The shared, mutable cell a **captured** local binding lives in.
@@ -245,18 +245,18 @@ pub struct VM {
     /// 存在 VM 上而不是直接写进 `state.globals`，是因为 `run()` 每次都换
     /// realm（`State::new`），装早了会被整个丢掉。
     test_hosts: bool,
-    /// 本次运行所用模块的**每函数描述**（`CodeBlock` 的副本）。
+    /// 本次运行所用模块的**每函数描述**（`FunctionCode` 的副本）。
     ///
     /// 存在的理由：`materialize_function` / `make_capturing_function_object` 需要
     /// "这个函数叫什么、几个形参"，而它们的调用点会经 `get_member` / `set_member` /
     /// `delete_member` 级联出去 —— 把 `module: &Module` 穿进那条链是一次几十处的扇出。
-    /// 所以先留一份**运行期快照**：它的类型与 `Module::code_blocks` 完全一致，
+    /// 所以先留一份**运行期快照**：它的类型与 `Module::functions` 完全一致，
     /// 于是"按函数属性"只有一个类型、一种形状。
     ///
-    /// **迁移中的中间态**：M2 让帧自己持有 `code: Rc<CodeBlock>` 之后，
+    /// **迁移中的中间态**：M2 让帧自己持有 `code: Rc<FunctionCode>` 之后，
     /// 这份快照就该删掉（那时 `self.code()` 读当前帧，不再需要 VM 级副本）。
     /// 见 `architecture-redesign.md` §3.4 / §4.10。
-    current_code: Option<Vec<CodeBlock>>,
+    current_code: Option<Vec<FunctionCode>>,
     /// Memoized `FunctionObject` per bytecode function id.
     ///
     /// `Value::Function(id)` is a bare function *reference*; whenever it is used
@@ -574,7 +574,7 @@ impl VM {
         self.state = State::new(&mut self.heap);
         self.func_objs.clear();
         self.function_sources.clear();
-        self.current_code = Some(module.code_blocks.clone());
+        self.current_code = Some(module.functions.clone());
         self.bound_functions.clear();
         self.next_bound_id = 0;
         // Same reason as above: a revoked proxy from the previous run must not
@@ -718,8 +718,8 @@ impl VM {
     /// memoized object (`materialize_function`) is keyed by `func_id` and stands
     /// for "the" object of a declaration, which cannot carry per-evaluation
     /// captures.
-    /// 本次运行的每函数描述（`CodeBlock` 的运行期快照，见 `current_code`）。
-    fn code(&self, func_id: u32) -> Option<&CodeBlock> {
+    /// 本次运行的每函数描述（`FunctionCode` 的运行期快照，见 `current_code`）。
+    fn code(&self, func_id: u32) -> Option<&FunctionCode> {
         self.current_code.as_ref()?.get(func_id as usize)
     }
 
@@ -8008,10 +8008,9 @@ mod tests {
             Some("test".to_string()),
             constants,
             // 手搭的模块没有"按函数的属性"；调用方要走 `entry_pc` / `is_generator`
-            // 之类的地方各自兜底（与空 Hash…… 的旧行为一致）。
+            // 之类的地方各自兜底。
             Vec::new(),
             instructions,
-            HashMap::new(),
             Vec::new(),
             std::collections::HashSet::new(),
             Vec::new(),

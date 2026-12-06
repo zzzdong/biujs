@@ -10,7 +10,7 @@ pub mod symbol;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::bytecode::{CodeBlock, EhRegion, FnFlags, FunctionId, Instr, Module};
+use crate::bytecode::{EhRegion, FnFlags, FunctionCode, FunctionId, Instr, Module};
 use crate::compiler::error::CompileError;
 use crate::compiler::ir::{FuncSignature, FunctionBuilder, IrFunction, IrUnit, SSABuilder};
 use crate::compiler::lowering::JSASTLower;
@@ -136,10 +136,9 @@ impl Compiler {
                 )
             })
             .collect();
-        // EH 区域表：每个函数一份，**由 codegen 声明**（见 `bytecode::EhRegion` 的说明）。
-        let mut eh_regions: HashMap<u32, Vec<EhRegion>> = HashMap::new();
         // 每个函数的描述：**下标 = 函数 id**（`ir` 层保证 0..n 连续）。
-        let mut code_blocks: Vec<CodeBlock> = Vec::with_capacity(function_count);
+        // P3 §3.1：EH 区域表并入 FunctionCode。
+        let mut functions: Vec<FunctionCode> = Vec::with_capacity(function_count);
 
         for idx in 0..function_count {
             let func_id = FunctionId::new(idx as u32);
@@ -180,18 +179,15 @@ impl Compiler {
 
             // Record offset and append bytecodes
             let offset = all_codes.len();
-            eh_regions.insert(
-                func_id.as_usize() as u32,
-                func_eh
-                    .into_iter()
-                    .map(|r| EhRegion {
-                        start: r.start + offset,
-                        exits: r.exits.into_iter().map(|pc| pc + offset).collect(),
-                        catch: r.catch.map(|pc| pc + offset),
-                        finally: r.finally.map(|pc| pc + offset),
-                    })
-                    .collect(),
-            );
+            let func_eh: Vec<EhRegion> = func_eh
+                .into_iter()
+                .map(|r| EhRegion {
+                    start: r.start + offset,
+                    exits: r.exits.into_iter().map(|pc| pc + offset).collect(),
+                    catch: r.catch.map(|pc| pc + offset),
+                    finally: r.finally.map(|pc| pc + offset),
+                })
+                .collect();
             // The function's exit is its trailing `Ret` — the one the lowering
             // appends after sealing the last block. A suspended generator
             // resumed with a return completion re-enters here (see
@@ -205,13 +201,14 @@ impl Compiler {
                 .rposition(|code| matches!(code.opcode(), crate::bytecode::Opcode::Ret))
                 .map(|idx| offset + idx);
             let (name, arity, flags, source) = metas[idx].clone();
-            code_blocks.push(CodeBlock {
+            functions.push(FunctionCode {
                 start: offset,
                 name,
                 arity,
                 flags,
                 exit_pc,
                 source,
+                eh_regions: func_eh,
             });
             all_codes.extend(func_codes);
             // 绝对 pc 操作数平移：`DelayedJump` 的跳转目标与 `ResumeExc` 的区域
@@ -238,9 +235,8 @@ impl Compiler {
         let mut module = Module::new(
             Some("main".to_string()),
             unit.constants,
-            code_blocks,
+            functions,
             all_codes,
-            eh_regions,
             unit.templates,
             declared_bindings,
             binding_table.borrow().clone().into_names(),
