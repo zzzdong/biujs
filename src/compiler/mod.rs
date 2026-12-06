@@ -7,6 +7,7 @@ pub mod parser;
 pub mod frame_slots;
 pub mod semantic;
 pub mod symbol;
+mod verifier;
 
 use std::collections::{HashMap, HashSet};
 
@@ -202,6 +203,8 @@ impl Compiler {
             binding_table.borrow().clone().into_names(),
         );
         module.const_bindings = const_bindings;
+        // P3 §3.2: 编译期一次性验完结构不变量，坏字节码不留到 VM 执行期。
+        verifier::verify(&module).map_err(CompileError::internal)?;
         Ok(module)
     }
 }
