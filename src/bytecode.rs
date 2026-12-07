@@ -2491,7 +2491,8 @@ mod tests {
                     "self.invoke(",
                     "self.construct(",
                     "self.invoke_with_new_target(",
-                    "builtins::call_native(",
+                    // P4-3：CallNative 已改为直接走函数对象 spec 的统一调用入口。
+                    "self.invoke_native(",
                 ],
             ),
             (Kind::Jump, &["self.state.jump(", "self.state.jump_offset("]),

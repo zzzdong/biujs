@@ -13,6 +13,7 @@
 use std::rc::Rc;
 
 use crate::vm::object::{ArrayObject, JSObject, NativeFunctionObject, OrdinaryObject};
+use crate::vm::native::NativeEntry;
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
 use crate::vm::value::{SymbolData, Value};
 use crate::RuntimeError;
@@ -205,10 +206,8 @@ pub fn create_reflect_object(heap: &mut Heap) -> Value {
     for name in names {
         let key = PropertyKey::intern(heap, name);
 
-        let mut method = NativeFunctionObject::new(&format!("Reflect.{name}"));
-        if let Some(entry) = vm_entry_for(name) {
-            method = method.with_entry(entry);
-        }
+        let entry = vm_entry_for(name).unwrap_or(NativeEntry::LegacyStatic(name));
+        let method = NativeFunctionObject::new(&format!("Reflect.{name}"), entry);
         let value = super::method_descriptor(Value::Object(heap.alloc(
             Object::NativeFunction(method),
         )));

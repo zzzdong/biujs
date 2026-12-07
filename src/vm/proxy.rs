@@ -759,8 +759,7 @@ impl VM {
         let id = self.next_revoke_id;
         self.next_revoke_id += 1;
         self.revocable_proxies.insert(id, proxy);
-        let mut revoke = crate::vm::object::NativeFunctionObject::new(&format!("{REVOKE_PREFIX}{id}"))
-            .with_entry(crate::vm::native::NativeEntry::State(
+        let mut revoke = crate::vm::object::NativeFunctionObject::new(&format!("{REVOKE_PREFIX}{id}"), crate::vm::native::NativeEntry::State(
                 crate::vm::native::NativeState::Revoke(id),
             ));
         // A revocation function is *anonymous* (ES 28.2.2.1.1): its `name` is

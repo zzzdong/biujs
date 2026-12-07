@@ -53,6 +53,17 @@
    已知偏差：墙钟 84.8s → 101.7s（同一机器上多次复测 95–102s，未触发护栏），
    原因是索引属性统一后稠密快路径之外仍有描述符快照开销；后续如需要可单独做
    性能批次，不与语义批次混在一起。NativeSpec/legacy 分派收口仍是 P4 剩余项。
+10. **P4 第 3 批（2026-12-07）**：`NativeFunctionObject` 的 `entry` 从 `Option` 改为
+    非 Option 的 `NativeSpec`；新增穷举 `GlobalBuiltin`，把 22 个全局函数/构造器的
+    调用实现从 `call_native` 名字表迁到函数对象自带入口；`invoke_native` 与
+    `Instr::CallNative` 的 `entry == None` 名字回退删除，`Reflect` 纯静态方法与
+    iterator 工厂改为显式 spec 变体；删除 9 个无调用点的旧注册 helper。
+    全量 17929/10655/414，逐 test ID 无回退，护栏 timeout 0 / step 0 / memory 3，
+    墙钟 93.7s（较上一批 101.7s 回落）；编译警告回到基线 82 条。
+    本批是 P4-3 的调用路径部分：构造路径仍按名字 switch；`LegacyProto` /
+    `LegacyStatic` / `VmTypedArray(&str)` / `ErrorCtor(&str)` /
+    `RegExpGetter(&str)`、`builtin_arity` 与 `install_metadata` 前缀解码、
+    vm ⇄ builtins 模块环留待后续批次。
 
 ## 每批验收
 

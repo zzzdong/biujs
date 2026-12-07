@@ -73,8 +73,7 @@ pub fn proxy_construct(
 /// 由 VM 铸造（与 `Function.prototype.bind` 的包装函数同理）。
 pub fn create_proxy_constructor(heap: &mut Heap) -> Value {
     let ctor = Value::Object(heap.alloc(Object::NativeFunction(
-        NativeFunctionObject::new("Proxy")
-            .with_entry(crate::vm::native::NativeEntry::VmSpecial(
+        NativeFunctionObject::new("Proxy", crate::vm::native::NativeEntry::VmSpecial(
                 crate::vm::native::SpecialOp::ProxyCtor,
             )),
     )));

@@ -77,8 +77,7 @@ pub fn create_math_object(heap: &mut Heap) -> Value {
         let key = PropertyKey::intern(heap, name);
         let value = super::method_descriptor(Value::Object(heap.alloc(
             Object::NativeFunction(
-                NativeFunctionObject::new(&format!("Math.{name}"))
-                    .with_entry(crate::vm::native::NativeEntry::Heap(*entry)),
+                NativeFunctionObject::new(&format!("Math.{name}"), crate::vm::native::NativeEntry::Heap(*entry)),
             ),
         )));
         let _ = math.define_property(heap, key, value);

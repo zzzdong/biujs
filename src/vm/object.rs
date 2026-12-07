@@ -2321,17 +2321,12 @@ pub struct NativeFunctionObject {
     /// 目录里都有一份。默认 false，构造器注册时（`link_constructor_prototype`
     /// 与 `Proxy`）显式标 true —— 反过来做（默认可构造、逐个禁）会漏。
     constructible: bool,
-    /// 这个内建的**实现**（见 [`crate::vm::native`]）。
-    ///
-    /// `Some` 表示已迁移：调用点直接调它，不再回查名字。
-    /// `None` 是迁移中的状态：还留在按名分派表里（`call_native_by_name` 等），
-    /// 每迁一族就少一批，最终这个名字只用来算 `Function.prototype.toString`
-    /// 的来源与 `name` 显示串。
-    entry: Option<crate::vm::native::NativeEntry>,
+    /// 这个内建的**完整 spec**（见 [`crate::vm::native::NativeSpec`]）。
+    spec: crate::vm::native::NativeSpec,
 }
 
 impl NativeFunctionObject {
-    pub fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str, entry: crate::vm::native::NativeEntry) -> Self {
         // Every built-in function object inherits from `Function.prototype`
         // (ES 17); the function's own `prototype` property is an ordinary own
         // property installed separately (`link_constructor_prototype`).
@@ -2340,21 +2335,15 @@ impl NativeFunctionObject {
             // `Heap::alloc` injects `Function.prototype` from the heap's realm.
             base: OrdinaryObject::new(),
             constructible: false,
-            entry: None,
+            spec: crate::vm::native::NativeSpec::new(entry),
         };
         obj.install_metadata();
         obj
     }
 
-    /// 装上实现（注册时调用一次）。
-    pub(crate) fn with_entry(mut self, entry: crate::vm::native::NativeEntry) -> Self {
-        self.entry = Some(entry);
-        self
-    }
-
-    /// 这个内建的实现（`None` = 还留在按名分派表里）。
-    pub(crate) fn entry(&self) -> Option<crate::vm::native::NativeEntry> {
-        self.entry
+    /// 这个内建的调用实现（创建时已确定，不再有回退）。
+    pub(crate) fn spec(&self) -> crate::vm::native::NativeSpec {
+        self.spec
     }
 
     /// `[[Construct]]` 是否存在。
@@ -4252,8 +4241,7 @@ impl GeneratorObject {
     pub fn new(heap: &mut Heap, id: u64, func_id: u32, args: Vec<Value>, this: Value) -> Self {
         let mk = |heap: &mut Heap, name: String, state: crate::vm::native::NativeState| {
             Value::Object(heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(&name)
-                    .with_entry(crate::vm::native::NativeEntry::State(state)),
+                NativeFunctionObject::new(&name, crate::vm::native::NativeEntry::State(state)),
             )))
         };
         let iterator_fn = mk(

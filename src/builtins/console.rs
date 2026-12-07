@@ -47,8 +47,7 @@ pub fn create_console_object(heap: &mut Heap) -> Value {
         let key = PropertyKey::intern(heap, name);
 
         let value = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(&format!("console.{name}"))
-                .with_entry(NativeEntry::Heap(*entry)),
+            NativeFunctionObject::new(&format!("console.{name}"), NativeEntry::Heap(*entry)),
         )));
         let _ = console.define_property(heap, key,
             PropertyDescriptor {

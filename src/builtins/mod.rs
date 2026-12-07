@@ -25,13 +25,14 @@ use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::object::JSObject;
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
 use crate::vm::value::Value;
+use crate::vm::native::{GlobalBuiltin, NativeEntry};
 
 pub use crate::vm::ObjectKind;
 
 pub use array::{
     ARRAY_SPECIES_NATIVE, MAX_MATERIALIZED_LEN, array_constructor, validate_array_length,
 };
-pub use date::date_construct_value;
+pub use date::{date_as_function, date_construct_value};
 pub use regexp::match_all_matches;
 pub use regexp::{
     REGEXP_GETTER_PREFIX, is_regexp_receiver, regexp_match, regexp_prototype_getter,
@@ -320,7 +321,7 @@ fn to_length_from(n: f64) -> u64 {
 /// `parseInt(string, radix)` — parses a leading integer in the given radix.
 /// `encodeURI` / `encodeURIComponent` (ES 19.2.6.?) — percent-encoding of the
 /// UTF-8 bytes, keeping the unescaped set the spec lists for each function.
-fn global_encode_uri(args: &[Value], whole_uri: bool) -> Result<Value, RuntimeError> {
+pub(crate) fn global_encode_uri(args: &[Value], whole_uri: bool) -> Result<Value, RuntimeError> {
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -339,7 +340,7 @@ fn global_encode_uri(args: &[Value], whole_uri: bool) -> Result<Value, RuntimeEr
 /// `decodeURI` / `decodeURIComponent` — the inverse. A malformed escape is a
 /// URIError per the spec; the engine has no `URIError` variant of
 /// `RuntimeError`, so the error object is built and thrown as a value.
-fn global_decode_uri(
+pub(crate) fn global_decode_uri(
     heap: &mut Heap,
     args: &[Value],
     _whole_uri: bool,
@@ -567,8 +568,7 @@ impl Builtins {
         ));
         // ES 19.2.3：`Function.prototype` 本身是一个**函数**，不是普通对象。
         let function_proto = heap.alloc(Object::NativeFunction(
-            crate::vm::object::NativeFunctionObject::new(FUNCTION_PROTO_NATIVE)
-                .with_entry(crate::vm::native::NativeEntry::VmSpecial(
+            crate::vm::object::NativeFunctionObject::new(FUNCTION_PROTO_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
                     crate::vm::native::SpecialOp::FunctionProto,
                 )),
         ));
@@ -680,7 +680,7 @@ impl Builtins {
         }
 
         let object_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Object"),
+            NativeFunctionObject::new("Object", NativeEntry::Builtin(GlobalBuiltin::Object)),
         )));
         object::register_object_statics(&object_fn_val, self, heap);
         Self::link_constructor_prototype(heap, &object_fn_val, &self.object_prototype);
@@ -688,7 +688,7 @@ impl Builtins {
         globals.insert(PropertyKey::intern(heap, "Object"), method_descriptor(object_fn_val));
 
         let array_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Array"),
+            NativeFunctionObject::new("Array", NativeEntry::Builtin(GlobalBuiltin::Array)),
         )));
         array::register_array_prototype(&self.array_prototype, heap);
         array::register_array_statics(&array_fn_val, heap);
@@ -709,8 +709,7 @@ impl Builtins {
         let mut error_ctor: Option<crate::vm::gc::Gc<Object>> = None;
         for (name, proto) in error_constructors {
             let fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(name)
-                    .with_entry(VmSlot::ErrorCtor(name).entry()),
+                NativeFunctionObject::new(name, VmSlot::ErrorCtor(name).entry()),
             )));
             // ES 20.5.6.2：%TypeError% 等 NativeError 构造器的 [[Prototype]]
             // 是 %Error%，不是 %Function.prototype%。
@@ -785,26 +784,23 @@ impl Builtins {
             );
         }
         let string_iterator_fn = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(crate::vm::iterator::ITERATOR_NATIVE_NAME).with_entry(
-                crate::vm::native::NativeEntry::VmSpecial(
+            NativeFunctionObject::new(crate::vm::iterator::ITERATOR_NATIVE_NAME, crate::vm::native::NativeEntry::VmSpecial(
                     crate::vm::native::SpecialOp::ArrayIteratorFactory,
-                ),
-            ),
+                ),),
         )));
         let _ = self.string_prototype.borrow_mut().define_property(heap, crate::vm::iterator::iterator_symbol_key(),
             method_descriptor(string_iterator_fn),
         );
 
         let bool_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Boolean"),
+            NativeFunctionObject::new("Boolean", NativeEntry::Builtin(GlobalBuiltin::Boolean)),
         )));
         boolean::register_boolean_prototype(&self.boolean_prototype, heap);
         Self::link_constructor_prototype(heap, &bool_fn_val, &self.boolean_prototype);
         globals.insert(PropertyKey::intern(heap, "Boolean"), method_descriptor(bool_fn_val));
 
         let number_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Number")
-                .with_entry(crate::vm::native::VmSlot::NumberCtor.entry()),
+            NativeFunctionObject::new("Number", crate::vm::native::VmSlot::NumberCtor.entry()),
         )));
         number::register_number_statics(&number_fn_val, &self.number_prototype, heap);
         number::register_number_prototype(&self.number_prototype, heap);
@@ -812,11 +808,9 @@ impl Builtins {
         globals.insert(PropertyKey::intern(heap, "Number"), method_descriptor(number_fn_val));
 
         let string_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("String").with_entry(
-                crate::vm::native::NativeEntry::VmSpecial(
+            NativeFunctionObject::new("String", crate::vm::native::NativeEntry::VmSpecial(
                     crate::vm::native::SpecialOp::StringCtor,
-                ),
-            ),
+                ),),
         )));
         string::register_string_prototype(&self.string_prototype, heap);
         string::register_string_statics(&string_fn_val, heap);
@@ -824,7 +818,7 @@ impl Builtins {
         globals.insert(PropertyKey::intern(heap, "String"), method_descriptor(string_fn_val));
 
         let function_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Function"),
+            NativeFunctionObject::new("Function", NativeEntry::Builtin(GlobalBuiltin::Function)),
         )));
         function::register_function_statics(&function_fn_val, &self.function_prototype, heap);
         Self::link_constructor_prototype(heap, &function_fn_val, &self.function_prototype);
@@ -832,7 +826,7 @@ impl Builtins {
 
         // Symbol constructor
         let symbol_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Symbol"),
+            NativeFunctionObject::new("Symbol", NativeEntry::Builtin(GlobalBuiltin::Symbol)),
         )));
         symbol::register_symbol_statics(&symbol_fn_val, &self.symbol_prototype, heap);
         symbol::register_symbol_prototype(&self.symbol_prototype, heap);
@@ -852,7 +846,7 @@ impl Builtins {
         // handed in.
         let ab_proto = self.arraybuffer_prototype;
         let ab_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("ArrayBuffer"),
+            NativeFunctionObject::new("ArrayBuffer", NativeEntry::Vm(crate::vm::native::requires_new)),
         )));
         typedarray::register_arraybuffer_prototype(&ab_proto, heap);
         Self::link_constructor_prototype(heap, &ab_fn_val, &ab_proto);
@@ -869,7 +863,7 @@ impl Builtins {
         // `DataView` (ES 25.3): a byte-addressable view over an `ArrayBuffer`.
         let dv_proto = self.dataview_prototype;
         let dv_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("DataView"),
+            NativeFunctionObject::new("DataView", NativeEntry::Vm(crate::vm::native::requires_new)),
         )));
         typedarray::register_dataview_prototype(&dv_proto, heap);
         Self::link_constructor_prototype(heap, &dv_fn_val, &dv_proto);
@@ -891,7 +885,7 @@ impl Builtins {
         // 与 `%TypedArray%.prototype` 上的重复，留待去重）。
         typedarray::register_typedarray_prototype(&ta_proto, heap);
         let ta_ctor = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("TypedArray"),
+            NativeFunctionObject::new("TypedArray", NativeEntry::Vm(crate::vm::native::requires_new)),
         )));
         Self::link_constructor_prototype(heap, &ta_ctor, &ta_proto);
         // `%TypedArray%.from` / `%TypedArray%.of`（22.2.2.1 / 22.2.2.2）：要迭代、
@@ -908,9 +902,7 @@ impl Builtins {
             // `%TypedArray%[Symbol.species]`（22.2.2.4）：返回接收者的取值器，
             // `length` 0、`configurable` true、`set` 为 undefined。
             let species_getter = Value::Object(heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(typedarray::TA_SPECIES_NATIVE).with_entry(
-                    crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),
-                ),
+                NativeFunctionObject::new(typedarray::TA_SPECIES_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),),
             )));
             let _ = ta_obj.borrow_mut().define_property(heap, species_symbol_key(),
                 PropertyDescriptor {
@@ -929,7 +921,7 @@ impl Builtins {
             // 具体 prototype 继承 `%TypedArray%.prototype`，而非 `Object.prototype`。
             let proto = new_proto(heap, Some(ta_proto), name);
             let ctor_val = Value::Object(heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(name),
+                NativeFunctionObject::new(name, NativeEntry::Vm(crate::vm::native::requires_new)),
             )));
             // 构造器的 `[[Prototype]]` 指向 `%TypedArray%` —— `Object
             // .getPrototypeOf(Uint8Array)` 必须拿到它。
@@ -957,11 +949,9 @@ impl Builtins {
                 // （实测 TypedArray 套件的 Symbol.species/* 全败，报
                 // "Cannot read properties of undefined (reading 'get')"）。
                 let species_getter = Value::Object(heap.alloc(Object::NativeFunction(
-                    NativeFunctionObject::new(typedarray::TA_SPECIES_NATIVE).with_entry(
-                        crate::vm::native::NativeEntry::VmSpecial(
+                    NativeFunctionObject::new(typedarray::TA_SPECIES_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
                             crate::vm::native::SpecialOp::Species,
-                        ),
-                    ),
+                        ),),
                 )));
                 let _ = ctor_obj.borrow_mut().define_property(heap, species_symbol_key(),
                     PropertyDescriptor {
@@ -981,7 +971,7 @@ impl Builtins {
         // `new Map(iterable)` has to drive the iterator protocol, and calling
         // it without `new` is a TypeError.
         let map_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Map"),
+            NativeFunctionObject::new("Map", NativeEntry::Builtin(GlobalBuiltin::Map)),
         )));
         map::register_map_prototype(&self.map_prototype, heap);
         Self::link_constructor_prototype(heap, &map_fn_val, &self.map_prototype);
@@ -1009,9 +999,7 @@ impl Builtins {
         // `Map[Symbol.species]` is an accessor returning its receiver
         // (ES 23.1.2.2); like `Array`'s, the getter is dispatched by the VM.
         let species_getter = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(map::MAP_SPECIES_NATIVE).with_entry(
-                crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),
-            ),
+            NativeFunctionObject::new(map::MAP_SPECIES_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),),
         )));
         if let Value::Object(map_obj) = &map_fn_val {
             let _ = map_obj.borrow_mut().define_property(heap, species_symbol_key(),
@@ -1031,7 +1019,7 @@ impl Builtins {
         // (`new Set(iterable)` drives the iteration protocol, `Set()` without
         // `new` is a TypeError).
         let set_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Set"),
+            NativeFunctionObject::new("Set", NativeEntry::Builtin(GlobalBuiltin::Set)),
         )));
         set::register_set_prototype(&self.set_prototype, heap);
         Self::link_constructor_prototype(heap, &set_fn_val, &self.set_prototype);
@@ -1056,9 +1044,7 @@ impl Builtins {
         register_wrapper_prototype(heap, "Set", self.set_prototype);
         // `Set[Symbol.species]` (ES 23.2.2.2), mirroring `Map`'s accessor.
         let set_species_getter = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(set::SET_SPECIES_NATIVE).with_entry(
-                crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),
-            ),
+            NativeFunctionObject::new(set::SET_SPECIES_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),),
         )));
         if let Value::Object(set_obj) = &set_fn_val {
             let _ = set_obj.borrow_mut().define_property(heap, species_symbol_key(),
@@ -1078,7 +1064,7 @@ impl Builtins {
         // respectively, no `size`, no iteration. The constructors are the VM's
         // (`new WeakMap(iterable)` drives the iteration protocol).
         let weakmap_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("WeakMap"),
+            NativeFunctionObject::new("WeakMap", NativeEntry::Builtin(GlobalBuiltin::WeakMap)),
         )));
         weak::register_weakmap_prototype(&self.weakmap_prototype, heap);
         Self::link_constructor_prototype(heap, &weakmap_fn_val, &self.weakmap_prototype);
@@ -1086,7 +1072,7 @@ impl Builtins {
         globals.insert(PropertyKey::intern(heap, "WeakMap"), method_descriptor(weakmap_fn_val));
 
         let weakset_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("WeakSet"),
+            NativeFunctionObject::new("WeakSet", NativeEntry::Builtin(GlobalBuiltin::WeakSet)),
         )));
         weak::register_weakset_prototype(&self.weakset_prototype, heap);
         Self::link_constructor_prototype(heap, &weakset_fn_val, &self.weakset_prototype);
@@ -1160,7 +1146,7 @@ impl Builtins {
         // the object in the VM (`Date()` without `new` answers a *string*, so
         // the two cannot share `call_native`).
         let date_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Date"),
+            NativeFunctionObject::new("Date", NativeEntry::Builtin(GlobalBuiltin::Date)),
         )));
         date::register_date_prototype(&self.date_prototype, heap);
         date::register_date_statics(&date_fn_val, heap);
@@ -1172,7 +1158,7 @@ impl Builtins {
         // `regex::Regex`). `RegExp(...)` answers an object whether or not it is
         // called with `new`, so `call_native` can serve both paths.
         let regexp_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("RegExp"),
+            NativeFunctionObject::new("RegExp", NativeEntry::Builtin(GlobalBuiltin::RegExp)),
         )));
         regexp::register_regexp_prototype(&self.regexp_prototype, heap);
         Self::link_constructor_prototype(heap, &regexp_fn_val, &self.regexp_prototype);
@@ -1183,7 +1169,7 @@ impl Builtins {
         // methods that must *call* JS (`then`, `catch`) are dispatched by the
         // VM; the registration below is what makes the names resolvable.
         let promise_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Promise"),
+            NativeFunctionObject::new("Promise", NativeEntry::Builtin(GlobalBuiltin::Promise)),
         )));
         promise::register_promise_prototype(&self.promise_prototype, heap);
         promise::register_promise_statics(&promise_fn_val, heap);
@@ -1192,9 +1178,7 @@ impl Builtins {
         // `Promise[Symbol.species]` (ES 27.2.2.3) is an accessor returning its
         // receiver, mirroring `Map`/`Set`/`Array`; the VM answers the getter.
         let promise_species_getter = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(promise::PROMISE_SPECIES_NATIVE).with_entry(
-                crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),
-            ),
+            NativeFunctionObject::new(promise::PROMISE_SPECIES_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),),
         )));
         if let Value::Object(promise_obj) = &promise_fn_val {
             let _ = promise_obj.borrow_mut().define_property(heap, species_symbol_key(),
@@ -1215,22 +1199,22 @@ impl Builtins {
 
         // Global convenience functions (they are plain functions, not
         // constructors, so they have no `prototype` slot).
-        for name in [
-            "isNaN",
-            "isFinite",
-            "parseInt",
-            "parseFloat",
+        for (name, builtin) in [
+            ("isNaN", GlobalBuiltin::IsNaN),
+            ("isFinite", GlobalBuiltin::IsFinite),
+            ("parseInt", GlobalBuiltin::ParseInt),
+            ("parseFloat", GlobalBuiltin::ParseFloat),
             // URI handling (ES 19.2.6): everyday scripts encode query strings
             // and paths, and the engine had no way to do either.
-            "encodeURI",
-            "encodeURIComponent",
-            "decodeURI",
-            "decodeURIComponent",
+            ("encodeURI", GlobalBuiltin::EncodeURI),
+            ("encodeURIComponent", GlobalBuiltin::EncodeURIComponent),
+            ("decodeURI", GlobalBuiltin::DecodeURI),
+            ("decodeURIComponent", GlobalBuiltin::DecodeURIComponent),
         ] {
             globals.insert(
                 PropertyKey::intern(heap, name),
                 method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(
-                    NativeFunctionObject::new(name),
+                    NativeFunctionObject::new(name, NativeEntry::Builtin(builtin)),
                 )))),
             );
         }
@@ -2011,7 +1995,7 @@ pub(crate) fn set_static_method_impl(
     };
     let key = PropertyKey::intern(heap, name);
     let desc = method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(&full).with_entry(entry),
+        crate::vm::object::NativeFunctionObject::new(&full, entry),
     ))));
     let _ = obj_ref.borrow_mut().define_property(heap, key, desc);
 }
@@ -2037,28 +2021,6 @@ pub(crate) fn set_static_method_arity_impl(
         );
     }
 }
-
-pub fn set_static_method<F>(obj: &Value, name: &str, heap: &mut Heap, _f: F)
-where
-    F: Fn(&[Value]) -> Result<Value, RuntimeError> + 'static,
-{
-    if let Value::Object(obj_ref) = obj {
-        let owner = native_function_name(obj).unwrap_or_default();
-        // The stored value is a real function object so `typeof Array.from`
-        // reports "function"; the VM dispatches by the qualified name.
-        let full = if owner.is_empty() {
-            name.to_string()
-        } else {
-            format!("{owner}.{name}")
-        };
-        let key = PropertyKey::intern(heap, name);
-        let desc = method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(
-            crate::vm::object::NativeFunctionObject::new(&full),
-        ))));
-        let _ = obj_ref.borrow_mut().define_property(heap, key, desc);
-    }
-}
-
 /// Prefix used to name prototype methods in `NativeFunctionObject::name`.
 ///
 /// The VM strips it and dispatches to `call_prototype_method`, passing the
@@ -2102,31 +2064,6 @@ pub fn define_string_tag(heap: &mut Heap, proto: &Gc<Object>, tag: &str) {
         },
     );
 }
-
-/// Register a VM-implemented prototype method under `prefix`.
-///
-/// Nothing is stored but the marker function object; the VM does the work (a
-/// re-entrant call for `forEach`, the iterator registry for the factories).
-pub fn set_vm_method(proto: &Gc<Object>, heap: &mut Heap, prefix: &str, name: &str) {
-    let method_val = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(&format!("{prefix}{name}")),
-    )));
-    let key = PropertyKey::intern(heap, name);
-    let _ = proto
-        .borrow_mut()
-        .define_property(heap, key, method_descriptor(method_val));
-}
-
-/// [`set_vm_method`] for `Map.prototype`.
-pub fn set_map_method(proto: &Gc<Object>, heap: &mut Heap, name: &str) {
-    set_vm_method(proto, heap, MAP_METHOD_PREFIX, name);
-}
-
-/// [`set_vm_method`] for `Set.prototype`.
-pub fn set_set_method(proto: &Gc<Object>, heap: &mut Heap, name: &str) {
-    set_vm_method(proto, heap, SET_METHOD_PREFIX, name);
-}
-
 /// Declared arity (`length`) of a built-in, keyed by the name it is registered
 /// under: `"Array"` (constructor), `"Object.keys"` (static), `"push"`
 /// (prototype method, registered as `"__proto_method__push"`) or `"Math.atan"`.
@@ -2273,8 +2210,7 @@ pub(crate) fn set_prototype_method_impl(
 ) {
     let key = PropertyKey::intern(heap, name);
     let method_val = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}"))
-            .with_entry(entry),
+        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}"), entry),
     )));
     let _ = proto
         .borrow_mut()
@@ -2292,54 +2228,11 @@ pub(crate) fn set_prototype_method_arity_impl(
 ) {
     let key = PropertyKey::intern(heap, name);
     let mut method =
-        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}"))
-            .with_entry(entry);
+        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}"), entry);
     method.set_length(arity);
     let value = method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(method))));
     let _ = proto.borrow_mut().define_property(heap, key, value);
 }
-
-/// Register a prototype method that the VM implements itself.
-///
-/// The closure is *not* stored: `call_prototype_method` (or the VM, for methods
-/// that need to call back into user code) performs the actual dispatch. The
-/// closure parameter only documents the intended signature at the call site.
-pub fn set_prototype_method<F>(proto: &Gc<Object>, heap: &mut Heap, name: &str, _f: F)
-where
-    F: Fn(&Value, &[Value]) -> Result<Value, RuntimeError> + 'static,
-{
-    let key = PropertyKey::intern(heap, name);
-    let method_val = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}")),
-    )));
-    let _ = proto.borrow_mut().define_property(heap, key, method_descriptor(method_val));
-}
-
-/// Like [`set_prototype_method`], but the native name records the **owning
-/// constructor** (`"String.prototype.slice"`).
-///
-/// Two families share method names (`Array.prototype.slice` /
-/// `String.prototype.slice`, `indexOf`, `includes`, `concat`, …) and the shape
-/// of the receiver is *not* the answer: `String.prototype.slice.call({ toString()
-/// { … } })` must run `ToString(this)`, not treat the object as an array-like.
-/// With the bare `__proto_method__slice` name the dispatch site cannot tell the
-/// two apart, so the owner travels in the name.
-pub fn set_prototype_method_owned<F>(
-    owner: &str,
-    proto: &Gc<Object>,
-    heap: &mut Heap,
-    name: &str,
-    _f: F,
-) where
-    F: Fn(&Value, &[Value]) -> Result<Value, RuntimeError> + 'static,
-{
-    let key = PropertyKey::intern(heap, name);
-    let method_val = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(&format!("{owner}.prototype.{name}")),
-    )));
-    let _ = proto.borrow_mut().define_property(heap, key, method_descriptor(method_val));
-}
-
 /// `thisNumberValue` (ES 20.1.3.x): a Number primitive or a Number **wrapper**,
 /// nothing else. `Number.prototype.toString.call({})` / `.call('1')` are
 /// TypeErrors, they do not coerce (that is `ToNumber`, which is a different
@@ -2386,49 +2279,6 @@ pub fn require_boolean(value: &Value) -> Result<bool, RuntimeError> {
         _ => Err(incompatible()),
     }
 }
-
-/// Like [`set_prototype_method`], but with an explicit `length`, for the few
-/// built-ins whose arity cannot be derived from their name alone
-/// (`Number.prototype.toString.length` is 1 while every other `toString` is 0).
-pub fn set_prototype_method_arity<F>(
-    proto: &Gc<Object>,
-    heap: &mut Heap,
-    name: &str,
-    arity: usize,
-    _f: F,
-) where
-    F: Fn(&Value, &[Value]) -> Result<Value, RuntimeError> + 'static,
-{
-    let mut method =
-        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}"));
-    method.set_length(arity);
-    let key = PropertyKey::intern(heap, name);
-    let value = method_descriptor(Value::Object(
-        heap.alloc(Object::NativeFunction(method)),
-    ));
-    let _ = proto.borrow_mut().define_property(heap, key, value);
-}
-
-/// Register a prototype method whose implementation lives in the VM
-/// (because it has to invoke user callbacks).
-pub fn mark_prototype_method(proto: &Gc<Object>, heap: &mut Heap, name: &str) {
-    set_prototype_method(proto, heap, name, |_, _| {
-        Err(RuntimeError::NotImplemented(
-            "method implemented by the VM".to_string(),
-        ))
-    });
-}
-
-/// 同上，但带上规范的 `length`（Annex B 的 `__defineGetter__` / `__lookupGetter__`
-/// 一族分别是 2 / 1；默认 0 会让 `*.length` 用例失败）。
-pub fn mark_prototype_method_arity(proto: &Gc<Object>, heap: &mut Heap, name: &str, arity: usize) {
-    set_prototype_method_arity(proto, heap, name, arity, |_, _| {
-        Err(RuntimeError::NotImplemented(
-            "method implemented by the VM".to_string(),
-        ))
-    });
-}
-
 pub fn is_native_function(val: &Value) -> bool {
     match val {
         Value::Object(obj_ref) => obj_ref.borrow().kind() == ObjectKind::NativeFunction,

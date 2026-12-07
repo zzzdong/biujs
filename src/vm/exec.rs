@@ -4148,7 +4148,7 @@ impl VM {
                 // 不再切 `rbp`：实参是 `rsp` 相对读的，而这条路径**永远不开帧**
                 // （`CallNative` 只分派内建）—— 切换只会造出一个不属于任何帧的基址。
 
-                if let Some(name) = crate::builtins::native_function_name(&callable) {
+                if matches!(&callable, Value::Object(obj_ref) if obj_ref.borrow().as_native_function().is_some()) {
                     // Arguments are on the stack below the frame: arg0 at [rbp-1], arg1 at [rbp-2], etc.
                     let mut args = Vec::with_capacity(arg_count);
                     for i in 0..arg_count {
@@ -4156,26 +4156,8 @@ impl VM {
                         args.push(self.state.raw_stack_value(index));
                     }
 
-                    // `CallNative` 也必须尊重函数对象自带的 entry：否则
-                    // `Number(obj)` / `String(obj)` 这类需要 VM ToPrimitive 的
-                    // 构造器会被名字分派到纯内建表，用户 valueOf 全部看不到。
-                    let has_entry = match &callable {
-                        Value::Object(obj_ref) => obj_ref
-                            .borrow()
-                            .as_native_function()
-                            .is_some_and(|f| f.entry().is_some()),
-                        _ => false,
-                    };
-                    let result = if has_entry {
-                        self.invoke_native(&callable, Value::Undefined, &args, module)
-                    } else if name == "String" && args.len() == 1 {
-                        let primitive = self.to_primitive(&args[0], "string", module)?;
-                        Ok(Value::string(&primitive.to_js_string()))
-                    } else if let Some(value) = self.reflect_static(&name, &args, module)? {
-                        Ok(value)
-                    } else {
-                        crate::builtins::call_native(&name, &args, &mut self.heap)
-                    };
+                    // 函数对象自带完整 spec；名字只用于元数据，不再参与分派。
+                    let result = self.invoke_native(&callable, Value::Undefined, &args, module);
                     match result {
                         Ok(result) => {
                             self.state.set_register(Register::Rv, result)?;

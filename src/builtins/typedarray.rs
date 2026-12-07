@@ -1189,11 +1189,9 @@ pub fn register_typedarray_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // Iterating a view yields its elements: the factory reads `length` (a getter
     // here, which the VM dispatches) and then the indices.
     let desc = super::method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(
-        NativeFunctionObject::new(crate::vm::iterator::ITERATOR_NATIVE_NAME).with_entry(
-            crate::vm::native::NativeEntry::VmSpecial(
+        NativeFunctionObject::new(crate::vm::iterator::ITERATOR_NATIVE_NAME, crate::vm::native::NativeEntry::VmSpecial(
                 crate::vm::native::SpecialOp::ArrayIteratorFactory,
-            ),
-        ),
+            ),),
     ))));
     let _ = proto
         .borrow_mut()
@@ -1241,9 +1239,7 @@ fn accessor(
         enumerable: false,
         configurable: true,
         getter: Some(Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(getter_name).with_entry(
-                crate::vm::native::NativeEntry::VmSpecial(op),
-            ),
+            NativeFunctionObject::new(getter_name, crate::vm::native::NativeEntry::VmSpecial(op),),
         )))),
         setter: None,
     }

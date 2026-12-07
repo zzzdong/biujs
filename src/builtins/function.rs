@@ -118,8 +118,7 @@ pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         let key = PropertyKey::intern(heap, name);
         let value = super::method_descriptor(Value::Object(heap.alloc(
             Object::NativeFunction(
-                NativeFunctionObject::new(name)
-                    .with_entry(crate::vm::native::NativeEntry::VmSpecial(op)),
+                NativeFunctionObject::new(name, crate::vm::native::NativeEntry::VmSpecial(op)),
             ),
         )));
         p.define_property(heap, key, value).ok();
@@ -129,8 +128,7 @@ pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     {
         let key = PropertyKey::intern(heap, "toString");
         let value = super::method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(FUNCTION_PROTO_TO_STRING_NATIVE)
-                .with_entry(crate::vm::native::VmSlot::FunctionToString.entry()),
+            NativeFunctionObject::new(FUNCTION_PROTO_TO_STRING_NATIVE, crate::vm::native::VmSlot::FunctionToString.entry()),
         ))));
         p.define_property(heap, key, value).ok();
     }
@@ -139,11 +137,9 @@ pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // `caller` / `arguments` 访问器，其 [[Get]] / [[Set]] 都是 %ThrowTypeError%。
     // 没有它时 `fn.caller` 只是 undefined，一整族 strict-mode 用例不抛错。
     let thrower = Value::Object(heap.alloc(Object::NativeFunction(
-        NativeFunctionObject::new(FUNCTION_THROW_TYPE_ERROR_NATIVE).with_entry(
-            crate::vm::native::NativeEntry::VmSpecial(
+        NativeFunctionObject::new(FUNCTION_THROW_TYPE_ERROR_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
                 crate::vm::native::SpecialOp::ThrowTypeError,
-            ),
-        ),
+            ),),
     )));
     for name in ["caller", "arguments"] {
         let key = PropertyKey::intern(heap, name);
@@ -164,11 +160,9 @@ pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // `OrdinaryHasInstance(this, V)` —— 它不走 `@@hasInstance` 再分派
     // （那样会自递归），`this` 不可调用时返回 false。
     let has_instance = Value::Object(heap.alloc(Object::NativeFunction(
-        NativeFunctionObject::new(super::FUNCTION_HAS_INSTANCE_NATIVE).with_entry(
-            crate::vm::native::NativeEntry::VmSpecial(
+        NativeFunctionObject::new(super::FUNCTION_HAS_INSTANCE_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
                 crate::vm::native::SpecialOp::FunctionHasInstance,
-            ),
-        ),
+            ),),
     )));
     if let Value::Object(fn_ref) = &has_instance {
         if let Object::NativeFunction(nf) = &mut *fn_ref.borrow_mut() {

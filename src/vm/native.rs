@@ -35,11 +35,81 @@ pub(crate) type HeapImpl = fn(&mut Heap, &Value, &[Value]) -> Result<Value, Runt
 /// 一处、编译期穷尽，而且解析发生在**注册期**，调用期只有一次间接调用。
 pub(crate) type VmImpl = fn(&mut VM, &Value, &[Value], &Module) -> Result<Value, RuntimeError>;
 
+/// 不经由 VM 的全局内建函数，按**身份**分派，不再靠名字字符串查表。
+///
+/// 这是 `call_native` 名字表的类型化替代品：每个函数对象在注册时钉住一个
+/// 变体，调用期只做一次穷举 match。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum GlobalBuiltin {
+    Object,
+    Array,
+    Boolean,
+    Function,
+    Symbol,
+    Date,
+    RegExp,
+    Promise,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    ParseInt,
+    ParseFloat,
+    EncodeURI,
+    EncodeURIComponent,
+    DecodeURI,
+    DecodeURIComponent,
+    IsNaN,
+    IsFinite,
+}
+
+impl GlobalBuiltin {
+    fn call(self, heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
+        match self {
+            Self::Object => crate::builtins::object_constructor(heap, args),
+            Self::Array => crate::builtins::array_constructor(heap, args),
+            Self::Boolean => crate::builtins::boolean_constructor(args),
+            Self::Function => crate::builtins::function_constructor(heap, args),
+            Self::Symbol => crate::builtins::symbol_constructor(heap, args),
+            Self::Date => crate::builtins::date_as_function(heap, args),
+            Self::RegExp => crate::builtins::regexp_construct_value(heap, args, None),
+            Self::Promise => Err(RuntimeError::TypeError(
+                "Constructor Promise requires 'new'".to_string(),
+            )),
+            Self::Map => Err(RuntimeError::TypeError(
+                "Constructor Map requires 'new'".to_string(),
+            )),
+            Self::Set => Err(RuntimeError::TypeError(
+                "Constructor Set requires 'new'".to_string(),
+            )),
+            Self::WeakMap | Self::WeakSet => Err(RuntimeError::TypeError(
+                "Constructor requires 'new'".to_string(),
+            )),
+            Self::ParseInt => crate::builtins::global_parse_int(args),
+            Self::ParseFloat => crate::builtins::global_parse_float(args),
+            Self::EncodeURI => crate::builtins::global_encode_uri(args, true),
+            Self::EncodeURIComponent => crate::builtins::global_encode_uri(args, false),
+            Self::DecodeURI => crate::builtins::global_decode_uri(heap, args, true),
+            Self::DecodeURIComponent => crate::builtins::global_decode_uri(heap, args, false),
+            Self::IsNaN => Ok(Value::Bool(
+                args.first().map(|v| v.to_number().is_nan()).unwrap_or(true),
+            )),
+            Self::IsFinite => Ok(Value::Bool(
+                args.first()
+                    .map(|v| v.to_number().is_finite())
+                    .unwrap_or(false),
+            )),
+        }
+    }
+}
+
 /// 一个原生内建的实现。
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum NativeEntry {
     /// 纯算法实现（见 [`HeapImpl`]）。
     Heap(HeapImpl),
+    /// 全局内建函数：身份由 `GlobalBuiltin` 固定。
+    Builtin(GlobalBuiltin),
     /// 需要 VM 的实现（见 [`VmImpl`]）。
     Vm(VmImpl),
     /// `Array.prototype` 方法：算法由 `ArrayOp` 选中（注册期钉在函数对象上）。
@@ -56,8 +126,38 @@ pub(crate) enum NativeEntry {
     ErrorCtor(&'static str),
     /// 尚未迁移的原型方法：名字在注册期固定，调用期直接查纯内建表。
     LegacyProto(&'static str),
+    /// 尚未迁移的纯静态方法：同上，作为显式变体而非 `entry == None` 回退。
+    LegacyStatic(&'static str),
     /// 捕获状态的内建（`__bound__<id>` / `__revoke__<id>` 等的替代）。
     State(NativeState),
+}
+
+/// 内建函数对象携带的完整 spec。
+///
+/// 非 `Option`：任何函数对象在创建时就必须有确定的调用实现，因此分派路径
+/// 不再需要 `entry == None` 的名字回退。`length` / `display_name` 仍由
+/// `install_metadata` 从名字推导，属于独立的元数据批次。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NativeSpec {
+    pub(crate) call: NativeEntry,
+}
+
+impl NativeSpec {
+    pub(crate) fn new(call: NativeEntry) -> Self {
+        Self { call }
+    }
+}
+
+/// 只能 `new` 的构造器被直接调用时的统一错误实现。
+pub(crate) fn requires_new(
+    _vm: &mut VM,
+    _this: &Value,
+    _args: &[Value],
+    _module: &Module,
+) -> Result<Value, RuntimeError> {
+    Err(RuntimeError::TypeError(
+        "Constructor requires 'new'".to_string(),
+    ))
 }
 
 /// 函数对象携带的状态：id 不再是名字的一部分，调用时无需解析字符串。
@@ -97,6 +197,7 @@ impl NativeEntry {
     ) -> Result<Value, RuntimeError> {
         match self {
             NativeEntry::Heap(f) => f(&mut vm.heap, this, args),
+            NativeEntry::Builtin(b) => b.call(&mut vm.heap, args),
             NativeEntry::Vm(f) => f(vm, this, args, module),
             NativeEntry::VmArray(op) => vm.array_proto_host(op, this, args, module),
             NativeEntry::VmString(op) => vm.string_proto_host(op, this, args, module),
@@ -106,6 +207,9 @@ impl NativeEntry {
             NativeEntry::ErrorCtor(name) => vm.error_ctor_host(name, args, module),
             NativeEntry::LegacyProto(name) => {
                 crate::builtins::call_prototype_method(&mut vm.heap, this, name, args)
+            }
+            NativeEntry::LegacyStatic(name) => {
+                crate::builtins::call_static_method(name, args, &mut vm.heap)
             }
             NativeEntry::State(state) => vm.call_state(state, this, args, module),
         }
@@ -1160,14 +1264,13 @@ impl VM {
             Value::Object(obj_ref) => obj_ref
                 .borrow()
                 .as_native_function()
-                .and_then(|f| f.entry()),
+                .map(|f| f.spec().call),
             _ => None,
         };
         let Some(entry) = entry else {
-            let name = crate::builtins::native_function_name(callee).ok_or_else(|| {
-                RuntimeError::InternalError("invoke_native: callee is not a native".to_string())
-            })?;
-            return self.call_native_by_name(&name, this, args, module);
+            return Err(RuntimeError::InternalError(
+                "invoke_native: callee is not a native".to_string(),
+            ));
         };
         // 与 `call_native_by_name` 同样的装箱：裸 `Value::Function(id)` 要先成为
         // 函数对象，`Object.keys(fn)` / `Object.getOwnPropertyDescriptor(fn, …)`
