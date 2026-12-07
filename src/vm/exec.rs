@@ -317,13 +317,7 @@ impl VM {
     /// 的位置（`+ - * / % **`、位运算、一元 `-` / `~`）都要先过这里：
     /// `{valueOf(){return Symbol()}} | 0` 必须是 TypeError 而不是 0。
     fn to_numeric(&mut self, val: &Value, module: &Module) -> Result<f64, RuntimeError> {
-        let prim = self.to_primitive(val, "number", module)?;
-        if matches!(prim, Value::Symbol(_)) {
-            return Err(RuntimeError::TypeError(
-                "Cannot convert a Symbol value to a number".to_string(),
-            ));
-        }
-        Ok(prim.to_number())
+        crate::vm::runtime_ops::RuntimeOps::new(self, module).to_number(val)
     }
 
     pub fn to_primitive(

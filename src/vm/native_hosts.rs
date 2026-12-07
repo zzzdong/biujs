@@ -32,6 +32,7 @@ use std::rc::Rc;
 use crate::bytecode::Module;
 use crate::vm::native::{ArrayOp, CollectionOp, SpecialOp, StringOp, StringProtocolOp};
 use crate::vm::object::JSObject;
+use crate::vm::runtime_ops::RuntimeOps;
 use crate::vm::{ObjectKind, PropertyDescriptor, PropertyKey, RuntimeError, Value, VM};
 
 impl VM {
@@ -804,7 +805,7 @@ impl VM {
                 continue;
             }
             let hint = if role == 's' { "string" } else { "number" };
-            let primitive = self.to_primitive(value, hint, module)?;
+            let primitive = RuntimeOps::new(self, module).to_primitive(value, hint)?;
             out.get_or_insert_with(|| args.to_vec())[index] = primitive;
         }
         Ok(out)
@@ -883,7 +884,7 @@ impl VM {
                 continue;
             }
             let hint = if role == 's' { "string" } else { "number" };
-            let primitive = self.to_primitive(value, hint, module)?;
+            let primitive = RuntimeOps::new(self, module).to_primitive(value, hint)?;
             out.get_or_insert_with(|| args.to_vec())[index] = primitive;
         }
         Ok(out)
@@ -4057,12 +4058,12 @@ impl VM {
 
         match method {
             "join" => {
-                // `ToString(separator)`：Symbol 必须是 TypeError，不能
-                // `to_js_string()` 静默变成 "Symbol(s)"。
+                // 分隔符与每个元素都走 ES ToString：对象可能带用户
+                // `toString` / `@@toPrimitive`，近似转换会静默给出
+                // `"[object Object]"`（R4）。Symbol 必须抛 TypeError。
+                let mut ops = RuntimeOps::new(self, module);
                 let sep = match args.first() {
-                    Some(sep) if !sep.is_undefined() => {
-                        crate::builtins::to_string_throwing(sep)?
-                    }
+                    Some(sep) if !sep.is_undefined() => ops.to_string(sep)?,
                     _ => ",".to_string(),
                 };
                 let mut out = String::new();
@@ -4075,7 +4076,7 @@ impl VM {
                     if let Some(v) = entry
                         && !matches!(v, Value::Undefined | Value::Null)
                     {
-                        out.push_str(&v.to_js_string());
+                        out.push_str(&ops.to_string(v)?);
                     }
                 }
                 Ok(Some(Value::string(&out)))

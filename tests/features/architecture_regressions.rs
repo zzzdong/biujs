@@ -65,13 +65,25 @@ fn r3_strict_unresolved_assignment_throws_reference_error() {
     );
 }
 
-/// R4 — join 必须调用元素自身的 toString（P4）。
+/// R4 — join 必须走 ES ToString：元素与分隔符都能执行用户 `toString`。
 #[test]
-#[ignore = "R4: join 使用近似 ToString，P4 RuntimeOps 后解除"]
 fn r4_join_calls_element_tostring() {
     assert_eq!(
         eval_string("[{ toString(){ return 'x'; } }].join()"),
         "x"
+    );
+    // 字符串提示下 `toString` 先于 `valueOf`，且分隔符也走同一转换。
+    assert_eq!(
+        eval_string(
+            "[{ toString(){ return 's'; }, valueOf(){ return 'v'; } },
+              { toString(){ return 't'; } }].join({ toString(){ return '-'; } })"
+        ),
+        "s-t"
+    );
+    // Symbol 是 ToString 必须抛 TypeError 的原语，不能变成 "Symbol(...)"。
+    assert_eq!(
+        eval_string("try { [1].join(Symbol()); 'no throw'; } catch (e) { e.name }"),
+        "TypeError"
     );
 }
 

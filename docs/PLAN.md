@@ -36,6 +36,13 @@
    另补 `invoke_construct` / `invoke_native` / `defineProperties` 的跨安全点局部值入根。
    GC stress 677 全绿、generation 生产 assert 生效、全量 17925/10655/418 逐位一致。
 7. 每批继续以 `docs/test262-baseline.jsonl` 为逐 test ID 基线，`compare-test262.py` 判回退。
+8. **P4 第 1 批（2026-12-07）**：新增 `src/vm/runtime_ops.rs` 作为可重入规范转换的
+   唯一入口（`to_primitive` / `to_string` / `to_number`）；`Array.prototype.join`
+   的元素与分隔符、数组类对象的 `length`、参数转换与 `to_numeric` 全部改走该入口。
+   R4 解除 ignore；逐 test ID 改善 3 条、无回退，全量 17928/10655/415（97.74%），
+   护栏 timeout 0 / step 0 / memory 3，墙钟 84.8s。R5（冻结数组 splice）与
+   legacy 名字分派收口留待后续 P4 批次；迭代器关闭约 60 条失败依赖 P5 的
+   completion 模型，不在本批范围。
 
 ## 每批验收
 

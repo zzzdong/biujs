@@ -2,6 +2,7 @@ pub mod iterator;
 pub(crate) mod native_hosts;
 pub(crate) mod exec;
 pub(crate) mod gc;
+pub(crate) mod runtime_ops;
 pub(crate) mod native;
 pub mod atom;
 pub mod object;
@@ -31,6 +32,7 @@ use std::time::{Duration, Instant};
 
 use crate::builtins::Builtins;
 use crate::vm::object::{PromiseObject, PromiseReaction, PromiseState};
+use crate::vm::runtime_ops::RuntimeOps;
 use crate::vm::iterator::iterator_symbol_key;
 use crate::bytecode::{
     Constant, FunctionCode, Instr, Module, Operand, Primitive, Register,
@@ -950,9 +952,11 @@ impl VM {
         // `internal_get` skipped the accessor, so those receivers looked
         // zero-length and every element was skipped.
         let len_value = self.get_member(target, &PropertyKey::well_known("length").expect("well-known name"), module)?;
-        // ToLength: clamp negatives to 0 and cap the allocation, which keeps a
-        // bogus `length` from trying to materialize billions of slots.
-        let len = len_value.to_number();
+        // ToLength: `length` 本身可以是带 `valueOf`/`toString` 的对象，转换必须
+        // 走可重入的 RuntimeOps，不能在这里近似成 NaN。
+        let len = RuntimeOps::new(self, module).to_number(&len_value)?;
+        // Clamp negatives to 0 and cap the allocation, which keeps a bogus
+        // `length` from trying to materialize billions of slots.
         if !len.is_finite() || len <= 0.0 {
             return Ok(Vec::new());
         }
@@ -996,14 +1000,9 @@ impl VM {
         // "2" } } }` must be observed (`Array.prototype.map - value of 'length' is
         // an Object which has an own toString method`). `Value::to_number()`
         // cannot run it, so the conversion happens here, where `module` is.
-        let len_value = match &len_value {
-            Value::Object(_) | Value::Function(_) => {
-                self.to_primitive(&len_value, "number", module)?
-            }
-            _ => len_value,
-        };
-        // A Symbol length is a TypeError, not 0.
-        let len = crate::builtins::to_number_throwing(&len_value)?;
+        // 与 `array_like_entries` 共用 RuntimeOps：对象 length 要跑用户代码，
+        // Symbol length 必须是 TypeError。
+        let len = RuntimeOps::new(self, module).to_number(&len_value)?;
         if !len.is_finite() || len <= 0.0 {
             return Ok(0);
         }
@@ -1027,13 +1026,7 @@ impl VM {
         let target = boxed.as_ref().unwrap_or(receiver);
         let key = PropertyKey::well_known("length").expect("well-known name");
         let len_value = self.get_member(target, &key, module)?;
-        let len_value = match &len_value {
-            Value::Object(_) | Value::Function(_) => {
-                self.to_primitive(&len_value, "number", module)?
-            }
-            _ => len_value,
-        };
-        let len = crate::builtins::to_number_throwing(&len_value)?;
+        let len = RuntimeOps::new(self, module).to_number(&len_value)?;
         // `ToLength`：NaN / 负数 → 0，`+∞` → **2**53-1**（不是 0）——
         // `map.call({length: Infinity}, …)` 要拿 2^53-1 去 `ArraySpeciesCreate`，
         // 于是抛 RangeError（`map/15.4.4.19-3-8`）。
