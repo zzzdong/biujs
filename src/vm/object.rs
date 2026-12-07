@@ -1,21 +1,366 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
 
 use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::property::{ObjectKind, PropertyDescriptor, PropertyError, PropertyKey};
 use crate::vm::value::Value;
+use crate::vm::RuntimeError;
 
 /// ValueRef — shorthand for a reference-counted mutable JS value
 pub type ValueRef = Rc<RefCell<Value>>;
 
-/// Largest index a dense array element store will materialize.
+/// 内部调优阈值：超过它的索引进入稀疏存储。不是可观察语义，也不再产生错误。
+const SPARSE_INDEX_THRESHOLD: usize = 1 << 20;
+
+/// 需要按下标整体重排的操作（`splice`/`reverse`/`shift`/`unshift`）必须先
+/// 物化索引快照。超过这个长度就返回 RangeError，绝不让无界 `length` 变成
+/// 无界分配（release 是 panic=abort，一次 abort 会带走整个分片）。
+const MAX_RENUMBER_LEN: usize = 1 << 22;
+
+/// 数组索引属性的单一所有者。
 ///
-/// Arrays are backed by a contiguous `Vec`, so a sparse write such as
-/// `arr[2**32 - 1] = 1` would otherwise try to allocate ~96 GB and abort the
-/// whole process.
-pub const MAX_DENSE_ELEMENTS: usize = 1 << 20;
+/// 所有 `[[Get]]` / `[[Set]]` / `[[DefineOwnProperty]]` / `[[Delete]]` 的索引
+/// 分支都经过这里；`properties` 只保留非索引自有属性。旧实现把元素分散在
+/// `elements` / `holes` / `properties` 三处，`shift`/`splice` 之类的重排操作
+/// 用 `drop_index_property_entries` 清掉索引描述符——accessor 与冻结标志因此
+/// 会静默丢失（R5）。这里由 `present`/`rebuild` 统一搬运，描述符不会丢。
+///
+/// `slots` 是稠密快路径；`entries` 存非默认描述符、accessor 和稀疏尾；
+/// `holes` 是 `slots` 内部没有数据属性支撑的下标，尾部洞由 `length` 隐式表达。
+#[derive(Debug, Clone, Default)]
+struct IndexedElements {
+    slots: Vec<Value>,
+    holes: BTreeSet<usize>,
+    entries: BTreeMap<u32, PropertyDescriptor>,
+    sparse: bool,
+}
+
+impl IndexedElements {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            slots: Vec::with_capacity(cap),
+            ..Self::default()
+        }
+    }
+
+    fn from_vec(vec: Vec<Value>) -> Self {
+        Self {
+            slots: vec,
+            ..Self::default()
+        }
+    }
+
+    fn from_slots(slots: Vec<Option<Value>>) -> Self {
+        let mut out = Self::with_capacity(slots.len());
+        for (index, slot) in slots.into_iter().enumerate() {
+            match slot {
+                Some(value) => out.slots.push(value),
+                None => out.set_hole(index),
+            }
+        }
+        out
+    }
+
+    /// 每个下标都是默认数据属性、且没有尾部洞时的读族快路径判据。
+    fn is_dense(&self, length: usize) -> bool {
+        !self.sparse
+            && self.holes.is_empty()
+            && self.entries.is_empty()
+            && self.slots.len() == length
+    }
+
+    /// 只读快路径：accessor 元素在此返回 `None`，调用方必须走 `property_get`
+    /// 才能执行 getter（与旧 `get()` 的 hole 语义一致）。
+    fn get(&self, index: usize) -> Option<&Value> {
+        // 稠密集：连空 map/set 的查询都省掉，避免热路径上每个元素两次树查找。
+        if self.entries.is_empty() && self.holes.is_empty() {
+            return self.slots.get(index);
+        }
+        if let Some(desc) = self.entries.get(&(index as u32)) {
+            return desc.is_data_descriptor().then_some(&desc.value);
+        }
+        if self.holes.contains(&index) {
+            return None;
+        }
+        self.slots.get(index)
+    }
+
+    /// 只有**非默认**描述符才存在这里；默认数据元素由 `slots` 表达。
+    fn entry(&self, index: usize) -> Option<&PropertyDescriptor> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        self.entries.get(&(index as u32))
+    }
+
+    /// `[[Set]]` 命中已有描述符：只改 value，保留 attributes，并同步稠密槽。
+    fn set_entry_value(&mut self, index: usize, value: Value) {
+        if let Some(desc) = self.entries.get_mut(&(index as u32)) {
+            desc.value = value.clone();
+        }
+        if !self.sparse && index < self.slots.len() {
+            self.slots[index] = value;
+        }
+    }
+
+    fn dense_slice(&self) -> &[Value] {
+        &self.slots
+    }
+
+    fn has(&self, index: usize) -> bool {
+        if self.entries.is_empty() && self.holes.is_empty() {
+            return index < self.slots.len();
+        }
+        self.entries.contains_key(&(index as u32))
+            || (index < self.slots.len() && !self.holes.contains(&index))
+    }
+
+    fn grow_slots_to(&mut self, index: usize) {
+        if self.sparse || index >= SPARSE_INDEX_THRESHOLD {
+            self.sparse = true;
+            return;
+        }
+        if index >= self.slots.len() {
+            let old = self.slots.len();
+            self.slots.resize(index + 1, Value::Undefined);
+            for hole in old..index {
+                self.holes.insert(hole);
+            }
+        }
+    }
+
+    fn set_data(&mut self, index: usize, value: Value) {
+        self.grow_slots_to(index);
+        if self.sparse {
+            self.entries
+                .insert(index as u32, PropertyDescriptor::data_descriptor(value));
+            return;
+        }
+        self.holes.remove(&index);
+        self.entries.remove(&(index as u32));
+        self.slots[index] = value;
+    }
+
+    fn define(&mut self, index: usize, desc: PropertyDescriptor) {
+        self.grow_slots_to(index);
+        if self.sparse {
+            self.entries.insert(index as u32, desc);
+            return;
+        }
+        if desc.is_accessor_descriptor() {
+            self.holes.insert(index);
+            self.slots[index] = Value::Undefined;
+            self.entries.insert(index as u32, desc);
+        } else if desc.writable && desc.enumerable && desc.configurable {
+            self.entries.remove(&(index as u32));
+            self.holes.remove(&index);
+            self.slots[index] = desc.value;
+        } else {
+            self.holes.remove(&index);
+            self.slots[index] = desc.value.clone();
+            self.entries.insert(index as u32, desc);
+        }
+    }
+
+    fn set_hole(&mut self, index: usize) {
+        self.grow_slots_to(index);
+        if self.sparse {
+            self.entries.remove(&(index as u32));
+            return;
+        }
+        self.entries.remove(&(index as u32));
+        self.holes.insert(index);
+        self.slots[index] = Value::Undefined;
+    }
+
+    fn delete(&mut self, index: usize) {
+        self.entries.remove(&(index as u32));
+        if index < self.slots.len() {
+            self.holes.insert(index);
+            self.slots[index] = Value::Undefined;
+        }
+    }
+
+    /// 尾部洞变成真实槽位：只有需要按下标重排的操作才调用。
+    fn materialize(&mut self, length: usize) {
+        if self.sparse || length <= self.slots.len() {
+            return;
+        }
+        let old = self.slots.len();
+        self.slots.resize(length, Value::Undefined);
+        for hole in old..length {
+            self.holes.insert(hole);
+        }
+    }
+
+    fn truncate(&mut self, new_len: usize) {
+        self.slots.truncate(new_len);
+        self.holes.retain(|&index| index < new_len);
+        self.entries.retain(|&index, _| (index as usize) < new_len);
+        if !self.sparse || self.entries.is_empty() {
+            self.sparse = false;
+        }
+    }
+
+    fn index_keys(&self) -> Vec<u32> {
+        let mut keys: Vec<u32> = (0..self.slots.len())
+            .filter(|index| !self.holes.contains(index))
+            .map(|index| index as u32)
+            .collect();
+        keys.extend(self.entries.keys().copied());
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    /// 每个下标的完整快照；`None` 表示洞。重排操作只能经由这里搬运。
+    fn present(&self, length: usize) -> Vec<Option<PropertyDescriptor>> {
+        let mut end = self.slots.len().max(length);
+        if let Some(last) = self.entries.keys().max() {
+            end = end.max(*last as usize + 1);
+        }
+        let mut out = vec![None; end];
+        for (index, value) in self.slots.iter().enumerate() {
+            if !self.holes.contains(&index) {
+                out[index] = Some(PropertyDescriptor::data_descriptor(value.clone()));
+            }
+        }
+        for (index, desc) in &self.entries {
+            if (*index as usize) < end {
+                out[*index as usize] = Some(desc.clone());
+            }
+        }
+        out
+    }
+
+    fn rebuild(&mut self, slots: Vec<Option<PropertyDescriptor>>) {
+        self.slots.clear();
+        self.holes.clear();
+        self.entries.clear();
+        self.sparse = false;
+        for (index, slot) in slots.into_iter().enumerate() {
+            match slot {
+                Some(desc) => self.define(index, desc),
+                None => self.set_hole(index),
+            }
+        }
+    }
+
+    fn shift(&mut self, length: usize) -> Value {
+        self.materialize(length);
+        if self.is_dense(length) && !self.slots.is_empty() {
+            return self.slots.remove(0);
+        }
+        let mut slots = self.present(length);
+        let first = slots
+            .first()
+            .and_then(|slot| slot.as_ref().map(|desc| desc.value.clone()))
+            .unwrap_or(Value::Undefined);
+        if !slots.is_empty() {
+            slots.remove(0);
+        }
+        self.rebuild(slots);
+        first
+    }
+
+    fn unshift(&mut self, value: Value, length: usize) {
+        self.materialize(length);
+        if self.is_dense(length) {
+            self.slots.insert(0, value);
+            return;
+        }
+        let mut slots = self.present(length);
+        slots.insert(0, Some(PropertyDescriptor::data_descriptor(value)));
+        self.rebuild(slots);
+    }
+
+    /// 与 `Array.prototype.splice` 同语义：返回被删元素的快照，重建索引区。
+    fn splice(
+        &mut self,
+        start: usize,
+        delete_count: usize,
+        insert_items: &[Value],
+        length: usize,
+    ) -> Vec<Value> {
+        self.materialize(length);
+        let start = start.min(self.slots.len());
+        let end = start.saturating_add(delete_count).min(self.slots.len());
+        // 稠密数组直接切 `Vec<Value>`：普通 splice 不必为每新建一个
+        // PropertyDescriptor 快照（test262 墙钟上这是主要开销）。
+        if self.is_dense(length) {
+            return self
+                .slots
+                .splice(start..end, insert_items.iter().cloned())
+                .collect();
+        }
+        let mut slots = self.present(length);
+        let removed: Vec<Value> = slots[start..end]
+            .iter()
+            .filter_map(|slot| slot.as_ref().map(|desc| desc.value.clone()))
+            .collect();
+        let inserted: Vec<Option<PropertyDescriptor>> = insert_items
+            .iter()
+            .cloned()
+            .map(|value| Some(PropertyDescriptor::data_descriptor(value)))
+            .collect();
+        slots.splice(start..end, inserted);
+        self.rebuild(slots);
+        removed
+    }
+
+    fn freeze_all(&mut self) {
+        for desc in self.entries.values_mut() {
+            desc.configurable = false;
+            if desc.is_data_descriptor() {
+                desc.writable = false;
+            }
+        }
+        for index in 0..self.slots.len() {
+            if self.holes.contains(&index) || self.entries.contains_key(&(index as u32)) {
+                continue;
+            }
+            self.entries.insert(
+                index as u32,
+                PropertyDescriptor {
+                    value: self.slots[index].clone(),
+                    writable: false,
+                    enumerable: true,
+                    configurable: false,
+                    getter: None,
+                    setter: None,
+                },
+            );
+        }
+    }
+
+    fn seal_all(&mut self) {
+        for desc in self.entries.values_mut() {
+            desc.configurable = false;
+        }
+        for index in 0..self.slots.len() {
+            if self.holes.contains(&index) || self.entries.contains_key(&(index as u32)) {
+                continue;
+            }
+            self.entries.insert(
+                index as u32,
+                PropertyDescriptor {
+                    value: self.slots[index].clone(),
+                    writable: true,
+                    enumerable: true,
+                    configurable: false,
+                    getter: None,
+                    setter: None,
+                },
+            );
+        }
+    }
+}
 
 // ─────────────────────────────────────────────────────────
 // JSObject trait
@@ -992,26 +1337,13 @@ impl Default for OrdinaryObject {
 #[derive(Debug, Clone)]
 pub struct ArrayObject {
     header: ObjectHeader,
-    /// Slots `0..elements.len()` (sparse: see `holes`).
-    elements: Vec<Value>,
-    /// `length` — **decoupled from `elements.len()`**.
-    ///
-    /// Invariant: `elements.len() <= length`, and every index in
-    /// `elements.len()..length` is a hole (absent, `in` false, not in
-    /// `Object.keys`). That is what lets `new Array(3)` / `a.length = 1e9` be a
-    /// single number instead of a billion `undefined` slots: before this field
-    /// existed, `elements.len()` doubled as `length`, so a tail hole could not
-    /// be represented at all and `new Array(3)` produced three *elements*.
+    /// 所有索引属性的唯一所有者：稠密槽、洞、非默认描述符、accessor、稀疏尾。
+    elements: IndexedElements,
+    /// `length` 与 `elements.slot_len()` 解耦；尾部洞只占数字，不占槽位。
     length: usize,
-    /// Non-index own properties (`length` aside): `arr.x = 1`, methods hung
-    /// off an instance, symbol keys. Elements *with non-default descriptors or
-    /// accessors* also land here, keyed by their index string.
+    /// 只存非索引自有属性（`length` 也不在这里）。
     properties: PropertyTable,
-    /// Indices whose dense slot is not backed by a data property (accessor
-    /// definitions, deletions). Their keys come from `properties` instead.
-    holes: std::collections::BTreeSet<usize>,
-    /// Array `length` starts writable; `Object.defineProperty(arr, "length",
-    /// {writable: false})` can freeze it.
+    /// `Object.defineProperty(arr, "length", {writable: false})` 可关闭它。
     length_writable: bool,
     /// 这是 `arguments` 对象（引擎用 `ArrayObject` 承载它的 `length` + 索引）。
     ///
@@ -1038,10 +1370,9 @@ impl ArrayObject {
     /// `ArraySpeciesCreate(O, n)`. No slot is allocated for the tail.
     pub fn with_length(length: usize) -> Self {
         Self {
-            elements: Vec::new(),
+            elements: IndexedElements::new(),
             length,
             properties: PropertyTable::new(),
-            holes: std::collections::BTreeSet::new(),
             length_writable: true,
             is_arguments: false,
             // `Heap::alloc` injects `Array.prototype` from the heap's realm.
@@ -1051,95 +1382,91 @@ impl ArrayObject {
 
     /// `length` still writable, and the array not frozen — the precondition the
     /// mutating `Array.prototype` methods rely on.
-    ///
-    /// Those methods operate directly on the dense store, which bypasses the
-    /// `[[Set]]` checks that would otherwise reject an assignment to a
-    /// read-only `length`; every one of them ends with `? Set(O, "length", …,
-    /// true)`, so it has to be validated explicitly.
     pub fn length_is_writable(&self) -> bool {
         self.length_writable && !self.header.is_frozen()
     }
 
+    fn check_renumber_len(&self) -> Result<(), RuntimeError> {
+        if self.length > MAX_RENUMBER_LEN {
+            return Err(RuntimeError::RangeError(
+                "Array is too large to renumber".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn with_capacity(cap: usize) -> Self {
-        let mut array = Self::with_length(0);
-        array.elements.reserve(cap);
-        array
+        Self {
+            elements: IndexedElements::with_capacity(cap),
+            ..Self::with_length(0)
+        }
     }
 
     pub fn from_vec(vec: Vec<Value>) -> Self {
         let length = vec.len();
-        let mut array = Self::with_length(length);
-        array.elements = vec;
-        array
+        Self {
+            elements: IndexedElements::from_vec(vec),
+            ..Self::with_length(length)
+        }
     }
 
     /// Build from per-index slots: `None` is a hole. Used by `slice` / `concat`
     /// / `map`, which must keep the receiver's holes instead of filling them
     /// with `undefined`.
     pub fn from_slots(slots: Vec<Option<Value>>) -> Self {
-        let mut array = Self::with_length(slots.len());
-        for (i, slot) in slots.into_iter().enumerate() {
-            match slot {
-                Some(value) => array.elements.push(value),
-                None => {
-                    array.elements.push(Value::Undefined);
-                    array.holes.insert(i);
-                }
+        let length = slots.len();
+        Self {
+            elements: IndexedElements::from_slots(slots),
+            ..Self::with_length(length)
+        }
+    }
+
+    /// `[[Set]]` on an index. Every builtin mutator and the VM's generic path
+    /// ends up here, so descriptor writability and the non-writable `length`
+    /// guard have exactly one owner.
+    pub fn set_element(&mut self, index: usize, value: Value) -> Result<(), RuntimeError> {
+        if self.header.is_frozen() {
+            return Err(RuntimeError::TypeError(
+                "Cannot set property on frozen array".to_string(),
+            ));
+        }
+        if let Some(desc) = self.elements.entry(index) {
+            if desc.is_accessor_descriptor() {
+                return Err(RuntimeError::TypeError(
+                    "Cannot assign to accessor property".to_string(),
+                ));
             }
-        }
-        array
-    }
-
-    /// `elements.len()..length` are holes; `holes` describes the ones below.
-    fn tail_holes(&self) -> usize {
-        self.length.saturating_sub(self.elements.len())
-    }
-
-    /// Turn the tail holes into real (marked) slots.
-    ///
-    /// Only the operations that *renumber* every index need it (`shift`,
-    /// `unshift`, `splice`, `reverse`, `sort`): they move slots around, and the
-    /// tail would otherwise have to be special-cased at every step. They are
-    /// already O(length) per spec, so materialising costs nothing extra.
-    fn materialize_tail(&mut self) {
-        let old = self.elements.len();
-        if old < self.length {
-            self.elements.resize(self.length, Value::Undefined);
-            for i in old..self.length {
-                self.holes.insert(i);
+            if !desc.writable {
+                return Err(RuntimeError::TypeError(
+                    "Cannot assign to read-only property".to_string(),
+                ));
             }
+            self.elements.set_entry_value(index, value);
+            return Ok(());
         }
+        // Adding an element at or above `length` is `DefineOwnProperty`, which
+        // refuses it while `length` itself is read-only.
+        if index >= self.length && !self.length_writable {
+            return Err(RuntimeError::TypeError(
+                "Cannot add element to an array with a non-writable length".to_string(),
+            ));
+        }
+        self.elements.set_data(index, value);
+        self.length = self.length.max(index + 1);
+        Ok(())
     }
 
-    /// Make room for index `new_len - 1`, marking the gap as holes.
-    ///
-    /// `var a = []; a[2] = 1` must leave `0 in a` false — the slots before the
-    /// written index are holes, not `undefined` elements.
-    fn grow_dense_to(&mut self, new_len: usize) {
-        let old = self.elements.len();
-        if new_len <= old {
-            return;
+    /// `push` 在末尾创建元素并写回 `length`；两个动作都要过完整性检查。
+    pub fn push(&mut self, value: Value) -> Result<(), RuntimeError> {
+        if !self.length_is_writable() {
+            return Err(RuntimeError::TypeError(
+                "Cannot assign to read-only property 'length'".to_string(),
+            ));
         }
-        self.elements.resize(new_len, Value::Undefined);
-        for i in old..new_len {
-            self.holes.insert(i);
-        }
-    }
-
-    pub fn push(&mut self, value: Value) {
         let index = self.length;
-        self.length += 1;
-        if index < self.elements.len() {
-            // Cannot happen (`elements.len() <= length`), but stay total.
-            self.elements[index] = value;
-            self.holes.remove(&index);
-        } else if index == self.elements.len() {
-            self.elements.push(value);
-        } else {
-            // Sparse tail: the index has no slot, so it lives in the table.
-            self.properties
-                .insert(Self::index_key(index), PropertyDescriptor::data_descriptor(value));
-        }
+        self.set_element(index, value)?;
+        self.length = index + 1;
+        Ok(())
     }
 
     pub fn len(&self) -> usize {
@@ -1147,30 +1474,20 @@ impl ArrayObject {
     }
 
     pub fn get(&self, index: usize) -> Option<&Value> {
-        if index >= self.elements.len() || self.holes.contains(&index) {
-            return None;
-        }
         self.elements.get(index)
     }
 
     pub fn get_mut(&mut self, index: usize) -> Option<&mut Value> {
-        if index >= self.elements.len() || self.holes.contains(&index) {
+        if self.elements.entry(index).is_some() || self.elements.holes.contains(&index) {
             return None;
         }
-        self.elements.get_mut(index)
+        self.elements.slots.get_mut(index)
     }
 
-    /// The dense elements when **every** index is a plain data property.
-    ///
-    /// `None` as soon as there is a hole or an accessor element (`holes` covers
-    /// both: an accessor definition turns its dense slot into a hole, see
-    /// `define_property`) or the tail is sparse. Read families use this to skip
-    /// the per-element `[[Get]]` walk — without it `join` / `slice` / `concat` /
-    /// spread on a plain array cost two property lookups per element (measured
-    /// 2× slower on a 20k-element loop).
+    /// 只有每个下标都是默认数据属性、且没有尾部洞时给出的连续读快路径。
     pub fn dense_elements(&self) -> Option<&[Value]> {
-        if self.holes.is_empty() && self.elements.len() == self.length {
-            Some(&self.elements)
+        if self.elements.is_dense(self.length) {
+            Some(self.elements.dense_slice())
         } else {
             None
         }
@@ -1181,77 +1498,66 @@ impl ArrayObject {
         self.join(",")
     }
 
-    /// Mark a dense slot as a hole: it contributes no element (no own key,
-    /// `in` reports false), while `length` is unchanged.
-    ///
-    /// `Array.prototype.map` needs this: holes are skipped by the callback but
-    /// the result keeps the receiver's length.
-    pub fn mark_hole(&mut self, index: usize) {
-        if index < self.elements.len() {
-            self.elements[index] = Value::Undefined;
-            self.holes.insert(index);
-        }
-        self.properties.remove(&Self::index_key(index));
-    }
-
-    /// Drop every index-keyed entry from the property table (after a dense
-    /// mutation that renumbers elements, e.g. `shift`/`splice`/`sort`).
-    ///
-    /// Attributes of plain data elements are not observable through these
-    /// operations' fast paths, so the descriptors are simply discarded.
-    fn drop_index_property_entries(&mut self) {
-        self.holes.clear();
-        let index_keys: Vec<PropertyKey> = self
-            .properties
-            .keys()
-            .into_iter()
-            .filter(|k| k.array_index().is_some())
-            .collect();
-        for key in index_keys {
-            self.properties.remove(&key);
-        }
-    }
-
-    pub fn pop(&mut self) -> Value {
-        if self.length == 0 {
-            return Value::Undefined;
-        }
-        let index = self.length - 1;
-        self.length = index;
-        if index < self.elements.len() {
-            let value = self.elements.pop().unwrap_or(Value::Undefined);
-            let was_hole = self.holes.remove(&index) || self.properties.remove(&Self::index_key(index)).is_some();
-            return if was_hole { Value::Undefined } else { value };
-        }
-        // Sparse tail: the value (if any) sits in the property table.
-        self.properties
-            .remove(&Self::index_key(index))
-            .map(|desc| desc.value)
+    fn read_index_value(&self, index: usize) -> Value {
+        self.elements
+            .get(index)
+            .cloned()
+            .or_else(|| {
+                self.elements
+                    .entry(index)
+                    .map(|desc| desc.value.clone())
+            })
             .unwrap_or(Value::Undefined)
     }
 
-    pub fn shift(&mut self) -> Value {
-        if self.length == 0 {
-            return Value::Undefined;
-        }
-        let first = self
-            .get(0)
-            .cloned()
-            .or_else(|| self.properties.remove(&Self::index_key(0)).map(|d| d.value))
-            .unwrap_or(Value::Undefined);
-        self.materialize_tail();
-        self.elements.remove(0);
-        self.length -= 1;
-        self.drop_index_property_entries();
-        first
+    /// Mark a dense slot as a hole: it contributes no element (no own key,
+    /// `in` reports false), while `length` is unchanged.
+    pub fn mark_hole(&mut self, index: usize) {
+        self.elements.set_hole(index);
     }
 
-    pub fn unshift(&mut self, value: Value) -> f64 {
-        self.materialize_tail();
-        self.elements.insert(0, value);
+    /// `Array.prototype.pop` 以 `Set(O, "length", len-1, true)` 收尾。
+    pub fn pop(&mut self) -> Result<Value, RuntimeError> {
+        if !self.length_is_writable() {
+            return Err(RuntimeError::TypeError(
+                "Cannot assign to read-only property 'length'".to_string(),
+            ));
+        }
+        if self.length == 0 {
+            return Ok(Value::Undefined);
+        }
+        let index = self.length - 1;
+        let value = self.read_index_value(index);
+        self.elements.truncate(index);
+        self.length = index;
+        Ok(value)
+    }
+
+    pub fn shift(&mut self) -> Result<Value, RuntimeError> {
+        self.check_renumber_len()?;
+        if !self.length_is_writable() {
+            return Err(RuntimeError::TypeError(
+                "Cannot assign to read-only property 'length'".to_string(),
+            ));
+        }
+        if self.length == 0 {
+            return Ok(Value::Undefined);
+        }
+        let first = self.elements.shift(self.length);
+        self.length -= 1;
+        Ok(first)
+    }
+
+    pub fn unshift(&mut self, value: Value) -> Result<f64, RuntimeError> {
+        self.check_renumber_len()?;
+        if !self.length_is_writable() {
+            return Err(RuntimeError::TypeError(
+                "Cannot assign to read-only property 'length'".to_string(),
+            ));
+        }
+        self.elements.unshift(value, self.length);
         self.length += 1;
-        self.drop_index_property_entries();
-        self.length as f64
+        Ok(self.length as f64)
     }
 
     pub fn index_of(&self, needle: &Value, from_index: usize) -> isize {
@@ -1266,24 +1572,38 @@ impl ArrayObject {
     pub fn includes(&self, needle: &Value) -> bool {
         // Holes read as `undefined` (ES 23.1.3.13 has no `HasProperty` step).
         (0..self.length).any(|i| {
-            let value = self.get(i).cloned().unwrap_or(Value::Undefined);
+            let value = self.read_index_value(i);
             value.strict_eq(needle)
                 || matches!((&value, needle), (Value::Number(a), Value::Number(b)) if a.is_nan() && b.is_nan())
         })
     }
 
-    /// In-place `Array.prototype.reverse`.
-    pub fn reverse(&mut self) {
-        self.materialize_tail();
-        self.elements.reverse();
-        self.drop_index_property_entries();
+    /// In-place `Array.prototype.reverse`：`Get`/`Set` 逐对进行，冻结元素若
+    /// 值真的变化必须抛错；单元素冻结数组是无害的 no-op。
+    pub fn reverse(&mut self) -> Result<(), RuntimeError> {
+        self.check_renumber_len()?;
+        if self.elements.is_dense(self.length) && !self.header.is_frozen() {
+            self.elements.slots.reverse();
+            return Ok(());
+        }
+        let len = self.length;
+        for i in 0..len / 2 {
+            let j = len - 1 - i;
+            let left = self.read_index_value(i);
+            let right = self.read_index_value(j);
+            self.set_element(i, right)?;
+            self.set_element(j, left)?;
+        }
+        Ok(())
     }
 
     /// Replace all elements (used by `Array.prototype.sort`).
-    pub fn replace_elements(&mut self, elements: Vec<Value>) {
-        self.length = elements.len();
-        self.elements = elements;
-        self.drop_index_property_entries();
+    pub fn replace_elements(&mut self, elements: Vec<Value>) -> Result<(), RuntimeError> {
+        debug_assert_eq!(elements.len(), self.length);
+        for (index, value) in elements.into_iter().enumerate() {
+            self.set_element(index, value)?;
+        }
+        Ok(())
     }
 
     /// `Array.prototype.join`: `null` and `undefined` (and holes) contribute the
@@ -1294,11 +1614,7 @@ impl ArrayObject {
             other => other.to_js_string(),
         };
         if let Some(dense) = self.dense_elements() {
-            return dense
-                .iter()
-                .map(render)
-                .collect::<Vec<_>>()
-                .join(separator);
+            return dense.iter().map(render).collect::<Vec<_>>().join(separator);
         }
         let mut out = String::new();
         for i in 0..self.length {
@@ -1319,13 +1635,7 @@ impl ArrayObject {
         if end <= start {
             return Self::new();
         }
-        let slots = (start..end)
-            .map(|i| {
-                self.get(i)
-                    .cloned()
-                    .or_else(|| self.properties.get(&Self::index_key(i)).map(|d| d.value.clone()))
-            })
-            .collect();
+        let slots = (start..end).map(|i| self.get(i).cloned()).collect();
         Self::from_slots(slots)
     }
 
@@ -1337,89 +1647,64 @@ impl ArrayObject {
         Self::from_slots(slots)
     }
 
+    /// `Array.prototype.splice`：先过 `length` 完整性检查，再由
+    /// `IndexedElements` 统一搬运描述符，不再静默丢弃非默认属性。
     pub fn splice(
         &mut self,
         start: usize,
         delete_count: usize,
         insert_items: &[Value],
-    ) -> Vec<Value> {
-        self.materialize_tail();
-        let end = (start + delete_count).min(self.elements.len());
-        let removed: Vec<Value> = self.elements.drain(start..end).collect();
-        let mut pos = start;
-        for item in insert_items {
-            self.elements.insert(pos, item.clone());
-            pos += 1;
+    ) -> Result<Vec<Value>, RuntimeError> {
+        self.check_renumber_len()?;
+        if !self.length_is_writable() {
+            return Err(RuntimeError::TypeError(
+                "Cannot assign to read-only property 'length'".to_string(),
+            ));
         }
-        self.length = self.elements.len();
-        self.drop_index_property_entries();
-        removed
+        let start = start.min(self.length);
+        let end = start.saturating_add(delete_count).min(self.length);
+        // `splice` deletes the removed indices; sealed arrays make them
+        // non-configurable even though their values stay writable.
+        if (start..end).any(|index| {
+            self.elements
+                .entry(index)
+                .is_some_and(|desc| !desc.configurable)
+        }) {
+            return Err(RuntimeError::TypeError(
+                "Cannot delete non-configurable array element".to_string(),
+            ));
+        }
+        let removed = self
+            .elements
+            .splice(start, end - start, insert_items, self.length);
+        self.length = self.length - (end - start) + insert_items.len();
+        Ok(removed)
     }
 
     pub fn is_empty(&self) -> bool {
         self.length == 0
     }
 
-    /// 密集元素的键。`Index` 而不是 `Str`：索引键不再需要 `Rc<String>` 分配，
-    /// 也不需要在每次访问时重新解析字符串（判定统一走 `PropertyKey::array_index`）。
-    fn index_key(index: usize) -> PropertyKey {
-        PropertyKey::from_index(index as u32)
-    }
-
     /// ES 10.4.2.4 `ArraySetLength`: change `length`, deleting elements from the
     /// top down on the way down.
-    ///
-    /// Growing only moves the number — the new range is holes by definition, so
-    /// `new Array(1e9)` costs nothing.
-    ///
-    /// The first index that refuses deletion (`[[Configurable]] === false`, or
-    /// a frozen/sealed array) stops the walk: the length is clamped to just
-    /// above that index, the rest of the descriptor still takes effect, and
-    /// the request reports *failure* — the caller turns that into a TypeError.
-    /// Returns `false` exactly in that case.
     pub fn resize_length(&mut self, new_len: usize) -> bool {
         let old_len = self.length;
         if new_len >= old_len {
             self.length = new_len;
             return true;
         }
-        // Only *existing, non-configurable* indices can block the shrink; the
-        // tail holes between `elements.len()` and `length` are not elements and
-        // must not make the walk O(length) (`a.length = 2**32 - 1` followed by
-        // `a.length = 0` used to be four billion iterations).
+        // Only non-configurable *existing* indices can block the shrink; tail
+        // holes are not elements and must not make the walk O(length).
         let mut blocker: Option<usize> = None;
-        for key in self.properties.keys() {
-            let Some(index) = key.array_index() else {
-                continue;
-            };
+        for (&index, desc) in &self.elements.entries {
             let index = index as usize;
-            if index >= new_len
-                && self
-                    .properties
-                    .get(&key)
-                    .is_some_and(|desc| !desc.configurable)
-            {
+            if index >= new_len && !desc.configurable {
                 blocker = Some(blocker.map_or(index, |b| b.max(index)));
             }
         }
-        let clamped = match blocker {
-            Some(index) => index + 1,
-            None => new_len,
-        };
-        if self.elements.len() > clamped {
-            self.elements.truncate(clamped);
-        }
+        let clamped = blocker.map_or(new_len, |index| index + 1);
+        self.elements.truncate(clamped);
         self.length = clamped;
-        self.holes.retain(|&i| i < clamped);
-        let stale: Vec<PropertyKey> = self
-            .properties
-            .keys()
-            .into_iter()
-            .filter(|k| k.array_index().is_some_and(|i| (i as usize) >= clamped))
-            .collect();
-        for key in stale {
-            self.properties.remove(&key);
-        }
         clamped == new_len
     }
 }
@@ -1445,15 +1730,11 @@ impl JSObject for ArrayObject {
         }
         // 索引键（`Index` 或规范形式的字符串键）—— 判定只有 `array_index()` 一处。
         if let Some(index) = key.array_index() {
-            // An index key with a stored override (non-default attributes or
-            // an accessor) is reported from the property table.
-            if let Some(desc) = self.properties.get(key) {
+            // 非默认描述符与 accessor 由 `IndexedElements` 独家持有。
+            if let Some(desc) = self.elements.entry(index as usize) {
                 return Some(desc.clone());
             }
-            // A hole (deleted slot, or an index past the dense store but below
-            // `length`) is *absent*, so it must not shadow an inherited
-            // property: after `delete arr[1]`, `arr[1]` still sees
-            // `Array.prototype[1]` (and `has_property`/`own_keys` agree).
+            // 洞必须“不存在”，不能遮蔽原型属性。
             return self
                 .get(index as usize)
                 .map(|v| PropertyDescriptor::data_descriptor(v.clone()));
@@ -1488,45 +1769,11 @@ impl JSObject for ArrayObject {
     }
 
         if let Some(index) = key.array_index() {
-            let idx = index as usize;
-            // An existing table entry (index override): update through the
-            // descriptor, keeping the dense slot in sync.
-            if let Some(desc) = self.properties.get_mut(&key) {
-                if desc.is_accessor_descriptor() {
-                    return Err(PropertyError::type_error("Cannot assign to accessor property"));
-                }
-                if !desc.writable {
-                    return Err(PropertyError::type_error("Cannot assign to read-only property"));
-                }
-                desc.value = value.clone();
-                if let Some(slot) = self.elements.get_mut(idx) {
-                    *slot = value;
-                }
-                return Ok(true);
-            }
-            // An assignment that would *add* an element goes through
-            // `[[DefineOwnProperty]]` (ES 10.4.2.1 step 4.b), which
-            // refuses it while `length` is read-only — the same guard
-            // as in `define_property`.
-            if idx >= self.length && !self.length_writable {
-                return Err(PropertyError::type_error("Cannot add element to an array with a non-writable length"));
-            }
-            if idx >= MAX_DENSE_ELEMENTS {
-                // Sparse write: the index gets a table entry and only `length`
-                // moves. `arr[2**32 - 2] = x` used to abort the process on a
-                // 96 GB allocation.
-                self.properties
-                    .insert(key, PropertyDescriptor::data_descriptor(value));
-                self.length = self.length.max(idx + 1);
-                return Ok(true);
-            }
-            self.grow_dense_to(idx + 1);
-            // Assigning to a hole gives the index a value again, so it
-            // stops being absent (`delete arguments[0]` followed by
-            // `arguments[0] = x` must be observable).
-            self.holes.remove(&idx);
-            self.elements[idx] = value;
-            self.length = self.length.max(idx + 1);
+            self.set_element(index as usize, value).map_err(|err| match err {
+                RuntimeError::RangeError(msg) => PropertyError::range_error(msg),
+                RuntimeError::TypeError(msg) => PropertyError::type_error(msg),
+                other => PropertyError::type_error(other.to_string()),
+            })?;
             return Ok(true);
         }
 
@@ -1623,42 +1870,15 @@ impl JSObject for ArrayObject {
                 None if !self.header.is_extensible() => {
                     return Err(PropertyError::type_error("Cannot add property to non-extensible array"));
                 }
-                // ES 10.4.2.1: an index at or above the length can only
-                // be *added* while the length itself is writable — a
-                // read-only `length` makes the array behave as if it
-                // were non-extensible for new indices.
+                // ES 10.4.2.1: an index at or above `length` can only be
+                // added while `length` itself is writable.
                 None if idx >= self.length && !self.length_writable => {
                     return Err(PropertyError::type_error("Cannot add element to an array with a non-writable length"));
                 }
                 None => {}
             }
-            if idx >= MAX_DENSE_ELEMENTS {
-                // Sparse index: no slot is allocated, the descriptor lives in
-                // the table and only `length` grows.
-                self.properties.insert(key, desc);
-                self.length = self.length.max(idx + 1);
-                return Ok(true);
-            }
-            if desc.is_accessor_descriptor() {
-                // Accessors live in the property table; the dense slot
-                // is turned into a hole so reads find the accessor.
-                self.grow_dense_to(idx + 1);
-                self.elements[idx] = Value::Undefined;
-                self.holes.insert(idx);
-                self.properties.insert(key, desc);
-                self.length = self.length.max(idx + 1);
-                return Ok(true);
-            }
-            self.grow_dense_to(idx + 1);
-            self.elements[idx] = desc.value.clone();
+            self.elements.define(idx, desc);
             self.length = self.length.max(idx + 1);
-            if desc.writable && desc.enumerable && desc.configurable {
-                // Default data descriptor: no override needed.
-                self.properties.remove(&key);
-                self.holes.remove(&idx);
-            } else {
-                self.properties.insert(key, desc);
-            }
             return Ok(true);
         }
 
@@ -1684,24 +1904,15 @@ impl JSObject for ArrayObject {
         }
         if let Some(index) = key.array_index() {
             let idx = index as usize;
-            if let Some(desc) = self.properties.get(key) {
-                if !desc.configurable {
-                    return false;
-                }
+            if self
+                .elements
+                .entry(idx)
+                .is_some_and(|desc| !desc.configurable)
+            {
+                return false;
             }
-            if idx < self.elements.len() {
-                // Deleting an element leaves a hole; the length is unchanged.
-                // 注意 `properties` 里的条目必须一起删：accessor 形式的索引就存在
-                // 那里，而它的 `elements` 槽位同时也是 hole —— 只 early-return
-                // 会留下一个删不掉的 getter。
-                self.properties.remove(key);
-                self.elements[idx] = Value::Undefined;
-                self.holes.insert(idx);
-                return true;
-            }
-            // 尾部 / 稀疏索引：只可能以非默认描述符的形式存在 —— 不存在也算删除
-            // 成功（ES 10.1.9.2 步骤 2）。
-            self.properties.remove(key);
+            // 删除元素只留下洞，`length` 不变；描述符随索引一起消失。
+            self.elements.delete(idx);
             return true;
         }
         if let Some(desc) = self.properties.get(key) {
@@ -1718,10 +1929,7 @@ impl JSObject for ArrayObject {
             return true;
         }
         if let Some(index) = key.array_index() {
-            if self.properties.contains_key(key) {
-                return true;
-            }
-            return self.get(index as usize).is_some();
+            return self.elements.has(index as usize);
         }
         self.properties.contains_key(key)
     }
@@ -1734,22 +1942,18 @@ impl JSObject for ArrayObject {
         // (sparse tail indices, accessor indices, non-default descriptors) — and
         // have to be merged *before* the string part, otherwise a sparse
         // `arr[1e9] = x` would report its index after the string keys.
-        let mut index_keys: Vec<PropertyKey> = (0..self.elements.len())
-            // Holes (deleted/accessor slots) have no data element; slots with
-            // a table override are reported through the table instead.
-            .filter(|i| !self.holes.contains(i))
-            .map(Self::index_key)
+        let mut index_keys: Vec<PropertyKey> = self
+            .elements
+            .index_keys()
+            .into_iter()
+            .map(PropertyKey::from_index)
             .collect();
-        let mut rest: Vec<PropertyKey> = Vec::new();
-        for key in self.properties.keys() {
-            if key.array_index().is_some() {
-                index_keys.push(key);
-            } else {
-                rest.push(key);
-            }
-        }
-        index_keys.sort_by_key(|key| key.array_index().unwrap_or(u32::MAX));
-        index_keys.dedup();
+        let rest: Vec<PropertyKey> = self
+            .properties
+            .keys()
+            .into_iter()
+            .filter(|key| key.array_index().is_none())
+            .collect();
         index_keys.push(PropertyKey::well_known("length").expect("well-known name"));
         index_keys.extend(rest);
         index_keys
@@ -1778,29 +1982,13 @@ impl JSObject for ArrayObject {
 
     fn freeze(&mut self) {
         self.header.freeze();
-        for key in self.properties.keys() {
-            if let Some(desc) = self.properties.get_mut(&key) {
-                desc.configurable = false;
-                if desc.is_data_descriptor() {
-                    desc.writable = false;
-                }
+        for desc in self.properties.values.values_mut() {
+            desc.configurable = false;
+            if desc.is_data_descriptor() {
+                desc.writable = false;
             }
         }
-        // Frozen data elements: the dense slots get `writable: false`.
-        for i in 0..self.elements.len() {
-            if self.holes.contains(&i) || self.properties.contains_key(&Self::index_key(i)) {
-                continue;
-            }
-            let desc = PropertyDescriptor {
-                value: self.elements[i].clone(),
-                writable: false,
-                enumerable: true,
-                configurable: false,
-                getter: None,
-                setter: None,
-            };
-            self.properties.insert(Self::index_key(i), desc);
-        }
+        self.elements.freeze_all();
         self.length_writable = false;
     }
 
@@ -1810,28 +1998,11 @@ impl JSObject for ArrayObject {
 
     fn seal(&mut self) {
         self.header.seal();
-        for key in self.properties.keys() {
-            if let Some(desc) = self.properties.get_mut(&key) {
-                desc.configurable = false;
-            }
+        for desc in self.properties.values.values_mut() {
+            desc.configurable = false;
         }
-        // Sealing covers the dense elements as well: they stay *writable* but
-        // become non-configurable, which is exactly what makes them undeletable
-        // and stops `length` from shrinking past them.
-        for i in 0..self.elements.len() {
-            if self.holes.contains(&i) || self.properties.contains_key(&Self::index_key(i)) {
-                continue;
-            }
-            let desc = PropertyDescriptor {
-                value: self.elements[i].clone(),
-                writable: true,
-                enumerable: true,
-                configurable: false,
-                getter: None,
-                setter: None,
-            };
-            self.properties.insert(Self::index_key(i), desc);
-        }
+        // 密封覆盖索引元素：仍可写，但不可删除，且 `length` 不能越过它们收缩。
+        self.elements.seal_all();
     }
 
     fn type_of(&self) -> &'static str {
@@ -4255,6 +4426,18 @@ impl Trace for OrdinaryObject {
         self.attrs.trace(out);
         if let Some(dict) = &self.dict {
             dict.trace(out);
+        }
+    }
+}
+
+impl Trace for IndexedElements {
+    fn trace(&self, out: &mut Worklist) {
+        for value in &self.slots {
+            value.trace(out);
+        }
+        // 非默认描述符与 accessor 现在也归索引存储所有，必须一并入根。
+        for desc in self.entries.values() {
+            desc.trace(out);
         }
     }
 }

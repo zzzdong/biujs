@@ -483,8 +483,7 @@ impl VM {
             },
         );
         let bound = Value::Object(self.heap.alloc(Object::NativeFunction(
-            crate::vm::object::NativeFunctionObject::new(&format!("{BOUND_PREFIX}{id}"))
-                .with_entry(crate::vm::native::NativeEntry::State(
+            crate::vm::object::NativeFunctionObject::new(&format!("{BOUND_PREFIX}{id}"), crate::vm::native::NativeEntry::State(
                     crate::vm::native::NativeState::Bound(id),
                 )),
         )));
@@ -554,10 +553,11 @@ impl VM {
         }
         let length_key = PropertyKey::well_known("length").expect("well-known name");
         let len_value = self.get_member(obj, &length_key, module)?;
-        // `ToLength`：负数取 0，`NaN` 取 0。上限沿用与数组元素一致的硬报错，
-        // 免得 `apply(null, {length: 2**32})` 把进程拖进无界分配。
+        // `ToLength`：负数取 0，`NaN` 取 0。这里是参数列表的独立内存护栏，
+        // 不是数组元素的存储策略（后者已改走稀疏模式）。
+        const CREATE_LIST_MAX: i64 = 1 << 20;
         let len = crate::builtins::to_integer_or_infinity(Some(&len_value)).max(0);
-        if len > crate::vm::object::MAX_DENSE_ELEMENTS as i64 {
+        if len > CREATE_LIST_MAX {
             return Err(RuntimeError::RangeError(format!(
                 "CreateListFromArrayLike: length {len} is out of the supported range"
             )));
@@ -2918,7 +2918,7 @@ impl VM {
                             .get(index.max(0) as usize)
                             .cloned()
                             .unwrap_or(Value::Undefined);
-                        arr.push(val);
+                        arr.push(val)?;
                     }
                 }
                 arr.set_prototype(Some(self.builtins.array_prototype));
@@ -3103,7 +3103,7 @@ impl VM {
                             ));
                         };
                         for item in items {
-                            arr.push(item);
+                            arr.push(item)?;
                         }
                         Ok(())
                     }
@@ -3130,7 +3130,7 @@ impl VM {
                     Value::Object(obj_ref) => {
                         let mut obj = obj_ref.borrow_mut();
                         if let Some(arr) = obj.as_array_mut() {
-                            arr.push(elem);
+                            arr.push(elem)?;
                             Ok(())
                         } else {
                             Err(RuntimeError::TypeError(
@@ -3252,7 +3252,7 @@ impl VM {
                     } else {
                         Value::Undefined
                     };
-                    arr.push(val);
+                    arr.push(val)?;
                 }
                 // 类名由 `ArrayObject::is_arguments` 决定（`[object Arguments]`，
                 // 且 `Array.isArray(arguments)` 是 false），不需要额外的属性。

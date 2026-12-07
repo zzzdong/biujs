@@ -98,9 +98,7 @@ fn register_species_accessor(array_fn: &Value, heap: &mut Heap) {
         return;
     };
     let getter = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(ARRAY_SPECIES_NATIVE).with_entry(
-            crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),
-        ),
+        crate::vm::object::NativeFunctionObject::new(ARRAY_SPECIES_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species),),
     )));
     let desc = crate::vm::property::PropertyDescriptor {
         value: Value::Undefined,
@@ -144,7 +142,7 @@ pub fn array_constructor(heap: &mut Heap, args: &[Value]) -> Result<Value, Runti
     }
     let mut arr = ArrayObject::new();
     for arg in args {
-        arr.push(arg.clone());
+        arr.push(arg.clone())?;
     }
     Ok(Value::Object(heap.alloc(Object::Array(arr))))
 }
@@ -534,7 +532,7 @@ pub fn array_push(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Value,
         if let Some(array_obj) = obj_ref.borrow_mut().as_array_mut() {
             set_length_throwing(array_obj)?;
             for arg in args {
-                array_obj.push(arg.clone());
+                array_obj.push(arg.clone())?;
             }
             return Ok(Value::Number(array_obj.len() as f64));
         }
@@ -560,7 +558,7 @@ pub fn array_pop(heap: &mut Heap, obj: &Value) -> Result<Value, RuntimeError> {
             // Step 3 performs `Set(O, "length", 0, true)` even for an empty
             // array, so a non-writable length aborts before anything changes.
             set_length_throwing(array_obj)?;
-            return Ok(array_obj.pop());
+            return array_obj.pop();
         }
     }
     to_object(heap, obj)?;
@@ -583,7 +581,7 @@ pub fn array_shift(heap: &mut Heap, obj: &Value) -> Result<Value, RuntimeError> 
     if let Value::Object(obj_ref) = obj {
         if let Some(array_obj) = obj_ref.borrow_mut().as_array_mut() {
             set_length_throwing(array_obj)?;
-            return Ok(array_obj.shift());
+            return array_obj.shift();
         }
     }
     to_object(heap, obj)?;
@@ -605,7 +603,7 @@ pub fn array_unshift(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Val
         if let Some(array_obj) = obj_ref.borrow_mut().as_array_mut() {
             set_length_throwing(array_obj)?;
             for arg in args.iter().rev() {
-                array_obj.unshift(arg.clone());
+                array_obj.unshift(arg.clone())?;
             }
             return Ok(Value::Number(array_obj.len() as f64));
         }
@@ -637,7 +635,7 @@ pub fn array_reverse(heap: &mut Heap, obj: &Value) -> Result<Value, RuntimeError
     if let Value::Object(obj_ref) = obj {
         let mut borrowed = obj_ref.borrow_mut();
         if let Some(array_obj) = borrowed.as_array_mut() {
-            array_obj.reverse();
+            array_obj.reverse()?;
             return Ok(obj.clone());
         }
     }
@@ -925,9 +923,9 @@ pub fn array_slice(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Value
     for k in 0..count {
         let index = start + k;
         if generic_has(heap, obj, index) {
-            result.push(generic_get(heap, obj, index));
+            result.push(generic_get(heap, obj, index))?;
         } else {
-            result.push(Value::Undefined);
+            result.push(Value::Undefined)?;
             result.mark_hole(k as usize);
         }
     }
@@ -997,10 +995,10 @@ pub fn array_concat(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Valu
                 return Err(RuntimeError::RangeError("Invalid array length".to_string()));
             }
             for k in 0..len {
-                result.push(generic_get(heap, item, k));
+                result.push(generic_get(heap, item, k))?;
             }
         } else {
-            result.push(item.clone());
+            result.push(item.clone())?;
         }
         Ok(())
     };
@@ -1048,7 +1046,7 @@ pub fn array_splice(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Valu
             } else {
                 vec![]
             };
-            let removed = array_obj.splice(start, delete_count, &insert_items);
+            let removed = array_obj.splice(start, delete_count, &insert_items)?;
             return Ok(Value::Object(heap.alloc(Object::Array(ArrayObject::from_vec(removed,)))));
         }
     }
@@ -1088,9 +1086,9 @@ pub fn array_splice(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Valu
     for k in 0..delete_count {
         let index = start + k;
         if generic_has(heap, obj, index) {
-            removed.push(generic_get(heap, obj, index));
+            removed.push(generic_get(heap, obj, index))?;
         } else {
-            removed.push(Value::Undefined);
+            removed.push(Value::Undefined)?;
             removed.mark_hole(k as usize);
         }
     }

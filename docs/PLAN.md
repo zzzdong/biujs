@@ -43,6 +43,16 @@
    护栏 timeout 0 / step 0 / memory 3，墙钟 84.8s。R5（冻结数组 splice）与
    legacy 名字分派收口留待后续 P4 批次；迭代器关闭约 60 条失败依赖 P5 的
    completion 模型，不在本批范围。
+9. **P4 第 2 批（2026-12-07）**：`ArrayObject` 改用 `IndexedElements` 作为索引属性
+   唯一所有者（dense 快路径 / 洞 / 非默认描述符 / accessor / 稀疏尾统一读写），
+   删除 `drop_index_property_entries` 与 `MAX_DENSE_ELEMENTS` 的可观察语义；
+   `set_element` 统一执行 [[Set]] 完整性检查，`splice`/`reverse`/`shift`/`unshift`
+   经过受控入口，重排不再丢描述符。R5 解除 ignore，新增冻结/密封/accessor/洞/
+   大稀疏索引断言。全量 17929/10655/414（97.74%），逐 test ID 无回退、改善 1 条，
+   护栏 timeout 0 / step 0 / memory 3；GC stress features 679 全绿。
+   已知偏差：墙钟 84.8s → 101.7s（同一机器上多次复测 95–102s，未触发护栏），
+   原因是索引属性统一后稠密快路径之外仍有描述符快照开销；后续如需要可单独做
+   性能批次，不与语义批次混在一起。NativeSpec/legacy 分派收口仍是 P4 剩余项。
 
 ## 每批验收
 

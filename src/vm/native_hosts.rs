@@ -3358,11 +3358,11 @@ impl VM {
             {
                 // `index` 之前没写过的位置是空洞（`concat` 的空位、`flat` 的跳过）。
                 while arr.len() < index {
-                    arr.push(Value::Undefined);
+                    arr.push(Value::Undefined)?;
                     let hole = arr.len() - 1;
                     arr.mark_hole(hole);
                 }
-                arr.push(value);
+                arr.push(value)?;
                 return Ok(());
             }
         }
@@ -4238,9 +4238,9 @@ impl VM {
                 arr.set_prototype(Some(self.builtins.array_prototype));
                 for entry in entries {
                     match entry {
-                        Some(v) => arr.push(v.clone()),
+                        Some(v) => arr.push(v.clone())?,
                         None => {
-                            arr.push(Value::Undefined);
+                            arr.push(Value::Undefined)?;
                             let index = arr.len() - 1;
                             arr.mark_hole(index);
                         }

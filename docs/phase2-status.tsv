@@ -47,7 +47,7 @@ language/statements/function	324	126	1
 language/statements/switch	53	54	4
 language/statements/while	25	13	0
 language/literals/string	53	20	0
-built-ins/Array	2583	459	39
+built-ins/Array	2584	459	38
 built-ins/JSON	132	29	4
 built-ins/WeakSet	77	8	0
 built-ins/Number	295	38	7

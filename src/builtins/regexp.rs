@@ -392,8 +392,7 @@ pub fn register_regexp_prototype(proto: &Gc<Object>, heap: &mut Heap) {
             "{}{}",
             super::PROTO_METHOD_PREFIX,
             "matchAll"
-        ))
-        .with_entry(crate::vm::native::VmSlot::MatchAll.entry()),
+        ), crate::vm::native::VmSlot::MatchAll.entry()),
     ))));
     let _ = proto
         .borrow_mut()
@@ -418,8 +417,7 @@ pub fn register_regexp_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     ] {
         let desc = super::method_descriptor(Value::Object(
             heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(native)
-                    .with_entry(crate::vm::native::NativeEntry::VmSpecial(op)),
+                NativeFunctionObject::new(native, crate::vm::native::NativeEntry::VmSpecial(op)),
             )),
         ));
         let _ = proto.borrow_mut().define_property(heap, key, desc);
@@ -439,11 +437,9 @@ pub fn register_regexp_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         "dotAll",
     ] {
         let getter = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(&format!("{REGEXP_GETTER_PREFIX}{name}")).with_entry(
-                crate::vm::native::NativeEntry::State(
+            NativeFunctionObject::new(&format!("{REGEXP_GETTER_PREFIX}{name}"), crate::vm::native::NativeEntry::State(
                     crate::vm::native::NativeState::RegExpGetter(name),
-                ),
-            ),
+                ),),
         )));
         let desc = PropertyDescriptor {
             value: Value::Undefined,
@@ -507,7 +503,7 @@ pub fn regexp_match(
     let mut array = ArrayObject::new();
     if flags.contains('g') {
         for m in matcher.find_iter(text.as_str()) {
-            array.push(Value::string(m.as_str()));
+            array.push(Value::string(m.as_str()))?;
         }
         return Ok(Value::Object(heap.alloc(Object::Array(array))));
     }
@@ -519,7 +515,7 @@ pub fn regexp_match(
         array.push(match captures.get(i) {
             Some(m) => Value::string(m.as_str()),
             None => Value::Undefined,
-        });
+        })?;
     }
     let _ = array.define_property(heap, PropertyKey::well_known("index").expect("well-known name"),
         PropertyDescriptor {

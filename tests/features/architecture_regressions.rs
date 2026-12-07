@@ -87,10 +87,9 @@ fn r4_join_calls_element_tostring() {
     );
 }
 
-/// R5 — 冻结数组的 splice 抛 TypeError 且数组不变（P4）。
+/// R5 — 数组变更必须走单一元素模型：冻结/密封、accessor、洞、稀疏索引都不丢语义。
 #[test]
-#[ignore = "R5: 快速变更器绕过完整性检查，P4 单一元素模型后解除"]
-fn r5_splice_on_frozen_array_throws_without_mutation() {
+fn r5_splice_honours_descriptors_and_integrity() {
     assert_eq!(
         eval_string(
             "var a = [1,2,3]; Object.freeze(a);
@@ -99,6 +98,42 @@ fn r5_splice_on_frozen_array_throws_without_mutation() {
              name + ':' + a.length + ':' + a.join(',')"
         ),
         "TypeError:3:1,2,3"
+    );
+    // 密封元素的 value 仍可写，但不可删除，所以 splice 也必须拒绝。
+    assert_eq!(
+        eval_string(
+            "var a = [1,2]; Object.seal(a);
+             var name = 'no throw';
+             try { a.splice(0,1); } catch (e) { name = e.name; }
+             name + ':' + a.length + ':' + a.join(',')"
+        ),
+        "TypeError:2:1,2"
+    );
+    // 重排搬运描述符，而不是 drop_index_property_entries：accessor 跟着下标移动。
+    assert_eq!(
+        eval_string(
+            "var hits = 0; var a = [1,2,3];
+             Object.defineProperty(a, '1', {
+               get: function(){ hits++; return 9; }, configurable: true, enumerable: true
+             });
+             var removed = a.splice(0,1);
+             var moved = a[0];
+             removed.join(',') + ':' + hits + ':' + moved"
+        ),
+        "1:1:9"
+    );
+    // 洞仍是洞，不能填成 undefined 元素。
+    assert_eq!(
+        eval_string(
+            "var a = [1,,3]; var removed = a.splice(0,1);
+             a.length + ':' + a[0] + ':' + a[1] + ':' + removed.join(',')"
+        ),
+        "2:undefined:3:1"
+    );
+    // 大下标走稀疏存储，不再触碰 MAX_DENSE_ELEMENTS 硬错误。
+    assert_eq!(
+        eval_string("var a = []; a[2000000] = 5; a.length + ':' + a[2000000]"),
+        "2000001:5"
     );
 }
 

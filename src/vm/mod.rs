@@ -681,8 +681,7 @@ impl VM {
     pub fn install_test_hosts(&mut self) {
         use crate::vm::object::NativeFunctionObject;
         let detach = Value::Object(self.heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("$262.detachArrayBuffer")
-                .with_entry(crate::vm::native::VmSlot::DetachArrayBufferHost.entry()),
+            NativeFunctionObject::new("$262.detachArrayBuffer", crate::vm::native::VmSlot::DetachArrayBufferHost.entry()),
         )));
         let mut host = crate::vm::object::OrdinaryObject::with_optional_prototype(Some(
             self.builtins.object_prototype,
@@ -2666,7 +2665,7 @@ impl VM {
                 Some(Value::Object(list)) => {
                     if let Some(arr) = list.borrow_mut().as_array_mut()
                     {
-                        arr.push(value);
+                        arr.push(value)?;
                     }
                 }
                 _ => {
@@ -3042,8 +3041,7 @@ pub(crate) fn promise_static_any(
 
     /// 同上，但把状态装进函数对象（id 不再藏在名字里）。
     fn native_state_fn(heap: &mut Heap, name: &str, state: crate::vm::native::NativeState) -> Value {
-        let obj = NativeFunctionObject::new(name)
-            .with_entry(crate::vm::native::NativeEntry::State(state));
+        let obj = NativeFunctionObject::new(name, crate::vm::native::NativeEntry::State(state));
         Value::Object(heap.alloc(Object::NativeFunction(obj)))
     }
 
