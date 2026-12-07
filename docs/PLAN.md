@@ -64,6 +64,16 @@
     `LegacyStatic` / `VmTypedArray(&str)` / `ErrorCtor(&str)` /
     `RegExpGetter(&str)`、`builtin_arity` 与 `install_metadata` 前缀解码、
     vm ⇄ builtins 模块环留待后续批次。
+11. **P4 第 3b 批（2026-12-07）**：构造路径不再按名字 switch。`NativeSpec`
+    新增穷举 `NativeConstruct`（含 `Bound(id)` / `TypedArray(kind)` / `Error(type)`
+    等），`link_constructor_prototype` 与各构造器注册点显式钉住构造身份；
+    `native_construct` / `invoke_construct` / `New` 指令统一从函数对象 spec
+    取身份，普通内建构造直接调用具体后端函数，删除 `call_native_by_name`。
+    全量 17929/10655/414，逐 test ID 无回退，护栏 timeout 0 / step 0 / memory 3，
+    墙钟 85.0s；编译警告 82 条，与基线一致。剩余：`LegacyProto` /
+    `LegacyStatic` / `VmTypedArray(&str)` / `ErrorCtor(&str)` /
+    `RegExpGetter(&str)`、`builtin_arity` 与 `install_metadata` 前缀解码、
+    vm ⇄ builtins 模块环。
 
 ## 每批验收
 

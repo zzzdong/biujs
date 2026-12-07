@@ -485,7 +485,8 @@ impl VM {
         let bound = Value::Object(self.heap.alloc(Object::NativeFunction(
             crate::vm::object::NativeFunctionObject::new(&format!("{BOUND_PREFIX}{id}"), crate::vm::native::NativeEntry::State(
                     crate::vm::native::NativeState::Bound(id),
-                )),
+                ))
+                .with_construct(crate::vm::native::NativeConstruct::Bound(id)),
         )));
         // 重定义 `length` / `name`（`NativeFunctionObject::new` 已按合成名装过一份，
         // 两者都是 `configurable: true`，重定义不改属性顺序）。
@@ -862,11 +863,8 @@ impl VM {
         // `class C extends Error {}` produce a real error object.
         if crate::builtins::is_native_function(callee) {
             if let Some(new_target) = &new_target_override {
-                if new_target.is_object()
-                    && let Some(name) = crate::builtins::native_function_name(callee)
-                {
-                    return self.native_construct(
-                        &name,
+                if new_target.is_object() {
+                    return self.native_construct_from_value(
                         callee,
                         args,
                         Some(new_target),
@@ -3870,14 +3868,11 @@ impl VM {
                         } else if borrowed.kind() == ObjectKind::NativeFunction {
                             // Built-in constructor (`new Array(…)`, `new Object()`,
                             // `new Error(…)`, `new (f.bind(…))(…)`, …).
-                            let name = borrowed.as_native_function()
-                                .map(|f| f.name.clone())
-                                .unwrap_or_default();
                             drop(borrowed);
 
                             let ctor = Value::Object(obj_ref);
                             let args = self.collect_call_args(arg_count)?;
-                            let rv = self.native_construct(&name, &ctor, &args, None, module)?;
+                            let rv = self.native_construct_from_value(&ctor, &args, None, module)?;
                             self.state.set_register(Register::Rv, rv)?;
                             self.state.jump_offset(1);
                             return Ok(true);

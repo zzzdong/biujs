@@ -82,6 +82,7 @@ pub fn create_proxy_constructor(heap: &mut Heap) -> Value {
     if let Value::Object(obj_ref) = &ctor {
         if let Object::NativeFunction(nf) = &mut *obj_ref.borrow_mut() {
             nf.set_constructible(true);
+            nf.set_construct(crate::vm::native::NativeConstruct::Proxy);
         }
     }
     crate::builtins::set_static_method_impl(

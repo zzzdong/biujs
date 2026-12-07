@@ -78,21 +78,6 @@ impl VM {
         Ok(())
     }
 
-    /// 仍未挂 `NativeEntry` 的全局函数/构造器的兜底分派。
-    ///
-    /// 原型方法与静态方法都已迁到函数对象自带的 entry；这里只剩少数按名字
-    /// 注册的全局入口需要映射到纯内建实现表。
-    pub(crate) fn call_native_by_name(
-        &mut self,
-        name: &str,
-        _this: Value,
-        args: &[Value],
-        _module: &Module,
-    ) -> Result<Value, RuntimeError> {
-        let boxed_args: Vec<Value> = args.iter().map(|a| self.as_object_value(a)).collect();
-        crate::builtins::call_native(name, &boxed_args, &mut self.heap)
-    }
-
     /// `Function.prototype.toString`：用户函数返回编译时记录的源码片段，
     /// 内建函数继续用 NativeFunction 语法形式。
     pub(crate) fn function_to_string_host(&self, this: &Value) -> Result<Value, RuntimeError> {

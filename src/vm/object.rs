@@ -2346,6 +2346,16 @@ impl NativeFunctionObject {
         self.spec
     }
 
+    /// 钉住构造身份；与 `constructible` 标志一起由构造器注册点设置。
+    pub(crate) fn set_construct(&mut self, construct: crate::vm::native::NativeConstruct) {
+        self.spec.construct = construct;
+    }
+
+    pub(crate) fn with_construct(mut self, construct: crate::vm::native::NativeConstruct) -> Self {
+        self.spec.construct = construct;
+        self
+    }
+
     /// `[[Construct]]` 是否存在。
     pub fn is_constructible(&self) -> bool {
         self.constructible

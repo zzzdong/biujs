@@ -25,7 +25,7 @@ use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::object::JSObject;
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
 use crate::vm::value::Value;
-use crate::vm::native::{GlobalBuiltin, NativeEntry};
+use crate::vm::native::{GlobalBuiltin, NativeConstruct, NativeEntry};
 
 pub use crate::vm::ObjectKind;
 
@@ -629,7 +629,12 @@ impl Builtins {
     /// `C.prototype === proto` (needed by `Object.prototype.toString.call(x)`)
     /// and `proto.constructor === C` (needed by `assert.throws`, which compares
     /// a caught error's `constructor` against `TypeError` and friends).
-    fn link_constructor_prototype(heap: &mut Heap, fn_val: &Value, proto: &Gc<Object>) {
+    fn link_constructor_prototype(
+        heap: &mut Heap,
+        fn_val: &Value,
+        proto: &Gc<Object>,
+        construct: NativeConstruct,
+    ) {
         if let Value::Object(obj_ref) = fn_val {
             let desc = constructor_prototype_descriptor(Value::Object(*proto));
             let mut borrowed = obj_ref.borrow_mut();
@@ -642,6 +647,7 @@ impl Builtins {
             // （它也有 `prototype` 属性却不是构造器），注册处会显式取消。
             if let Object::NativeFunction(nf) = &mut *borrowed {
                 nf.set_constructible(true);
+                nf.set_construct(construct);
             }
         }
         let _ = proto.borrow_mut().define_property(heap, PropertyKey::well_known("constructor").expect("well-known name"),
@@ -683,7 +689,7 @@ impl Builtins {
             NativeFunctionObject::new("Object", NativeEntry::Builtin(GlobalBuiltin::Object)),
         )));
         object::register_object_statics(&object_fn_val, self, heap);
-        Self::link_constructor_prototype(heap, &object_fn_val, &self.object_prototype);
+        Self::link_constructor_prototype(heap, &object_fn_val, &self.object_prototype, NativeConstruct::Object);
         object::register_object_prototype(&self.object_prototype, &object_fn_val, heap);
         globals.insert(PropertyKey::intern(heap, "Object"), method_descriptor(object_fn_val));
 
@@ -692,7 +698,7 @@ impl Builtins {
         )));
         array::register_array_prototype(&self.array_prototype, heap);
         array::register_array_statics(&array_fn_val, heap);
-        Self::link_constructor_prototype(heap, &array_fn_val, &self.array_prototype);
+        Self::link_constructor_prototype(heap, &array_fn_val, &self.array_prototype, NativeConstruct::Array);
         globals.insert(PropertyKey::intern(heap, "Array"), method_descriptor(array_fn_val));
 
         // Error constructors with prototype property setup
@@ -719,7 +725,15 @@ impl Builtins {
                 }
             }
 
-            Self::link_constructor_prototype(heap, &fn_val, &proto);
+            Self::link_constructor_prototype(heap, &fn_val, &proto, NativeConstruct::Error(match name {
+                "Error" => error::ErrorType::Error,
+                "TypeError" => error::ErrorType::TypeError,
+                "ReferenceError" => error::ErrorType::ReferenceError,
+                "RangeError" => error::ErrorType::RangeError,
+                "URIError" => error::ErrorType::URIError,
+                "EvalError" => error::ErrorType::EvalError,
+                _ => error::ErrorType::SyntaxError,
+            }));
             if name == "Error" {
                 if let Value::Object(obj_ref) = &fn_val {
                     error_ctor = Some(*obj_ref);
@@ -796,7 +810,7 @@ impl Builtins {
             NativeFunctionObject::new("Boolean", NativeEntry::Builtin(GlobalBuiltin::Boolean)),
         )));
         boolean::register_boolean_prototype(&self.boolean_prototype, heap);
-        Self::link_constructor_prototype(heap, &bool_fn_val, &self.boolean_prototype);
+        Self::link_constructor_prototype(heap, &bool_fn_val, &self.boolean_prototype, NativeConstruct::Boolean);
         globals.insert(PropertyKey::intern(heap, "Boolean"), method_descriptor(bool_fn_val));
 
         let number_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
@@ -804,7 +818,7 @@ impl Builtins {
         )));
         number::register_number_statics(&number_fn_val, &self.number_prototype, heap);
         number::register_number_prototype(&self.number_prototype, heap);
-        Self::link_constructor_prototype(heap, &number_fn_val, &self.number_prototype);
+        Self::link_constructor_prototype(heap, &number_fn_val, &self.number_prototype, NativeConstruct::Number);
         globals.insert(PropertyKey::intern(heap, "Number"), method_descriptor(number_fn_val));
 
         let string_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
@@ -814,14 +828,14 @@ impl Builtins {
         )));
         string::register_string_prototype(&self.string_prototype, heap);
         string::register_string_statics(&string_fn_val, heap);
-        Self::link_constructor_prototype(heap, &string_fn_val, &self.string_prototype);
+        Self::link_constructor_prototype(heap, &string_fn_val, &self.string_prototype, NativeConstruct::String);
         globals.insert(PropertyKey::intern(heap, "String"), method_descriptor(string_fn_val));
 
         let function_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
             NativeFunctionObject::new("Function", NativeEntry::Builtin(GlobalBuiltin::Function)),
         )));
         function::register_function_statics(&function_fn_val, &self.function_prototype, heap);
-        Self::link_constructor_prototype(heap, &function_fn_val, &self.function_prototype);
+        Self::link_constructor_prototype(heap, &function_fn_val, &self.function_prototype, NativeConstruct::Function);
         globals.insert(PropertyKey::intern(heap, "Function"), method_descriptor(function_fn_val));
 
         // Symbol constructor
@@ -830,7 +844,7 @@ impl Builtins {
         )));
         symbol::register_symbol_statics(&symbol_fn_val, &self.symbol_prototype, heap);
         symbol::register_symbol_prototype(&self.symbol_prototype, heap);
-        Self::link_constructor_prototype(heap, &symbol_fn_val, &self.symbol_prototype);
+        Self::link_constructor_prototype(heap, &symbol_fn_val, &self.symbol_prototype, NativeConstruct::None);
         // ES 19.4.1：`Symbol` **不是构造器**（`new Symbol()` 是 TypeError），
         // 但它有 `Symbol.prototype`。
         if let Value::Object(obj_ref) = &symbol_fn_val {
@@ -849,7 +863,7 @@ impl Builtins {
             NativeFunctionObject::new("ArrayBuffer", NativeEntry::Vm(crate::vm::native::requires_new)),
         )));
         typedarray::register_arraybuffer_prototype(&ab_proto, heap);
-        Self::link_constructor_prototype(heap, &ab_fn_val, &ab_proto);
+        Self::link_constructor_prototype(heap, &ab_fn_val, &ab_proto, NativeConstruct::ArrayBuffer);
         set_static_method_impl(
             &ab_fn_val,
             "isView",
@@ -866,7 +880,7 @@ impl Builtins {
             NativeFunctionObject::new("DataView", NativeEntry::Vm(crate::vm::native::requires_new)),
         )));
         typedarray::register_dataview_prototype(&dv_proto, heap);
-        Self::link_constructor_prototype(heap, &dv_fn_val, &dv_proto);
+        Self::link_constructor_prototype(heap, &dv_fn_val, &dv_proto, NativeConstruct::DataView);
         globals.insert(PropertyKey::intern(heap, "DataView"), method_descriptor(dv_fn_val));
 
         // ── `%TypedArray%`（ES 22.2.1）──
@@ -887,7 +901,7 @@ impl Builtins {
         let ta_ctor = Value::Object(heap.alloc(Object::NativeFunction(
             NativeFunctionObject::new("TypedArray", NativeEntry::Vm(crate::vm::native::requires_new)),
         )));
-        Self::link_constructor_prototype(heap, &ta_ctor, &ta_proto);
+        Self::link_constructor_prototype(heap, &ta_ctor, &ta_proto, NativeConstruct::None);
         // `%TypedArray%.from` / `%TypedArray%.of`（22.2.2.1 / 22.2.2.2）：要迭代、
         // 可能回调、还要 `new C(len)`，实现在 VM。八个具体构造器经
         // `[[Prototype]]` 继承即可，不必各自再登记一份。
@@ -931,7 +945,7 @@ impl Builtins {
             // 共享方法**不再**在这里注册 —— 它们在 `%TypedArray%.prototype` 上，
             // 具体 prototype 经原型链继承。这里只放与类型有关的 `BYTES_PER_ELEMENT`。
             typedarray::register_typedarray_bytes_per_element(heap, kind, &proto);
-            Self::link_constructor_prototype(heap, &ctor_val, &proto);
+            Self::link_constructor_prototype(heap, &ctor_val, &proto, NativeConstruct::TypedArray(kind));
             // `Uint8Array.BYTES_PER_ELEMENT` (ES 23.2.5.3), read-only.
             if let Value::Object(ctor_obj) = &ctor_val {
                 let _ = ctor_obj.borrow_mut().define_property(heap, PropertyKey::well_known("BYTES_PER_ELEMENT").expect("well-known name"),
@@ -974,7 +988,7 @@ impl Builtins {
             NativeFunctionObject::new("Map", NativeEntry::Builtin(GlobalBuiltin::Map)),
         )));
         map::register_map_prototype(&self.map_prototype, heap);
-        Self::link_constructor_prototype(heap, &map_fn_val, &self.map_prototype);
+        Self::link_constructor_prototype(heap, &map_fn_val, &self.map_prototype, NativeConstruct::Map);
         // `%Map.prototype.entries%` and `Map.prototype[Symbol.iterator]` are
         // the same object (ES 23.1.3.4), which also makes `for (x of map)`
         // reach the VM through the ordinary `GetMethod` lookup.
@@ -1022,7 +1036,7 @@ impl Builtins {
             NativeFunctionObject::new("Set", NativeEntry::Builtin(GlobalBuiltin::Set)),
         )));
         set::register_set_prototype(&self.set_prototype, heap);
-        Self::link_constructor_prototype(heap, &set_fn_val, &self.set_prototype);
+        Self::link_constructor_prototype(heap, &set_fn_val, &self.set_prototype, NativeConstruct::Set);
         // `Set.prototype.keys` and `Set.prototype[Symbol.iterator]` are the
         // *same* function object, namely `Set.prototype.values` (ES 23.2.3.10).
         let set_values_fn = self
@@ -1067,7 +1081,7 @@ impl Builtins {
             NativeFunctionObject::new("WeakMap", NativeEntry::Builtin(GlobalBuiltin::WeakMap)),
         )));
         weak::register_weakmap_prototype(&self.weakmap_prototype, heap);
-        Self::link_constructor_prototype(heap, &weakmap_fn_val, &self.weakmap_prototype);
+        Self::link_constructor_prototype(heap, &weakmap_fn_val, &self.weakmap_prototype, NativeConstruct::WeakMap);
         register_wrapper_prototype(heap, "WeakMap", self.weakmap_prototype);
         globals.insert(PropertyKey::intern(heap, "WeakMap"), method_descriptor(weakmap_fn_val));
 
@@ -1075,7 +1089,7 @@ impl Builtins {
             NativeFunctionObject::new("WeakSet", NativeEntry::Builtin(GlobalBuiltin::WeakSet)),
         )));
         weak::register_weakset_prototype(&self.weakset_prototype, heap);
-        Self::link_constructor_prototype(heap, &weakset_fn_val, &self.weakset_prototype);
+        Self::link_constructor_prototype(heap, &weakset_fn_val, &self.weakset_prototype, NativeConstruct::WeakSet);
         register_wrapper_prototype(heap, "WeakSet", self.weakset_prototype);
         globals.insert(PropertyKey::intern(heap, "WeakSet"), method_descriptor(weakset_fn_val));
 
@@ -1150,7 +1164,7 @@ impl Builtins {
         )));
         date::register_date_prototype(&self.date_prototype, heap);
         date::register_date_statics(&date_fn_val, heap);
-        Self::link_constructor_prototype(heap, &date_fn_val, &self.date_prototype);
+        Self::link_constructor_prototype(heap, &date_fn_val, &self.date_prototype, NativeConstruct::Date);
         register_wrapper_prototype(heap, "Date", self.date_prototype);
         globals.insert(PropertyKey::intern(heap, "Date"), method_descriptor(date_fn_val));
 
@@ -1161,7 +1175,7 @@ impl Builtins {
             NativeFunctionObject::new("RegExp", NativeEntry::Builtin(GlobalBuiltin::RegExp)),
         )));
         regexp::register_regexp_prototype(&self.regexp_prototype, heap);
-        Self::link_constructor_prototype(heap, &regexp_fn_val, &self.regexp_prototype);
+        Self::link_constructor_prototype(heap, &regexp_fn_val, &self.regexp_prototype, NativeConstruct::RegExp);
         register_wrapper_prototype(heap, "RegExp", self.regexp_prototype);
         globals.insert(PropertyKey::intern(heap, "RegExp"), method_descriptor(regexp_fn_val));
 
@@ -1192,7 +1206,7 @@ impl Builtins {
                 },
             );
         }
-        Self::link_constructor_prototype(heap, &promise_fn_val, &self.promise_prototype);
+        Self::link_constructor_prototype(heap, &promise_fn_val, &self.promise_prototype, NativeConstruct::Promise);
         register_wrapper_prototype(heap, "Promise", self.promise_prototype);
         globals.insert(PropertyKey::intern(heap, "Promise"), method_descriptor(promise_fn_val));
         globals.insert(PropertyKey::intern(heap, "JSON"), method_descriptor(json::register_json(heap)));

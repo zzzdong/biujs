@@ -6214,8 +6214,8 @@ pub(crate) fn promise_static_any(
         if let Some(nt) = new_target_override {
             roots.push(nt);
         }
-        if let Some(name) = crate::builtins::native_function_name(callee) {
-            return self.call_native_by_name(&name, new_obj, args, module);
+        if crate::builtins::is_native_function(callee) {
+            return self.native_construct_from_value(callee, args, new_target_override, module);
         }
 
         let (func_id, captured_vars) = match callee {
@@ -6357,8 +6357,8 @@ pub(crate) fn promise_static_any(
         }
         // Built-in constructors (Object, Array, Error, `f.bind(…)`, …) share
         // their `[[Construct]]` with the `New` opcode.
-        if let Some(name) = crate::builtins::native_function_name(constructor_val) {
-            return self.native_construct(&name, constructor_val, args, new_target, module);
+        if crate::builtins::is_native_function(constructor_val) {
+            return self.native_construct_from_value(constructor_val, args, new_target, module);
         }
 
         // Bytecode constructor: resolve the prototype from the (boxed)
@@ -6426,20 +6426,42 @@ pub(crate) fn promise_static_any(
     /// Creates the `this` object from `C.prototype`, calls the native
     /// implementation, and maps the result through
     /// [`Self::finish_native_construct`].
-    fn native_construct(
+    /// 从函数对象自带的 spec 取构造身份；名字不再参与选择。
+    fn native_construct_from_value(
         &mut self,
-        name: &str,
         constructor_val: &Value,
         args: &[Value],
         new_target: Option<&Value>,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::NativeConstruct;
+        let construct = match constructor_val {
+            Value::Object(obj_ref) => obj_ref
+                .borrow()
+                .as_native_function()
+                .map(|nf| nf.spec().construct),
+            _ => None,
+        };
+        match construct {
+            Some(construct) if !matches!(construct, NativeConstruct::None) => {
+                self.native_construct(construct, constructor_val, args, new_target, module)
+            }
+            _ => Err(RuntimeError::TypeError("not a constructor".to_string())),
+        }
+    }
+
+    fn native_construct(
+        &mut self,
+        construct: crate::vm::native::NativeConstruct,
+        constructor_val: &Value,
+        args: &[Value],
+        new_target: Option<&Value>,
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::NativeConstruct;
         // A bound function constructs its target with the bound arguments
         // prepended (ES 9.4.1.2).
-        if let Some(id) = name.strip_prefix(BOUND_PREFIX) {
-            let id: u32 = id
-                .parse()
-                .map_err(|_| RuntimeError::InternalError("malformed bound function".to_string()))?;
+        if let NativeConstruct::Bound(id) = construct {
             let Some((target, _this_arg, mut all)) = self
                 .bound_functions
                 .get(&id)
@@ -6461,47 +6483,37 @@ pub(crate) fn promise_static_any(
             if let Object::NativeFunction(nf) = &*obj_ref.borrow() {
                 if !nf.is_constructible() {
                     return Err(RuntimeError::TypeError(format!(
-                        "{name} is not a constructor"
+                        "{construct:?} is not a constructor"
                     )));
                 }
             }
         }
-        if name == "Symbol" {
-            // `Symbol` is callable but not a constructor (ES 19.4.1.1).
-            return Err(RuntimeError::TypeError(
-                "Symbol is not a constructor".to_string(),
-            ));
-        }
-        if name.contains('.') {
-            // A static method is not a constructor.
-            return Err(RuntimeError::TypeError("not a constructor".to_string()));
-        }
         // `new Map(iterable)` / `new Set(iterable)`: the argument is consumed
         // through the iteration protocol, which only the VM can drive.
-        if name == "Map" {
+        if matches!(construct, NativeConstruct::Map) {
             return self.map_construct(constructor_val, args, new_target, module);
         }
-        if name == "Set" {
+        if matches!(construct, NativeConstruct::Set) {
             return self.set_construct(constructor_val, args, new_target, module);
         }
-        if name == "WeakMap" {
+        if matches!(construct, NativeConstruct::WeakMap) {
             return self.weakmap_construct(constructor_val, args, new_target, module);
         }
-        if name == "WeakSet" {
+        if matches!(construct, NativeConstruct::WeakSet) {
             return self.weakset_construct(constructor_val, args, new_target, module);
         }
         // `ArrayBuffer` and the TypedArray views: `new Uint8Array(buf)` is a
         // *view* over an existing buffer and `new Uint8Array(4)` one over a fresh
         // one, and the prototype comes from `newTarget` — so both need the VM.
-        if name == "ArrayBuffer" {
+        if matches!(construct, NativeConstruct::ArrayBuffer) {
             let proto = self.prototype_from_constructor(constructor_val, new_target);
             return crate::builtins::typedarray::arraybuffer_construct(&mut self.heap, args, proto);
         }
-        if name == "DataView" {
+        if matches!(construct, NativeConstruct::DataView) {
             let proto = self.prototype_from_constructor(constructor_val, new_target);
             return crate::builtins::typedarray::dataview_construct(&mut self.heap, args, proto);
         }
-        if let Some(kind) = crate::builtins::typedarray::kind_from_name(name) {
+        if let NativeConstruct::TypedArray(kind) = construct {
             let proto = self.prototype_from_constructor(constructor_val, new_target);
             // `new TA(items)`（ES 23.2.5.1）：`items` 是**可迭代**对象时走
             // `GetIterator` + 逐次 `next()`，不是只读 `length`/下标 —— 内建层
@@ -6584,13 +6596,13 @@ pub(crate) fn promise_static_any(
         // `new Date(...)` builds the object itself: `Date()` without `new`
         // answers a *string*, so `call_native` cannot serve both
         // (ES 21.4.2.1 vs 21.4.3.1).
-        if name == "Date" {
+        if matches!(construct, NativeConstruct::Date) {
             let proto = self.prototype_from_constructor(constructor_val, new_target);
             return crate::builtins::date_construct_value(&mut self.heap, args, proto);
         }
         // `new Promise(executor)`: the executor has to be *called* with the two
         // settling functions, which only the VM can do.
-        if name == "Promise" {
+        if matches!(construct, NativeConstruct::Promise) {
             let executor = args.first().cloned().unwrap_or(Value::Undefined);
             if !executor.is_callable() {
                 return Err(RuntimeError::TypeError(
@@ -6604,7 +6616,7 @@ pub(crate) fn promise_static_any(
         // the handler's traps), so it is built here rather than by the builtin
         // layer. There is no `prototype` to resolve: a proxy inherits from its
         // target (ES 28.2.2).
-        if name == "Proxy" {
+        if matches!(construct, NativeConstruct::Proxy) {
             // A bare `Value::Function` reference is a *function*, which is an
             // object — but `is_object` cannot see that, so it is boxed first.
             let target = self.as_object_value(&args.first().cloned().unwrap_or(Value::Undefined));
@@ -6638,10 +6650,10 @@ pub(crate) fn promise_static_any(
         // `new String({valueOf(){}, toString: undefined})` 的数据必须是
         // `"undefined"`（`separator-override-valueof` 那条用例就靠它）。
         let converted_args;
-        let args: &[Value] = if matches!(name, "String" | "Number") && !args.is_empty() {
+        let args: &[Value] = if matches!(construct, NativeConstruct::String | NativeConstruct::Number) && !args.is_empty() {
             let primitive = match &args[0] {
                 Value::Object(_) | Value::Function(_) => {
-                    let hint = if name == "String" { "string" } else { "number" };
+                    let hint = if matches!(construct, NativeConstruct::String) { "string" } else { "number" };
                     self.to_primitive(&args[0], hint, module)?
                 }
                 other => other.clone(),
@@ -6651,7 +6663,21 @@ pub(crate) fn promise_static_any(
         } else {
             args
         };
-        let result = crate::builtins::call_native(name, args, &mut self.heap)?;
+        let result = match construct {
+            NativeConstruct::Object => crate::builtins::object_constructor(&mut self.heap, args),
+            NativeConstruct::Array => crate::builtins::array_constructor(&mut self.heap, args),
+            NativeConstruct::Boolean => crate::builtins::boolean_constructor(args),
+            NativeConstruct::Number => crate::builtins::number_constructor(args),
+            NativeConstruct::String => crate::builtins::string_constructor(args),
+            NativeConstruct::Function => crate::builtins::function_constructor(&mut self.heap, args),
+            NativeConstruct::Error(kind) => {
+                crate::builtins::error_constructor(&mut self.heap, kind, args)
+            }
+            NativeConstruct::RegExp => {
+                crate::builtins::regexp_construct_value(&mut self.heap, args, None)
+            }
+            _ => Err(RuntimeError::TypeError("not a constructor".to_string())),
+        }?;
         let result = self.finish_native_construct(result, &proto, this_val);
         if reparent {
             if let (Value::Object(obj_ref), Some(Value::Object(p))) = (&result, &proto) {

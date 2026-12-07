@@ -132,20 +132,51 @@ pub(crate) enum NativeEntry {
     State(NativeState),
 }
 
+/// 内建构造器的身份。`None` 表示没有 `[[Construct]]`，其余变体取代
+/// `native_construct` 里按名字字符串的 switch。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum NativeConstruct {
+    None,
+    Bound(u32),
+    Object,
+    Array,
+    Boolean,
+    Number,
+    String,
+    Function,
+    Error(crate::builtins::ErrorType),
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    ArrayBuffer,
+    DataView,
+    TypedArray(crate::vm::object::TypedArrayKind),
+    Date,
+    RegExp,
+    Promise,
+    Proxy,
+}
+
 /// 内建函数对象携带的完整 spec。
 ///
-/// 非 `Option`：任何函数对象在创建时就必须有确定的调用实现，因此分派路径
-/// 不再需要 `entry == None` 的名字回退。`length` / `display_name` 仍由
-/// `install_metadata` 从名字推导，属于独立的元数据批次。
+/// 非 `Option`：任何函数对象在创建时就必须有确定的调用与构造实现，因此
+/// 分派路径不再需要 `entry == None` 的名字回退。`length` / `display_name`
+/// 仍由 `install_metadata` 从名字推导，属于独立的元数据批次。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NativeSpec {
     pub(crate) call: NativeEntry,
+    pub(crate) construct: NativeConstruct,
 }
 
 impl NativeSpec {
     pub(crate) fn new(call: NativeEntry) -> Self {
-        Self { call }
+        Self {
+            call,
+            construct: NativeConstruct::None,
+        }
     }
+
 }
 
 /// 只能 `new` 的构造器被直接调用时的统一错误实现。
