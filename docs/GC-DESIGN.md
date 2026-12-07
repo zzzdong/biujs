@@ -192,12 +192,14 @@ callee/this/args/new.target 后仍然失败，栈显示 stale 发生在入口的
 的句柄本身不过期**。这需要先厘清 PromiseCapability 的 resolve/reject 生命周期。
 闸门恢复，避免在未查清前放开收集。
 
-**2026-12-07 补根进展**：已给 `invoke_construct`（Promise executor 实参路径）与
-`to_property_descriptors`（getter 回调路径）加宿主侧根，删闸门后 stress 失败从 6 条
-降到 5 条（descriptor 路径已修）。剩余 5 条全是 Promise 相关：`capability_for_promise`
-每次新建 resolve/reject 对象，它们存在 `PromiseReaction.capability` / `state.capabilities`
-中且已被 Trace 覆盖，但出队时句柄仍陈旧——需进一步查是入队时机还是 map 覆盖。
-闸门保持，待 Promise 生命周期查清后再删。
+**2026-12-07 补根进展 → §3.6 完成**：根因最终定位为 **`promise_jobs.pop_front()`**：
+job 从被 Trace 的队列移出后，其 reaction（含 capability.resolve/reject）与 argument
+只剩 Rust 局部量，后续 `invoke` 到安全点时 GC 把它们收走。修复：出队时通过
+`Trace::trace(&job, ..)` 把 job 的全部对象整份登记为宿主侧根，覆盖整个执行期。
+另补三处跨安全点局部值入根：`invoke_construct`（Promise executor）、`invoke_native`
+（原生内建 callee/this/args）、`defineProperties` 的 target/props（跨 `ToNumber` 回调）。
+**`invoke_boundaries` 的 GC 闸门已删除**（仅保留异常边界职责）；generation 生产 assert
+生效，GC stress 677 全绿，全量 17925/10655/418 逐 test ID 逐位一致。
 
 **2026-12-07 证伪记录：1A（`Value::String` → `Atom(u32)`）不是 generation 的前置。**
 实测 `Value` 16 B、最大载荷 8 B（`f64` / `Rc<SymbolData>` / `Gc`）；String 从 8 B 的

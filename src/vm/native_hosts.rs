@@ -1652,6 +1652,12 @@ impl VM {
             }
             DescKind::DefineProperties if args.len() >= 2 => {
                 let props = self.to_property_descriptors(&args[1], module)?;
+                // `normalize_array_length_value` 里 ToNumber 会回调 JS（用户 toString）
+                // 并跨 GC 安全点：target 与刚生成的 descriptors 对象必须入根，
+                // 否则回来时它们已被回收/复用（§3.6）。
+                let mut roots = self.roots();
+                roots.push(&args[0]);
+                roots.push(&props);
                 if desc == DescKind::DefineProperties {
                     let length_key = PropertyKey::intern(&mut self.heap, "length");
                     let length_desc = if let Value::Object(props_ref) = &props {

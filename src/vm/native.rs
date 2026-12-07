@@ -1148,6 +1148,14 @@ impl VM {
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
+        // 原生内建入口同样跨安全点：`entry.call` 里的实现可能通过 getter /
+        // valueOf 回调进 JS 并触发 GC，callee/this/args 必须入根（§3.6）。
+        let mut roots = self.roots();
+        roots.push(callee);
+        roots.push(&this);
+        for arg in args {
+            roots.push(arg);
+        }
         let entry = match callee {
             Value::Object(obj_ref) => obj_ref
                 .borrow()

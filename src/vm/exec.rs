@@ -52,24 +52,14 @@ impl VM {
         //
         // 两段式借用：先 `&self` 收根，再 `&mut self.heap` 收集。
         //
-        // **`invoke_boundaries` 非空 ⇒ 跳过收集**：此刻正有一段由原生内建驱动的
-        // 调用在飞行中（`Array.prototype.map` 的回调、Map/Set 构造器的迭代协议、
-        // `JSON.parse` 的 reviver…），那些原生把 `Value` 握在 **Rust 局部变量**里，
-        // 而收集器看不见机器栈 —— 收一次就会把它们收走（GC stress 实测 6 条失败：
-        // "Map constructor: 'set' is not callable"）。
-        //
-        // 2026-10-18：这个闸门**曾经从代码里丢失**，只剩注释（`should_collect()`
-        // 一查就收，没有问 `invoke_boundaries`）。`Scope` / `Roots` 那套宿主侧
-        // 入根已经接了约 20 处，但原生回调握在 Rust 局部变量里的值还没有全部
-        // 接入 —— 所以闸门不是"过渡措施"，它就是当前的安全契约。后续若要把重入
-        // 期间的收集打开，前置工作是把这些局部值接入 `Roots`，而不是先删闸门。
-        //
-        // 跳过是有界的：`drive_bytecode_frame` / `run_generator_frame` 都在
-        // 步数/时钟护栏之内，边界弹出后下一个安全点照常收集。
-        // §3.6 未完成前保留闸门：invoke 的 89 个调用点中仍有局部 Value 跨安全点
-        // 未入根（GC stress 下 6 条 Promise/Descriptor 用例暴露）。异常边界职责
-        // 与 GC 闸门职责尚未分离，先保留安全契约。
-        if self.invoke_boundaries.is_empty() && self.heap.should_collect() {
+        // 2026-12-07（P3 §3.6）：曾经的 `invoke_boundaries` GC 闸门已删除 —— 它
+        // 把"原生回调在飞行中"当作"禁止收集"的信号，代价是重入期间随时可收集的对象
+        // 一直拖到边界弹出。现在所有跨安全点的 Rust 局部 `Value` 都显式入根：
+        // `invoke` / `invoke_construct` / `invoke_native` 三个调用边界统一登记
+        // callee/this/args；promise job 出队时整份入根；原生内建的临时产出按需入根。
+        // `invoke_boundaries` 现在只管异常分派的帧边界，与 GC 无关。
+        // GC stress（每次分配都收集）+ generation 生产断言守住这套契约。
+        if self.heap.should_collect() {
             let mut roots = crate::vm::gc::Worklist::new();
             crate::vm::gc::Trace::trace(self, &mut roots);
             self.heap.collect(roots);

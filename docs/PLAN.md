@@ -12,7 +12,7 @@
 | P0 | 验收基线可信化 | 已完成（2026-12-05） | 官方 harness、suite manifest、逐 test ID 制品与比较器、R1–R7；全量 17920/10655/423，无逐 ID 回退 |
 | P1 | Realm 与全局环境 | 已完成（2026-12-05） | TLS 原型表删除（Realm 入 Heap）、R6/R7 修复、双 VM 隔离；全量 17921/10655/422，无回退 |
 | P2 | Strict frontend 与 Binding | 已完成（2026-12-06） | 逐函数 strict、块级 cell、BindingId、for 每轮 environment、声明/赋值分离；R2/R3 解除 ignore |
-| P3 | 函数身份、FunctionCode、GC | 进行中（3.1–3.4 完成） | 局部 pc、verifier、R1 函数身份、Frame 寄存器窗口；待做 GC generation / RootScope |
+| P3 | 函数身份、FunctionCode、GC | 已完成（2026-12-07） | 局部 pc、verifier、R1 函数身份、Frame 寄存器窗口、指针高位 generation、完整 RootScope；全量无回退 |
 | P4 | 数组、RuntimeOps、NativeSpec | 待开始 | 单一元素模型、唯一规范操作、无 legacy 分派 |
 | P5 | EH/SSA、帧几何、字节码验证 | 待开始 | 逐边 phi、verifier、frame-owned continuation |
 | P6 | Host 与编译器决策 | 待开始 | 嵌入边界、console/$262 迁出、AST 直出评估 |
@@ -31,9 +31,11 @@
    `Gc` 仍 8 B、`Value` 仍 16 B，槽复用后旧句柄在 debug 档被检测。
 5. GC stress 下 generation 暴露的约 39 条 stale 已定位为单一根因（弱容器 ephemeron
    把陈旧句柄 push 进 mark_queue），修复后校验提升为 assert（生产 fail-fast）。
-6. §3.6 剩余：`invoke` 边界已统一入根；GC 闸门仍保留——删除后 stress 下 6 条
-   Promise/Descriptor 用例暴露调用点的局部 Value 未入根，需逐一修复。
-3. 每批继续以 `docs/test262-baseline.jsonl` 为逐 test ID 基线，`compare-test262.py` 判回退。
+6. **P3 全部完成（2026-12-07）**：§3.6 删除 `invoke_boundaries` 的 GC 闸门。根因是
+   job 从被 Trace 的队列 `pop_front` 后只活在 Rust 局部量里——出队时整份入根；
+   另补 `invoke_construct` / `invoke_native` / `defineProperties` 的跨安全点局部值入根。
+   GC stress 677 全绿、generation 生产 assert 生效、全量 17925/10655/418 逐位一致。
+7. 每批继续以 `docs/test262-baseline.jsonl` 为逐 test ID 基线，`compare-test262.py` 判回退。
 
 ## 每批验收
 

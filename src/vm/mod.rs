@@ -321,8 +321,8 @@ impl VM {
 
     /// Run `f` with one `invoke_boundaries` entry and pop it on the way out.
     ///
-    /// The entry is the GC safe point's "a Rust-driven JS call is in flight"
-    /// signal and the exception dispatcher's frame boundary. It used to be
+    /// The entry is the exception dispatcher's frame boundary (P3 §3.6 后它
+    /// 不再是 GC 闸门 —— 跨安全点的局部值一律显式入根)。It used to be
     /// pushed/popped by hand around fallible setup (`state.push` / `open_frame`);
     /// any early `?` there left the entry behind, which disabled collection for
     /// the rest of the run and made `handle_throw` use a stale boundary.
@@ -3727,6 +3727,17 @@ pub(crate) fn promise_static_any(
     /// Drain the microtask queue, running each reaction handler.
     fn run_promise_jobs(&mut self, module: &Module) -> Result<(), RuntimeError> {
         while let Some(job) = self.state.promise_jobs.pop_front() {
+            // job 已从被 Trace 的队列里 pop 出来，它持有的 reaction（含
+            // capability.resolve/reject）、argument、promise/thenable 现在只是
+            // Rust 局部量；下面的 `invoke` 会跑到 GC 安全点，必须整份入根（§3.6）。
+            let mut job_values = Vec::new();
+            crate::vm::gc::Trace::trace(&job, &mut job_values);
+            let job_roots = self.root_all(
+                &job_values
+                    .iter()
+                    .map(|g| Value::Object(*g))
+                    .collect::<Vec<_>>(),
+            );
             let (reaction, argument, fulfilled) = match job {
                 PromiseJob::Reaction {
                     reaction,
