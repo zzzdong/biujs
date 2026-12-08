@@ -2378,65 +2378,13 @@ impl NativeFunctionObject {
     /// dispatch are stripped (`Object.keys.name` is `"keys"`, not
     /// `"Object.keys"`), while `self.name` keeps the dispatch name intact.
     fn install_metadata(&mut self) {
-        let display = if self.name == crate::builtins::FUNCTION_PROTO_NATIVE {
-            // ES 19.2.3：`Function.prototype.name` 是空字符串。
-            String::new()
-        } else if self.name == crate::builtins::FUNCTION_HAS_INSTANCE_NATIVE {
-            // ES 20.2.3.6：`Function.prototype[@@hasInstance].name`。
-            "[Symbol.hasInstance]".to_string()
-        } else if let Some(idx) = self.name.find(".prototype.") {
-            // 带归属的原型方法（`"String.prototype.slice"`）：函数对象的 `name`
-            // 是属性键本身（ES 21.1.3.x），不是带归属的分派名。
-            self.name[idx + ".prototype.".len()..].to_string()
-        } else if let Some(method) = self.name.strip_prefix(crate::builtins::PROTO_METHOD_PREFIX) {
-            method.to_string()
-        } else if let Some(method) = self.name.strip_prefix(crate::builtins::MAP_METHOD_PREFIX) {
-            method.to_string()
-        } else if let Some(method) = self.name.strip_prefix(crate::builtins::SET_METHOD_PREFIX) {
-            method.to_string()
-        } else if let Some(method) = self.name.strip_prefix(crate::builtins::WEAKMAP_METHOD_PREFIX) {
-            method.to_string()
-        } else if let Some(method) = self.name.strip_prefix(crate::builtins::WEAKSET_METHOD_PREFIX) {
-            method.to_string()
-        } else if self.name == crate::builtins::MAP_SIZE_NATIVE
-            || self.name == crate::builtins::SET_SIZE_NATIVE
-        {
-            // `Map.prototype.size` / `Set.prototype.size` are accessors, so
-            // their function objects are named like one: "get size".
-            "get size".to_string()
-        } else if self.name == crate::builtins::MAP_SPECIES_NATIVE
-            || self.name == crate::builtins::SET_SPECIES_NATIVE
-            || self.name == crate::builtins::PROMISE_SPECIES_NATIVE
-            // `%TypedArray%[Symbol.species]` 的取值器同样叫 "get [Symbol.species]"
-            // （22.2.2.4 —— `built-ins/TypedArray/Symbol.species/name.js` 断言它）。
-            || self.name == crate::builtins::typedarray::TA_SPECIES_NATIVE
-        {
-            "get [Symbol.species]".to_string()
-        } else if self.name == crate::vm::iterator::ITERATOR_NATIVE_NAME {
-            // `Array.prototype[Symbol.iterator].name` is "[Symbol.iterator]".
-            "[Symbol.iterator]".to_string()
-        } else if self.name == crate::builtins::ARRAY_SPECIES_NATIVE {
-            // `Array[Symbol.species]`'s getter is named like any other accessor.
-            "get [Symbol.species]".to_string()
-        } else if self.name.starts_with("__promise_") {
-            // 引擎内部的 Promise 闭包（resolve/reject、capability executor、
-            // 每元素处理器、finally 包装）。规范里它们都是**匿名**内建函数：
-            // `name` 是空字符串，`length` 见 `builtin_arity`
-            // （`all/resolve-element-function-name.js`、`executor-function-name.js`）。
-            String::new()
-        } else {
-            self.name
-                .rsplit('.')
-                .next()
-                .unwrap_or(&self.name)
-                .to_string()
-        };
+        let display = crate::vm::native::display_name_for(&self.name);
         // 顺序与 ES 一致：先 `length` 后 `name`（`own_keys` 按安装顺序给出）。
         self.base.install_descriptors([
             (
                 PropertyKey::well_known("length").expect("well-known name"),
                 function_metadata_descriptor(Value::Number(
-                    crate::builtins::builtin_arity(&self.name) as f64,
+                    crate::vm::native::builtin_arity(&self.name) as f64,
                 )),
             ),
             (

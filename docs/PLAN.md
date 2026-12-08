@@ -90,6 +90,13 @@
     memory 3；其中两轮墙钟 529.7s / 549.4s 为环境离群，复测 84.9s 回到
     基线区间；编译警告 82 条。剩余：`builtin_arity` 与 `install_metadata`
     前缀解码、vm ⇄ builtins 模块环。
+14. **P4 第 3e 批（2026-12-08）**：`builtin_arity` 从 builtins 移到
+    `vm::native`，`NativeFunctionObject::install_metadata` 的显示名推导也
+    集中到 `vm::native::display_name_for`（常量全部内联为字面量）；vm 不再
+    为元数据回调 builtins。全量 17929/10655/414，逐 test ID 无回退，护栏
+    timeout 0 / step 0 / memory 3，墙钟 85.6s，编译警告 82 条。
+    剩余：把 name→metadata 的集中推导改为各注册点显式 `length` /
+    `display_name`；解除 vm ⇄ builtins 模块环（底层类型下移）。
 
 ## 每批验收
 
