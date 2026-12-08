@@ -1029,7 +1029,7 @@ pub fn register_object_prototype(proto: &Gc<Object>, object_fn: &Value, heap: &m
 
     // Dedicated native so that `.call(receiver)` keeps Array/Number semantics.
     let desc = super::method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(OBJECT_TO_STRING_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::ObjectToString),),
+        crate::vm::object::NativeFunctionObject::new(OBJECT_TO_STRING_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::ObjectToString), 0, "toString"),
     ))));
     let _ = proto.borrow_mut().define_property(
         heap,
@@ -1074,10 +1074,10 @@ pub fn register_object_prototype(proto: &Gc<Object>, object_fn: &Value, heap: &m
     // `Object.getOwnPropertyDescriptor(Object.prototype, '__proto__')` 返回
     // undefined（test262 `Object/prototype/__proto__/prop-desc.js`）。
     let getter = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(OBJECT_PROTO_GET_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::ObjectProtoGet),),
+        crate::vm::object::NativeFunctionObject::new(OBJECT_PROTO_GET_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::ObjectProtoGet), 0, "__proto_getter__"),
     )));
     let setter = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(OBJECT_PROTO_SET_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::ObjectProtoSet),),
+        crate::vm::object::NativeFunctionObject::new(OBJECT_PROTO_SET_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::ObjectProtoSet), 0, "__proto_setter__"),
     )));
     // ES 规定 accessor 函数的 `name` 是 "get __proto__" / "set __proto__"，
     // 合成内建名不能拿来做 JS-visible 的 name。

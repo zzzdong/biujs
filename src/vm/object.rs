@@ -2326,7 +2326,12 @@ pub struct NativeFunctionObject {
 }
 
 impl NativeFunctionObject {
-    pub(crate) fn new(name: &str, entry: crate::vm::native::NativeEntry) -> Self {
+    pub(crate) fn new(
+        name: &str,
+        entry: crate::vm::native::NativeEntry,
+        length: usize,
+        display_name: impl Into<String>,
+    ) -> Self {
         // Every built-in function object inherits from `Function.prototype`
         // (ES 17); the function's own `prototype` property is an ordinary own
         // property installed separately (`link_constructor_prototype`).
@@ -2335,11 +2340,7 @@ impl NativeFunctionObject {
             // `Heap::alloc` injects `Function.prototype` from the heap's realm.
             base: OrdinaryObject::new(),
             constructible: false,
-            spec: crate::vm::native::NativeSpec::new(
-                entry,
-                crate::vm::native::builtin_arity(name),
-                crate::vm::native::display_name_for(name),
-            ),
+            spec: crate::vm::native::NativeSpec::new(entry, length, display_name.into()),
         };
         obj.install_metadata();
         obj
@@ -4203,7 +4204,7 @@ impl GeneratorObject {
     pub fn new(heap: &mut Heap, id: u64, func_id: u32, args: Vec<Value>, this: Value) -> Self {
         let mk = |heap: &mut Heap, name: String, state: crate::vm::native::NativeState| {
             Value::Object(heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(&name, crate::vm::native::NativeEntry::State(state)),
+                NativeFunctionObject::new(&name, crate::vm::native::NativeEntry::State(state), 0, name.clone()),
             )))
         };
         let iterator_fn = mk(

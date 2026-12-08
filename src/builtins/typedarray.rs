@@ -1191,7 +1191,7 @@ pub fn register_typedarray_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     let desc = super::method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(
         NativeFunctionObject::new(crate::vm::iterator::ITERATOR_NATIVE_NAME, crate::vm::native::NativeEntry::VmSpecial(
                 crate::vm::native::SpecialOp::ArrayIteratorFactory,
-            ),),
+            ), 0, "[Symbol.iterator]"),
     ))));
     let _ = proto
         .borrow_mut()
@@ -1239,7 +1239,7 @@ fn accessor(
         enumerable: false,
         configurable: true,
         getter: Some(Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(getter_name, crate::vm::native::NativeEntry::VmSpecial(op),),
+            NativeFunctionObject::new(getter_name, crate::vm::native::NativeEntry::VmSpecial(op), 0, getter_name.to_string()),
         )))),
         setter: None,
     }

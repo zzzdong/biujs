@@ -20,18 +20,18 @@ use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
 
 /// The methods the VM has to run, so both halves agree on the spelling.
-pub const VM_METHODS: [&str; 5] = ["get", "set", "apply", "construct", "defineProperty"];
+pub const VM_METHODS: [(&str, usize); 5] = [("get", 2), ("set", 3), ("apply", 3), ("construct", 2), ("defineProperty", 3)];
 
 /// The builtin-only methods, in the order `Reflect` lists them.
-pub const BUILTIN_METHODS: [(&str, fn(&mut Heap, &[Value]) -> Result<Value, RuntimeError>); 8] = [
-    ("has", reflect_has),
-    ("deleteProperty", reflect_delete_property),
-    ("ownKeys", reflect_own_keys),
-    ("getOwnPropertyDescriptor", reflect_get_own_property_descriptor),
-    ("getPrototypeOf", reflect_get_prototype_of),
-    ("setPrototypeOf", reflect_set_prototype_of),
-    ("isExtensible", reflect_is_extensible),
-    ("preventExtensions", reflect_prevent_extensions),
+pub const BUILTIN_METHODS: [(&str, usize, fn(&mut Heap, &[Value]) -> Result<Value, RuntimeError>); 8] = [
+    ("has", 2, reflect_has),
+    ("deleteProperty", 2, reflect_delete_property),
+    ("ownKeys", 1, reflect_own_keys),
+    ("getOwnPropertyDescriptor", 2, reflect_get_own_property_descriptor),
+    ("getPrototypeOf", 1, reflect_get_prototype_of),
+    ("setPrototypeOf", 2, reflect_set_prototype_of),
+    ("isExtensible", 1, reflect_is_extensible),
+    ("preventExtensions", 1, reflect_prevent_extensions),
 ];
 
 /// `Reflect.*` addresses its target by index, and every method starts with "If
@@ -198,12 +198,12 @@ pub fn create_reflect_object(heap: &mut Heap) -> Value {
     // property of its own, but it *inherits* from `Object.prototype`
     // (`Object.getPrototypeOf(Reflect) === Object.prototype`).
     obj.set_prototype(crate::builtins::wrapper_prototype(heap, "Object"));
-    let names: Vec<&str> = BUILTIN_METHODS
+    let names: Vec<(&str, usize)> = BUILTIN_METHODS
         .iter()
-        .map(|(name, _)| *name)
+        .map(|(name, length, _)| (*name, *length))
         .chain(VM_METHODS.iter().copied())
         .collect();
-    for name in names {
+    for (name, length) in names {
         let key = PropertyKey::intern(heap, name);
 
         let entry = vm_entry_for(name).unwrap_or_else(|| {
@@ -211,7 +211,7 @@ pub fn create_reflect_object(heap: &mut Heap) -> Value {
                 crate::vm::native::StaticOp::from_name(name).expect("reflect static op"),
             )
         });
-        let method = NativeFunctionObject::new(&format!("Reflect.{name}"), entry);
+        let method = NativeFunctionObject::new(&format!("Reflect.{name}"), entry, length, name.to_string());
         let value = super::method_descriptor(Value::Object(heap.alloc(
             Object::NativeFunction(method),
         )));

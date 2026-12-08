@@ -146,7 +146,7 @@ pub fn register_map_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // `size` is an accessor (ES 23.1.3.9): a getter with no setter.
     let getter = Value::Object(heap.alloc(Object::NativeFunction(NativeFunctionObject::new(MAP_SIZE_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
         crate::vm::native::SpecialOp::MapSize,
-    )))));
+    ), 0, "get size"))));
     let desc = PropertyDescriptor {
         value: Value::Undefined,
         writable: false,

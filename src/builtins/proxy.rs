@@ -75,7 +75,7 @@ pub fn create_proxy_constructor(heap: &mut Heap) -> Value {
     let ctor = Value::Object(heap.alloc(Object::NativeFunction(
         NativeFunctionObject::new("Proxy", crate::vm::native::NativeEntry::VmSpecial(
                 crate::vm::native::SpecialOp::ProxyCtor,
-            )),
+            ), 2, "Proxy"),
     )));
     // `Proxy` 没有 `prototype` 属性（实例继承自 target），所以不走
     // `link_constructor_prototype` —— 但它是构造器（`new Proxy(t, h)`）。

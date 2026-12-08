@@ -392,7 +392,7 @@ pub fn register_regexp_prototype(proto: &Gc<Object>, heap: &mut Heap) {
             "{}{}",
             super::PROTO_METHOD_PREFIX,
             "matchAll"
-        ), crate::vm::native::VmSlot::MatchAll.entry()),
+        ), crate::vm::native::VmSlot::MatchAll.entry(), 1, "matchAll"),
     ))));
     let _ = proto
         .borrow_mut()
@@ -409,15 +409,15 @@ pub fn register_regexp_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // property name: `RegExp.prototype.replace` does not exist, and dispatch is
     // by native name.
     use crate::vm::native::SpecialOp;
-    for (key, native, op) in [
-        (super::match_symbol_key(), "Symbol.match", SpecialOp::RegExpMatch),
-        (super::replace_symbol_key(), "Symbol.replace", SpecialOp::RegExpReplace),
-        (super::search_symbol_key(), "Symbol.search", SpecialOp::RegExpSearch),
-        (super::split_symbol_key(), "Symbol.split", SpecialOp::RegExpSplit),
+    for (key, native, length, display, op) in [
+        (super::match_symbol_key(), "Symbol.match", 1, "match", SpecialOp::RegExpMatch),
+        (super::replace_symbol_key(), "Symbol.replace", 1, "replace", SpecialOp::RegExpReplace),
+        (super::search_symbol_key(), "Symbol.search", 1, "search", SpecialOp::RegExpSearch),
+        (super::split_symbol_key(), "Symbol.split", 1, "split", SpecialOp::RegExpSplit),
     ] {
         let desc = super::method_descriptor(Value::Object(
             heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(native, crate::vm::native::NativeEntry::VmSpecial(op)),
+                NativeFunctionObject::new(native, crate::vm::native::NativeEntry::VmSpecial(op), length, display),
             )),
         ));
         let _ = proto.borrow_mut().define_property(heap, key, desc);
@@ -441,7 +441,7 @@ pub fn register_regexp_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         let getter = Value::Object(heap.alloc(Object::NativeFunction(
             NativeFunctionObject::new(&format!("{REGEXP_GETTER_PREFIX}{name}"), crate::vm::native::NativeEntry::State(
                     crate::vm::native::NativeState::RegExpGetter(prop),
-                ),),
+                ), 0, format!("{REGEXP_GETTER_PREFIX}{name}")),
         )));
         let desc = PropertyDescriptor {
             value: Value::Undefined,

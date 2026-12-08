@@ -250,7 +250,7 @@ pub fn register_symbol_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // ES 20.4.3.3 `Symbol.prototype[@@toPrimitive]`：先 thisSymbolValue
     //（Symbol wrapper 解包），再原样返回那个 Symbol。
     let to_primitive = Value::Object(heap.alloc(Object::NativeFunction(
-        NativeFunctionObject::new("Symbol.toPrimitive", crate::vm::native::NativeEntry::Heap(|_h, this, _args| symbol_to_primitive(this)),),
+        NativeFunctionObject::new("Symbol.toPrimitive", crate::vm::native::NativeEntry::Heap(|_h, this, _args| symbol_to_primitive(this)), 0, "toPrimitive"),
     )));
     if let Value::Object(fn_ref) = &to_primitive {
         for (name, value) in [
@@ -289,7 +289,7 @@ pub fn register_symbol_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // symbol and returns its description (or undefined).
     let getter = Value::Object(heap.alloc(Object::NativeFunction(NativeFunctionObject::new(SYMBOL_DESCRIPTION_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
         crate::vm::native::SpecialOp::SymbolDescription,
-    )))));
+    ), 0, "__symbol_description__"))));
     let description_desc = PropertyDescriptor {
         value: Value::Undefined,
         writable: false,

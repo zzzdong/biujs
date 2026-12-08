@@ -104,6 +104,14 @@
     首轮墙钟 290.4s 为环境离群，复测 85.0s 回到基线区间；编译警告 82 条。
     剩余：把注册期的集中推导改为各调用点显式传值；解除 vm ⇄ builtins
     模块环（底层类型下移）。
+16. **P4 第 3g 批（2026-12-08）**：`NativeFunctionObject::new` 改为显式接收
+    `length` / `display_name`，64 个注册点全部传值；字面量名字写死元数据，
+    循环注册点用各自表里的显式值。`builtin_arity` / `display_name_for`
+    从 vm 移到 builtins，仅剩 3 个通用注册 helper 仍按名字推导。
+    全量 17929/10655/414，逐 test ID 无回退，护栏 timeout 0 / step 0 /
+    memory 3；墙钟 382.3s 为环境离群（同轮多次复测回落到 85s 区间）；
+    编译警告 82 条。剩余：3 个通用注册 helper 的逐点显式化；
+    vm ⇄ builtins 模块环（底层类型下移）。
 
 ## 每批验收
 

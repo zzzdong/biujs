@@ -681,7 +681,7 @@ impl VM {
     pub fn install_test_hosts(&mut self) {
         use crate::vm::object::NativeFunctionObject;
         let detach = Value::Object(self.heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("$262.detachArrayBuffer", crate::vm::native::VmSlot::DetachArrayBufferHost.entry()),
+            NativeFunctionObject::new("$262.detachArrayBuffer", crate::vm::native::VmSlot::DetachArrayBufferHost.entry(), 0, "detachArrayBuffer"),
         )));
         let mut host = crate::vm::object::OrdinaryObject::with_optional_prototype(Some(
             self.builtins.object_prototype,
@@ -3030,18 +3030,18 @@ pub(crate) fn promise_static_any(
             &mut self.heap,
             &format!("__promise_finally__{id}_f"),
             crate::vm::native::NativeState::PromiseFinally { id, on_rejected: false },
-        );
+        1, "");
         let rejected = Self::native_state_fn(
             &mut self.heap,
             &format!("__promise_finally__{id}_r"),
             crate::vm::native::NativeState::PromiseFinally { id, on_rejected: true },
-        );
+        1, "");
         self.promise_then(&promise, Some(fulfilled), Some(rejected), module)
     }
 
     /// 同上，但把状态装进函数对象（id 不再藏在名字里）。
-    fn native_state_fn(heap: &mut Heap, name: &str, state: crate::vm::native::NativeState) -> Value {
-        let obj = NativeFunctionObject::new(name, crate::vm::native::NativeEntry::State(state));
+    fn native_state_fn(heap: &mut Heap, name: &str, state: crate::vm::native::NativeState, length: usize, display: &str) -> Value {
+        let obj = NativeFunctionObject::new(name, crate::vm::native::NativeEntry::State(state), length, display);
         Value::Object(heap.alloc(Object::NativeFunction(obj)))
     }
 
@@ -3190,7 +3190,7 @@ pub(crate) fn promise_static_any(
                 &mut self.heap,
                 &format!("__promise_capability_executor__{id}"),
                 crate::vm::native::NativeState::PromiseCapability(id),
-            );
+            2, "");
         let promise = self.construct(constructor, &[executor], module)?;
         let capability = self.state.capabilities.remove(&id).ok_or_else(|| {
             RuntimeError::TypeError(
@@ -3314,12 +3314,12 @@ pub(crate) fn promise_static_any(
                 &mut self.heap,
                 &format!("__promise_agg_ok__{id}_{index}"),
                 crate::vm::native::NativeState::PromiseAggregate { id, index, fulfilled: true },
-            );
+            1, "");
             let err_fn = Self::native_state_fn(
                 &mut self.heap,
                 &format!("__promise_agg_err__{id}_{index}"),
                 crate::vm::native::NativeState::PromiseAggregate { id, index, fulfilled: false },
-            );
+            1, "");
             // 4.g: `Invoke(nextPromise, "then", …)` — `C.resolve` may hand back a
             // thenable, so the method is fetched instead of assuming a promise.
             let then_fn = match self.get_member(&next_promise, &then_key, module) {
@@ -3706,12 +3706,12 @@ pub(crate) fn promise_static_any(
                 &mut self.heap,
                 &format!("__promise_resolve__{id}"),
                 crate::vm::native::NativeState::PromiseResolve(id),
-            ),
+            1, ""),
             reject: Self::native_state_fn(
                 &mut self.heap,
                 &format!("__promise_reject__{id}"),
                 crate::vm::native::NativeState::PromiseReject(id),
-            ),
+            1, ""),
         }
     }
 
@@ -3744,13 +3744,13 @@ pub(crate) fn promise_static_any(
                             &mut self.heap,
                             &format!("__promise_resolve__{id}"),
                             crate::vm::native::NativeState::PromiseResolve(id),
-                        );
+                        1, "");
                     let reject =
                         Self::native_state_fn(
                             &mut self.heap,
                             &format!("__promise_reject__{id}"),
                             crate::vm::native::NativeState::PromiseReject(id),
-                        );
+                        1, "");
                     let then = match self.get_member(
                         &thenable,
                         &PropertyKey::well_known("then").expect("well-known name"),
@@ -3854,12 +3854,12 @@ pub(crate) fn promise_static_any(
             &mut self.heap,
             &format!("__promise_resolve__{id}"),
             crate::vm::native::NativeState::PromiseResolve(id),
-        );
+        1, "");
         let reject = Self::native_state_fn(
             &mut self.heap,
             &format!("__promise_reject__{id}"),
             crate::vm::native::NativeState::PromiseReject(id),
-        );
+        1, "");
         match self.invoke(executor, Value::Undefined, &[resolve, reject], module) {
             Ok(_) => {}
             Err(err) => {

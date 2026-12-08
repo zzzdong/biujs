@@ -191,7 +191,7 @@ impl NativeIteratorObject {
                     crate::vm::native::SpecialOp::ArrayIteratorFactory,
                 ),
             };
-            let nf = NativeFunctionObject::new(&name, entry);
+            let nf = NativeFunctionObject::new(&name, entry, 0, name.clone());
             Value::Object(heap.alloc(Object::NativeFunction(nf)))
         };
         let iterator_fn = mk(heap, ITERATOR_NATIVE_NAME.to_string(), None);

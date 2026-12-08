@@ -24,60 +24,60 @@ pub fn create_math_object(heap: &mut Heap) -> Value {
 
     // 每个方法一条记录：名字 + 实现。实现是 `fn` 指针（非捕获闭包），
     // 所以「是哪个方法」由**注册**决定一次，调用点不再解析字符串。
-    let methods: &[(&str, crate::vm::native::HeapImpl)] = &[
-        ("abs", |_h, _t, a| unary(a, f64::abs)),
-        ("acos", |_h, _t, a| unary(a, f64::acos)),
-        ("acosh", |_h, _t, a| unary(a, f64::acosh)),
-        ("asin", |_h, _t, a| unary(a, f64::asin)),
-        ("asinh", |_h, _t, a| unary(a, f64::asinh)),
-        ("atan", |_h, _t, a| unary(a, f64::atan)),
-        ("atanh", |_h, _t, a| unary(a, f64::atanh)),
-        ("cbrt", |_h, _t, a| unary(a, f64::cbrt)),
-        ("ceil", |_h, _t, a| unary(a, f64::ceil)),
-        ("cos", |_h, _t, a| unary(a, f64::cos)),
-        ("cosh", |_h, _t, a| unary(a, f64::cosh)),
-        ("exp", |_h, _t, a| unary(a, f64::exp)),
-        ("expm1", |_h, _t, a| unary(a, f64::exp_m1)),
-        ("floor", |_h, _t, a| unary(a, f64::floor)),
-        ("log", |_h, _t, a| unary(a, f64::ln)),
-        ("log10", |_h, _t, a| unary(a, f64::log10)),
-        ("log1p", |_h, _t, a| unary(a, f64::ln_1p)),
-        ("log2", |_h, _t, a| unary(a, f64::log2)),
-        ("sin", |_h, _t, a| unary(a, f64::sin)),
-        ("sinh", |_h, _t, a| unary(a, f64::sinh)),
-        ("sqrt", |_h, _t, a| unary(a, f64::sqrt)),
-        ("tan", |_h, _t, a| unary(a, f64::tan)),
-        ("tanh", |_h, _t, a| unary(a, f64::tanh)),
-        ("trunc", |_h, _t, a| unary(a, f64::trunc)),
-        ("round", |_h, _t, a| Ok(Value::Number(js_round(to_arg(a, 0))))),
-        ("fround", |_h, _t, a| Ok(Value::Number(to_arg(a, 0) as f32 as f64))),
-        ("sign", |_h, _t, a| Ok(Value::Number(js_sign(to_arg(a, 0))))),
-        ("clz32", |_h, _t, a| {
+    let methods: &[(&str, usize, crate::vm::native::HeapImpl)] = &[
+        ("abs", 1, |_h, _t, a| unary(a, f64::abs)),
+        ("acos", 1, |_h, _t, a| unary(a, f64::acos)),
+        ("acosh", 1, |_h, _t, a| unary(a, f64::acosh)),
+        ("asin", 1, |_h, _t, a| unary(a, f64::asin)),
+        ("asinh", 1, |_h, _t, a| unary(a, f64::asinh)),
+        ("atan", 1, |_h, _t, a| unary(a, f64::atan)),
+        ("atanh", 1, |_h, _t, a| unary(a, f64::atanh)),
+        ("cbrt", 1, |_h, _t, a| unary(a, f64::cbrt)),
+        ("ceil", 1, |_h, _t, a| unary(a, f64::ceil)),
+        ("cos", 1, |_h, _t, a| unary(a, f64::cos)),
+        ("cosh", 1, |_h, _t, a| unary(a, f64::cosh)),
+        ("exp", 1, |_h, _t, a| unary(a, f64::exp)),
+        ("expm1", 1, |_h, _t, a| unary(a, f64::exp_m1)),
+        ("floor", 1, |_h, _t, a| unary(a, f64::floor)),
+        ("log", 1, |_h, _t, a| unary(a, f64::ln)),
+        ("log10", 1, |_h, _t, a| unary(a, f64::log10)),
+        ("log1p", 1, |_h, _t, a| unary(a, f64::ln_1p)),
+        ("log2", 1, |_h, _t, a| unary(a, f64::log2)),
+        ("sin", 1, |_h, _t, a| unary(a, f64::sin)),
+        ("sinh", 1, |_h, _t, a| unary(a, f64::sinh)),
+        ("sqrt", 1, |_h, _t, a| unary(a, f64::sqrt)),
+        ("tan", 1, |_h, _t, a| unary(a, f64::tan)),
+        ("tanh", 1, |_h, _t, a| unary(a, f64::tanh)),
+        ("trunc", 1, |_h, _t, a| unary(a, f64::trunc)),
+        ("round", 1, |_h, _t, a| Ok(Value::Number(js_round(to_arg(a, 0))))),
+        ("fround", 1, |_h, _t, a| Ok(Value::Number(to_arg(a, 0) as f32 as f64))),
+        ("sign", 1, |_h, _t, a| Ok(Value::Number(js_sign(to_arg(a, 0))))),
+        ("clz32", 1, |_h, _t, a| {
             let n = crate::vm::to_uint32(to_arg(a, 0));
             Ok(Value::Number(n.leading_zeros() as f64))
         }),
-        ("imul", |_h, _t, a| {
+        ("imul", 2, |_h, _t, a| {
             let x = crate::vm::to_int32(to_arg(a, 0));
             let y = crate::vm::to_int32(to_arg(a, 1));
             Ok(Value::Number(x.wrapping_mul(y) as f64))
         }),
-        ("atan2", |_h, _t, a| {
+        ("atan2", 2, |_h, _t, a| {
             Ok(Value::Number(to_arg(a, 0).atan2(to_arg(a, 1))))
         }),
-        ("pow", |_h, _t, a| {
+        ("pow", 2, |_h, _t, a| {
             Ok(Value::Number(js_pow(to_arg(a, 0), to_arg(a, 1))))
         }),
-        ("max", |_h, _t, a| Ok(Value::Number(js_max(a)))),
-        ("min", |_h, _t, a| Ok(Value::Number(js_min(a)))),
-        ("hypot", |_h, _t, a| Ok(Value::Number(js_hypot(a)))),
-        ("random", |_h, _t, _a| Ok(Value::Number(pseudo_random()))),
+        ("max", 2, |_h, _t, a| Ok(Value::Number(js_max(a)))),
+        ("min", 2, |_h, _t, a| Ok(Value::Number(js_min(a)))),
+        ("hypot", 2, |_h, _t, a| Ok(Value::Number(js_hypot(a)))),
+        ("random", 0, |_h, _t, _a| Ok(Value::Number(pseudo_random()))),
     ];
     // Built-in methods are writable, non-enumerable and configurable (ES 17).
-    for (name, entry) in methods {
+    for (name, length, entry) in methods {
         let key = PropertyKey::intern(heap, name);
         let value = super::method_descriptor(Value::Object(heap.alloc(
             Object::NativeFunction(
-                NativeFunctionObject::new(&format!("Math.{name}"), crate::vm::native::NativeEntry::Heap(*entry)),
+                NativeFunctionObject::new(&format!("Math.{name}"), crate::vm::native::NativeEntry::Heap(*entry), *length, name.to_string()),
             ),
         )));
         let _ = math.define_property(heap, key, value);

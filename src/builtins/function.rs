@@ -110,15 +110,15 @@ pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 
     // `call` / `apply` / `bind` 的实现带在函数对象上（SpecialOp）。
     use crate::vm::native::SpecialOp;
-    for (name, op) in [
-        ("call", SpecialOp::FunctionCall),
-        ("apply", SpecialOp::FunctionApply),
-        ("bind", SpecialOp::FunctionBind),
+    for (name, length, op) in [
+        ("call", 1, SpecialOp::FunctionCall),
+        ("apply", 2, SpecialOp::FunctionApply),
+        ("bind", 1, SpecialOp::FunctionBind),
     ] {
         let key = PropertyKey::intern(heap, name);
         let value = super::method_descriptor(Value::Object(heap.alloc(
             Object::NativeFunction(
-                NativeFunctionObject::new(name, crate::vm::native::NativeEntry::VmSpecial(op)),
+                NativeFunctionObject::new(name, crate::vm::native::NativeEntry::VmSpecial(op), length, name.to_string()),
             ),
         )));
         p.define_property(heap, key, value).ok();
@@ -128,7 +128,7 @@ pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     {
         let key = PropertyKey::intern(heap, "toString");
         let value = super::method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new(FUNCTION_PROTO_TO_STRING_NATIVE, crate::vm::native::VmSlot::FunctionToString.entry()),
+            NativeFunctionObject::new(FUNCTION_PROTO_TO_STRING_NATIVE, crate::vm::native::VmSlot::FunctionToString.entry(), 0, "toString"),
         ))));
         p.define_property(heap, key, value).ok();
     }
@@ -139,7 +139,7 @@ pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     let thrower = Value::Object(heap.alloc(Object::NativeFunction(
         NativeFunctionObject::new(FUNCTION_THROW_TYPE_ERROR_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
                 crate::vm::native::SpecialOp::ThrowTypeError,
-            ),),
+            ), 0, "__throw_type_error__"),
     )));
     for name in ["caller", "arguments"] {
         let key = PropertyKey::intern(heap, name);
@@ -162,7 +162,7 @@ pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     let has_instance = Value::Object(heap.alloc(Object::NativeFunction(
         NativeFunctionObject::new(super::FUNCTION_HAS_INSTANCE_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
                 crate::vm::native::SpecialOp::FunctionHasInstance,
-            ),),
+            ), 0, "[Symbol.hasInstance]"),
     )));
     if let Value::Object(fn_ref) = &has_instance {
         if let Object::NativeFunction(nf) = &mut *fn_ref.borrow_mut() {

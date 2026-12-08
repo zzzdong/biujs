@@ -485,7 +485,7 @@ impl VM {
         let bound = Value::Object(self.heap.alloc(Object::NativeFunction(
             crate::vm::object::NativeFunctionObject::new(&format!("{BOUND_PREFIX}{id}"), crate::vm::native::NativeEntry::State(
                     crate::vm::native::NativeState::Bound(id),
-                ))
+                ), 0, format!("{BOUND_PREFIX}{id}"))
                 .with_construct(crate::vm::native::NativeConstruct::Bound(id)),
         )));
         // 重定义 `length` / `name`（`NativeFunctionObject::new` 已按合成名装过一份，

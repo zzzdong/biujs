@@ -117,7 +117,7 @@ pub fn register_set_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // `Set.prototype.size` is an accessor (ES 23.2.3.9).
     let getter = Value::Object(heap.alloc(Object::NativeFunction(NativeFunctionObject::new(SET_SIZE_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
         crate::vm::native::SpecialOp::SetSize,
-    )))));
+    ), 0, "get size"))));
     let desc = PropertyDescriptor {
         value: Value::Undefined,
         writable: false,

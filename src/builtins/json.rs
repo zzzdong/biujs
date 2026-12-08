@@ -32,10 +32,10 @@ pub fn register_json(heap: &mut Heap) -> Value {
 
     // `toJSON` / `replacer` / `reviver` 都是用户代码，实现在 VM。
     let parse = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new("JSON.parse", crate::vm::native::VmSlot::JsonParse.entry()),
+        crate::vm::object::NativeFunctionObject::new("JSON.parse", crate::vm::native::VmSlot::JsonParse.entry(), 2, "parse"),
     )));
     let stringify = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new("JSON.stringify", crate::vm::native::VmSlot::JsonStringify.entry()),
+        crate::vm::object::NativeFunctionObject::new("JSON.stringify", crate::vm::native::VmSlot::JsonStringify.entry(), 3, "stringify"),
     )));
     let _ = json.define_property(heap, PropertyKey::well_known("parse").expect("well-known name"), super::method_descriptor(parse));
     let _ = json.define_property(heap, PropertyKey::well_known("stringify").expect("well-known name"),
