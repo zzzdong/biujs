@@ -703,38 +703,31 @@ impl Builtins {
 
         // Error constructors with prototype property setup
         let error_constructors = [
-            ("Error", self.error_prototype),
-            ("TypeError", self.type_error_prototype),
-            ("ReferenceError", self.reference_error_prototype),
-            ("RangeError", self.range_error_prototype),
-            ("URIError", self.uri_error_prototype),
-            ("EvalError", self.eval_error_prototype),
-            ("SyntaxError", self.syntax_error_prototype),
+            (ErrorType::Error, self.error_prototype),
+            (ErrorType::TypeError, self.type_error_prototype),
+            (ErrorType::ReferenceError, self.reference_error_prototype),
+            (ErrorType::RangeError, self.range_error_prototype),
+            (ErrorType::URIError, self.uri_error_prototype),
+            (ErrorType::EvalError, self.eval_error_prototype),
+            (ErrorType::SyntaxError, self.syntax_error_prototype),
         ];
 
         let mut error_ctor: Option<crate::vm::gc::Gc<Object>> = None;
-        for (name, proto) in error_constructors {
+        for (kind, proto) in error_constructors {
+            let name = kind.name();
             let fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(name, VmSlot::ErrorCtor(name).entry()),
+                NativeFunctionObject::new(name, VmSlot::ErrorCtor(kind).entry()),
             )));
             // ES 20.5.6.2：%TypeError% 等 NativeError 构造器的 [[Prototype]]
             // 是 %Error%，不是 %Function.prototype%。
-            if name != "Error" {
+            if kind != ErrorType::Error {
                 if let (Value::Object(obj_ref), Some(base)) = (&fn_val, error_ctor) {
                     obj_ref.borrow_mut().set_prototype(Some(base));
                 }
             }
 
-            Self::link_constructor_prototype(heap, &fn_val, &proto, NativeConstruct::Error(match name {
-                "Error" => error::ErrorType::Error,
-                "TypeError" => error::ErrorType::TypeError,
-                "ReferenceError" => error::ErrorType::ReferenceError,
-                "RangeError" => error::ErrorType::RangeError,
-                "URIError" => error::ErrorType::URIError,
-                "EvalError" => error::ErrorType::EvalError,
-                _ => error::ErrorType::SyntaxError,
-            }));
-            if name == "Error" {
+            Self::link_constructor_prototype(heap, &fn_val, &proto, NativeConstruct::Error(kind));
+            if kind == ErrorType::Error {
                 if let Value::Object(obj_ref) = &fn_val {
                     error_ctor = Some(*obj_ref);
                 }

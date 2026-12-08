@@ -426,19 +426,21 @@ pub fn register_regexp_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // ES 22.2.5：`source` / `flags` / `global` / … 是 `RegExp.prototype` 上的
     // 只读 accessor。以前一个都没注册，`RegExp.prototype.source` 是 undefined，
     // `Object.getOwnPropertyDescriptor` 也查不到（15.2.3.3-4-212..215）。
-    for name in [
-        "source",
-        "flags",
-        "global",
-        "ignoreCase",
-        "multiline",
-        "sticky",
-        "unicode",
-        "dotAll",
+    use crate::vm::native::RegExpProp;
+    for prop in [
+        RegExpProp::Source,
+        RegExpProp::Flags,
+        RegExpProp::Global,
+        RegExpProp::IgnoreCase,
+        RegExpProp::Multiline,
+        RegExpProp::Sticky,
+        RegExpProp::Unicode,
+        RegExpProp::DotAll,
     ] {
+        let name = prop.as_str();
         let getter = Value::Object(heap.alloc(Object::NativeFunction(
             NativeFunctionObject::new(&format!("{REGEXP_GETTER_PREFIX}{name}"), crate::vm::native::NativeEntry::State(
-                    crate::vm::native::NativeState::RegExpGetter(name),
+                    crate::vm::native::NativeState::RegExpGetter(prop),
                 ),),
         )));
         let desc = PropertyDescriptor {

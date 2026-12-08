@@ -256,21 +256,10 @@ impl VM {
     /// ToPrimitive（Symbol 抛 TypeError，对象 valueOf/toString 可抛）。
     pub(crate) fn error_ctor_host(
         &mut self,
-        name: &'static str,
+        kind: crate::builtins::ErrorType,
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        use crate::builtins::ErrorType;
-        let kind = match name {
-            "Error" => ErrorType::Error,
-            "TypeError" => ErrorType::TypeError,
-            "ReferenceError" => ErrorType::ReferenceError,
-            "RangeError" => ErrorType::RangeError,
-            "SyntaxError" => ErrorType::SyntaxError,
-            "URIError" => ErrorType::URIError,
-            "EvalError" => ErrorType::EvalError,
-            _ => ErrorType::Error,
-        };
         let message = match args.first() {
             None | Some(Value::Undefined) => Value::Undefined,
             Some(value) => {

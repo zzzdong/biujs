@@ -123,7 +123,7 @@ pub(crate) enum NativeEntry {
     /// TypedArray 原型方法：方法名在注册期钉在函数对象上。
     VmTypedArray(&'static str),
     /// Error 构造器：种类在注册期钉在函数对象上。
-    ErrorCtor(&'static str),
+    ErrorCtor(crate::builtins::ErrorType),
     /// 尚未迁移的原型方法：名字在注册期固定，调用期直接查纯内建表。
     LegacyProto(&'static str),
     /// 尚未迁移的纯静态方法：同上，作为显式变体而非 `entry == None` 回退。
@@ -214,7 +214,35 @@ pub(crate) enum NativeState {
         id: u64,
         on_rejected: bool,
     },
-    RegExpGetter(&'static str),
+    RegExpGetter(RegExpProp),
+}
+
+/// `RegExp.prototype` 的只读取值器身份，取代名字字符串。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RegExpProp {
+    Source,
+    Flags,
+    Global,
+    IgnoreCase,
+    Multiline,
+    Sticky,
+    Unicode,
+    DotAll,
+}
+
+impl RegExpProp {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Flags => "flags",
+            Self::Global => "global",
+            Self::IgnoreCase => "ignoreCase",
+            Self::Multiline => "multiline",
+            Self::Sticky => "sticky",
+            Self::Unicode => "unicode",
+            Self::DotAll => "dotAll",
+        }
+    }
 }
 
 impl NativeEntry {
@@ -235,7 +263,7 @@ impl NativeEntry {
             NativeEntry::VmSpecial(op) => vm.special_host(op, this, args, module),
             NativeEntry::VmCollection(op) => vm.collection_host(op, this, args, module),
             NativeEntry::VmTypedArray(name) => vm.typed_array_proto_host(name, this, args, module),
-            NativeEntry::ErrorCtor(name) => vm.error_ctor_host(name, args, module),
+            NativeEntry::ErrorCtor(kind) => vm.error_ctor_host(kind, args, module),
             NativeEntry::LegacyProto(name) => {
                 crate::builtins::call_prototype_method(&mut vm.heap, this, name, args)
             }
@@ -322,7 +350,7 @@ pub(crate) enum VmSlot {
     ObjectLiteralProto,
     RequireObjectCoercible,
     ObjectProtoToLocaleString,
-    ErrorCtor(&'static str),
+    ErrorCtor(crate::builtins::ErrorType),
     ObjectProtoValueOf,
     SymbolProtoValueOf,
     ToPropertyKey,
@@ -747,8 +775,8 @@ impl VmSlot {
                 vm.object_literal_proto(args)
             });
         }
-        if let VmSlot::ErrorCtor(name) = self {
-            return NativeEntry::ErrorCtor(name);
+        if let VmSlot::ErrorCtor(kind) = self {
+            return NativeEntry::ErrorCtor(kind);
         }
         if matches!(self, VmSlot::RequireObjectCoercible) {
             return NativeEntry::Vm(|_vm, _this, args, _module| {
@@ -1255,7 +1283,7 @@ impl VM {
                 Ok(Value::Undefined)
             }
             NativeState::RegExpGetter(prop) => {
-                crate::builtins::regexp_prototype_getter(this, prop)
+                crate::builtins::regexp_prototype_getter(this, prop.as_str())
             }
             NativeState::PromiseFinally { id, on_rejected } => {
                 let callback = self.state.finally_handlers.get(&id).cloned();

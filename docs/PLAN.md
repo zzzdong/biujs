@@ -74,6 +74,14 @@
     `LegacyStatic` / `VmTypedArray(&str)` / `ErrorCtor(&str)` /
     `RegExpGetter(&str)`、`builtin_arity` 与 `install_metadata` 前缀解码、
     vm ⇄ builtins 模块环。
+12. **P4 第 3c 批（2026-12-08）**：`ErrorCtor(&str)` 改为 `ErrorType`、
+    `RegExpGetter(&str)` 改为穷举 `RegExpProp`，`NativeEntry` / `VmSlot` /
+    `NativeState` / `error_ctor_host` 与注册点同步；名字只在 `RegExpProp::as_str`
+    这一处映射到旧 getter 后端。全量 17929/10655/414，逐 test ID 无回退，
+    护栏 timeout 0 / step 0 / memory 3；首轮墙钟 549.4s 为环境离群，复测
+    105.0s 回到正常区间；编译警告 82 条。剩余：`LegacyProto` /
+    `LegacyStatic` / `VmTypedArray(&str)`、`builtin_arity` 与
+    `install_metadata` 前缀解码、vm ⇄ builtins 模块环。
 
 ## 每批验收
 
