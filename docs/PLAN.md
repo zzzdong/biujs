@@ -97,6 +97,13 @@
     timeout 0 / step 0 / memory 3，墙钟 85.6s，编译警告 82 条。
     剩余：把 name→metadata 的集中推导改为各注册点显式 `length` /
     `display_name`；解除 vm ⇄ builtins 模块环（底层类型下移）。
+15. **P4 第 3f 批（2026-12-08）**：`NativeSpec` 增加 `length` / `display_name`
+    字段，`NativeFunctionObject::new` 在注册期一次性算出并存入 spec；
+    `install_metadata` 与 `set_length` 只读写 spec，不再重复推导。全量
+    17929/10655/414，逐 test ID 无回退，护栏 timeout 0 / step 0 / memory 3；
+    首轮墙钟 290.4s 为环境离群，复测 85.0s 回到基线区间；编译警告 82 条。
+    剩余：把注册期的集中推导改为各调用点显式传值；解除 vm ⇄ builtins
+    模块环（底层类型下移）。
 
 ## 每批验收
 

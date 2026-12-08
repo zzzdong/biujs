@@ -2335,7 +2335,11 @@ impl NativeFunctionObject {
             // `Heap::alloc` injects `Function.prototype` from the heap's realm.
             base: OrdinaryObject::new(),
             constructible: false,
-            spec: crate::vm::native::NativeSpec::new(entry),
+            spec: crate::vm::native::NativeSpec::new(
+                entry,
+                crate::vm::native::builtin_arity(name),
+                crate::vm::native::display_name_for(name),
+            ),
         };
         obj.install_metadata();
         obj
@@ -2343,7 +2347,7 @@ impl NativeFunctionObject {
 
     /// 这个内建的调用实现（创建时已确定，不再有回退）。
     pub(crate) fn spec(&self) -> crate::vm::native::NativeSpec {
-        self.spec
+        self.spec.clone()
     }
 
     /// 钉住构造身份；与 `constructible` 标志一起由构造器注册点设置。
@@ -2378,14 +2382,13 @@ impl NativeFunctionObject {
     /// dispatch are stripped (`Object.keys.name` is `"keys"`, not
     /// `"Object.keys"`), while `self.name` keeps the dispatch name intact.
     fn install_metadata(&mut self) {
-        let display = crate::vm::native::display_name_for(&self.name);
+        let length = self.spec.length;
+        let display = self.spec.display_name.clone();
         // 顺序与 ES 一致：先 `length` 后 `name`（`own_keys` 按安装顺序给出）。
         self.base.install_descriptors([
             (
                 PropertyKey::well_known("length").expect("well-known name"),
-                function_metadata_descriptor(Value::Number(
-                    crate::vm::native::builtin_arity(&self.name) as f64,
-                )),
+                function_metadata_descriptor(Value::Number(length as f64)),
             ),
             (
                 PropertyKey::well_known("name").expect("well-known name"),
@@ -2397,6 +2400,7 @@ impl NativeFunctionObject {
     /// Overwrite the `length` own property (used where the arity table cannot
     /// tell two same-named built-ins apart).
     pub fn set_length(&mut self, length: usize) {
+        self.spec.length = length;
         self.base.install_descriptors([(
             PropertyKey::well_known("length").expect("well-known name"),
             function_metadata_descriptor(Value::Number(length as f64)),

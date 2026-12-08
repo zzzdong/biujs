@@ -393,25 +393,26 @@ pub(crate) enum NativeConstruct {
     Proxy,
 }
 
-/// 内建函数对象携带的完整 spec。
-///
-/// 非 `Option`：任何函数对象在创建时就必须有确定的调用与构造实现，因此
-/// 分派路径不再需要 `entry == None` 的名字回退。`length` / `display_name`
-/// 仍由 `install_metadata` 从名字推导，属于独立的元数据批次。
-#[derive(Clone, Copy, Debug)]
+/// 内建函数对象携带的完整 spec（调用、构造、length、display_name）。
+#[derive(Clone, Debug)]
 pub(crate) struct NativeSpec {
     pub(crate) call: NativeEntry,
     pub(crate) construct: NativeConstruct,
+    /// 规范的 `Function.length`，创建时就固定在 spec 上。
+    pub(crate) length: usize,
+    /// 可观察的 `Function.name`。
+    pub(crate) display_name: String,
 }
 
 impl NativeSpec {
-    pub(crate) fn new(call: NativeEntry) -> Self {
+    pub(crate) fn new(call: NativeEntry, length: usize, display_name: String) -> Self {
         Self {
             call,
             construct: NativeConstruct::None,
+            length,
+            display_name,
         }
     }
-
 }
 
 /// 只能 `new` 的构造器被直接调用时的统一错误实现。
