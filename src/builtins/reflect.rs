@@ -206,7 +206,11 @@ pub fn create_reflect_object(heap: &mut Heap) -> Value {
     for name in names {
         let key = PropertyKey::intern(heap, name);
 
-        let entry = vm_entry_for(name).unwrap_or(NativeEntry::LegacyStatic(name));
+        let entry = vm_entry_for(name).unwrap_or_else(|| {
+            NativeEntry::LegacyStatic(
+                crate::vm::native::StaticOp::from_name(name).expect("reflect static op"),
+            )
+        });
         let method = NativeFunctionObject::new(&format!("Reflect.{name}"), entry);
         let value = super::method_descriptor(Value::Object(heap.alloc(
             Object::NativeFunction(method),

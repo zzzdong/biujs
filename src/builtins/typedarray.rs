@@ -1050,7 +1050,7 @@ pub fn register_arraybuffer_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // 同 TypedArray 的 `subarray` / `slice`：这个闭包**永不被调用**，
     // `ArrayBuffer.prototype.slice` 实际由 `call_prototype_method` 按名字分派到
     // `ab_slice`（它需要 `heap`，而闭包签名拿不到）。
-    super::set_prototype_method_impl(proto, heap, "slice", crate::vm::native::VmSlot::LegacyProto("slice").entry());
+    super::set_prototype_method_impl(proto, heap, "slice", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("slice").expect("legacy proto op")).entry());
     let desc = accessor(heap, AB_BYTE_LENGTH_NATIVE, SpecialOp::AbByteLength);
     let _ = proto.borrow_mut().define_property(
         heap,
@@ -1077,7 +1077,7 @@ pub fn register_dataview_prototype(proto: &Gc<Object>, heap: &mut Heap) {
             proto,
             heap,
             name,
-            crate::vm::native::VmSlot::LegacyProto(name).entry(),
+            crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name(name).expect("legacy proto op")).entry(),
         );
     }
     let set_types: [(DataViewType, &str); 8] = [
@@ -1095,7 +1095,7 @@ pub fn register_dataview_prototype(proto: &Gc<Object>, heap: &mut Heap) {
             proto,
             heap,
             name,
-            crate::vm::native::VmSlot::LegacyProto(name).entry(),
+            crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name(name).expect("legacy proto op")).entry(),
         );
     }
     let desc = accessor(heap, DV_BUFFER_NATIVE, SpecialOp::DvBuffer);
@@ -1124,22 +1124,22 @@ pub fn register_typedarray_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         heap,
         "set",
         1,
-        VmSlot::TypedArrayProto("set").entry(),
+        VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("set").expect("typedarray proto op")).entry(),
     );
     // 下面这两个闭包**永不被调用**：`set_prototype_method` 只登记名字，实际分派
     // 在 `call_prototype_method` 里按名字走（`ta_subarray` / `ta_slice`）。留着
     // 只是为了满足签名，别被它误导成"subarray/slice 返回 undefined"。
-    super::set_prototype_method_impl(proto, heap, "subarray", VmSlot::TypedArrayProto("subarray").entry());
-    super::set_prototype_method_impl(proto, heap, "slice", VmSlot::TypedArrayProto("slice").entry());
-    super::set_prototype_method_impl(proto, heap, "fill", VmSlot::TypedArrayProto("fill").entry());
+    super::set_prototype_method_impl(proto, heap, "subarray", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("subarray").expect("typedarray proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "slice", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("slice").expect("typedarray proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "fill", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("fill").expect("typedarray proto op")).entry());
     // 只读 / 原地的一族（不需要回调 ⇒ 不需要 VM）：
-    super::set_prototype_method_impl(proto, heap, "indexOf", VmSlot::TypedArrayProto("indexOf").entry());
-    super::set_prototype_method_impl(proto, heap, "lastIndexOf", VmSlot::TypedArrayProto("lastIndexOf").entry());
-    super::set_prototype_method_impl(proto, heap, "includes", VmSlot::TypedArrayProto("includes").entry());
-    super::set_prototype_method_impl(proto, heap, "join", VmSlot::TypedArrayProto("join").entry());
-    super::set_prototype_method_impl(proto, heap, "reverse", VmSlot::TypedArrayProto("reverse").entry());
-    super::set_prototype_method_impl(proto, heap, "at", VmSlot::TypedArrayProto("at").entry());
-    super::set_prototype_method_impl(proto, heap, "copyWithin", VmSlot::TypedArrayProto("copyWithin").entry());
+    super::set_prototype_method_impl(proto, heap, "indexOf", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("indexOf").expect("typedarray proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "lastIndexOf", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("lastIndexOf").expect("typedarray proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "includes", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("includes").expect("typedarray proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "join", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("join").expect("typedarray proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "reverse", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("reverse").expect("typedarray proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "at", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("at").expect("typedarray proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "copyWithin", VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name("copyWithin").expect("typedarray proto op")).entry());
 
     // 回调一族（`map` / `filter` / …）：闭包**永不被调用**，实际由 VM 的
     // `try_typedarray_callback_method` 接手（它们要 invoke 回调，还得按 species
@@ -1156,7 +1156,7 @@ pub fn register_typedarray_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // ES2023 的一族：同样由 VM 分派 —— `findLast*` 要 invoke 谓词，`toSorted` 要
     // invoke 比较器，`with` / `toReversed` / `toSorted` 还要按 species 建新视图。
     for m in ["with", "toReversed", "toSorted", "findLast", "findLastIndex", "sort", "toString", "toLocaleString"] {
-        super::set_prototype_method_impl(proto, heap, m, VmSlot::TypedArrayProto(m).entry());
+        super::set_prototype_method_impl(proto, heap, m, VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name(m).expect("typedarray proto op")).entry());
     }
     // `get %TypedArray%.prototype[@@toStringTag]`（23.2.3.32）：返回接收者自己的
     // TypedArray 名，不是常量 —— 故必须是取值器而非数据属性。
@@ -1175,7 +1175,7 @@ pub fn register_typedarray_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         "reduce",
         "reduceRight",
     ] {
-        super::set_prototype_method_impl(proto, heap, m, VmSlot::TypedArrayProto(m).entry());
+        super::set_prototype_method_impl(proto, heap, m, VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name(m).expect("typedarray proto op")).entry());
     }
 
     let desc = accessor(heap, TA_LENGTH_NATIVE, SpecialOp::TaLength);

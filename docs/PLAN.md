@@ -82,6 +82,14 @@
     105.0s 回到正常区间；编译警告 82 条。剩余：`LegacyProto` /
     `LegacyStatic` / `VmTypedArray(&str)`、`builtin_arity` 与
     `install_metadata` 前缀解码、vm ⇄ builtins 模块环。
+13. **P4 第 3d 批（2026-12-08）**：`LegacyProto` / `LegacyStatic` /
+    `VmTypedArray` 的字符串形态改为穷举 `LegacyProtoOp` / `StaticOp` /
+    `TypedArrayProtoOp`，`VmSlot` / `NativeEntry` 与全部注册点同步；
+    名字只在各 `*Op::as_str` / `from_name` 的边界映射，spec 不再存字符串。
+    全量三轮 17929/10655/414，逐 test ID 无回退，护栏 timeout 0 / step 0 /
+    memory 3；其中两轮墙钟 529.7s / 549.4s 为环境离群，复测 84.9s 回到
+    基线区间；编译警告 82 条。剩余：`builtin_arity` 与 `install_metadata`
+    前缀解码、vm ⇄ builtins 模块环。
 
 ## 每批验收
 
