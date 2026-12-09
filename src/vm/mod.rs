@@ -3,6 +3,7 @@ pub(crate) mod native_hosts;
 pub(crate) mod exec;
 pub(crate) mod gc;
 pub(crate) mod runtime_ops;
+pub(crate) mod convert;
 pub(crate) mod native;
 pub mod atom;
 pub mod object;
@@ -393,7 +394,7 @@ impl VM {
             Value::Object(_) | Value::Function(_) => val,
             Value::Undefined | Value::Null => return false,
             other => {
-                boxed = crate::builtins::to_object(&mut self.heap, other).ok();
+                boxed = crate::vm::convert::to_object(&mut self.heap, other).ok();
                 match &boxed {
                     Some(value) => value,
                     None => return false,
@@ -505,7 +506,7 @@ impl VM {
             .borrow_mut()
             .insert(
                 PropertyKey::intern(&mut heap, "globalThis"),
-                crate::builtins::method_descriptor(state.global_object.clone()),
+                crate::vm::convert::method_descriptor(state.global_object.clone()),
             );
         // The global object is an ordinary object with `Object.prototype` as its
         // prototype, not a bare property bag.
@@ -621,7 +622,7 @@ impl VM {
             .borrow_mut()
             .insert(
                 PropertyKey::intern(&mut self.heap, "globalThis"),
-                crate::builtins::method_descriptor(self.state.global_object.clone()),
+                crate::vm::convert::method_descriptor(self.state.global_object.clone()),
             );
         self.state.set_global_prototype(self.builtins.object_prototype);
         if self.test_hosts {
@@ -695,7 +696,7 @@ impl VM {
         let host_val = Value::Object(self.heap.alloc(Object::Ordinary(host)));
         self.state.globals.borrow_mut().insert(
             PropertyKey::intern(&mut self.heap, "$262"),
-            crate::builtins::method_descriptor(host_val),
+            crate::vm::convert::method_descriptor(host_val),
         );
     }
 
@@ -928,7 +929,7 @@ impl VM {
         // supplies `length` and the index properties.
         let boxed = match receiver {
             Value::Object(_) | Value::Function(_) => None,
-            _ => Some(crate::builtins::to_object(&mut self.heap, receiver)?),
+            _ => Some(crate::vm::convert::to_object(&mut self.heap, receiver)?),
         };
         let target = boxed.as_ref().unwrap_or(receiver);
 
@@ -990,7 +991,7 @@ impl VM {
     ) -> Result<usize, RuntimeError> {
         let boxed = match receiver {
             Value::Object(_) | Value::Function(_) => None,
-            _ => Some(crate::builtins::to_object(&mut self.heap, receiver)?),
+            _ => Some(crate::vm::convert::to_object(&mut self.heap, receiver)?),
         };
         let target = boxed.as_ref().unwrap_or(receiver);
         let len_value = self.get_member(target, &PropertyKey::well_known("length").expect("well-known name"), module)?;
@@ -1020,7 +1021,7 @@ impl VM {
     ) -> Result<u64, RuntimeError> {
         let boxed = match receiver {
             Value::Object(_) | Value::Function(_) => None,
-            _ => Some(crate::builtins::to_object(&mut self.heap, receiver)?),
+            _ => Some(crate::vm::convert::to_object(&mut self.heap, receiver)?),
         };
         let target = boxed.as_ref().unwrap_or(receiver);
         let key = PropertyKey::well_known("length").expect("well-known name");
@@ -1325,7 +1326,7 @@ impl VM {
             // `Function.prototype.apply`, `Reflect.apply(f, null, null)` throws.
             Value::Object(_) => {
                 let length = self.get_member(value, &PropertyKey::well_known("length").expect("well-known name"), module)?;
-                let len = crate::builtins::to_length_throwing(&length)?;
+                let len = crate::vm::convert::to_length_throwing(&length)?;
                 let mut items = Vec::with_capacity(len as usize);
                 for index in 0..len {
                     let key = PropertyKey::element(&mut self.heap, index as u64);
@@ -1392,7 +1393,7 @@ impl VM {
         // `Array[Symbol.species]` returns its receiver, so the common case
         // resolves back to `Array`: build it directly instead of routing every
         // `slice` through Construct.
-        if crate::builtins::native_function_name(&species).as_deref() == Some("Array") {
+        if crate::vm::convert::native_function_name(&species).as_deref() == Some("Array") {
             return self.array_species_ordinary(len);
         }
         // Step 10: `? Construct(C, «len»)` — a non-constructible species is the
@@ -1446,7 +1447,7 @@ impl VM {
         // an absent argument reads as ToIntegerOf(undefined) = 0.
         let from = match args.get(1) {
             Some(v) if !v.is_undefined() => {
-                crate::builtins::to_integer_or_infinity_throwing(Some(v))?
+                crate::vm::convert::to_integer_or_infinity_throwing(Some(v))?
             }
             _ => {
                 if method == "indexOf" {
@@ -2374,7 +2375,7 @@ impl VM {
             Value::Object(_) | Value::Function(_) => self.to_primitive(&value, "number", module)?,
             other => other.clone(),
         };
-        let len = crate::builtins::to_length_throwing(&primitive)?;
+        let len = crate::vm::convert::to_length_throwing(&primitive)?;
         Ok(len.min(1 << 24) as usize)
     }
 
@@ -2483,7 +2484,7 @@ impl VM {
             return Ok(target);
         }
         // 6. 类数组分支。
-        let array_like = crate::builtins::to_object(&mut self.heap, source)?;
+        let array_like = crate::vm::convert::to_object(&mut self.heap, source)?;
         let len = self.array_from_length(&array_like, module)?;
         let target = if ctor_is_constructor {
             self.construct(this, &[Value::Number(len as f64)], module)?
@@ -2559,7 +2560,7 @@ impl VM {
         let length = self.get_member(source, &PropertyKey::well_known("length").expect("well-known name"), module)?;
         let array_like = !length.is_undefined();
         if array_like {
-            let len = crate::builtins::to_length_throwing(&length)?;
+            let len = crate::vm::convert::to_length_throwing(&length)?;
             for i in 0..len {
                 let key = PropertyKey::element(&mut self.heap, i as u64);
                 items.push(self.get_member(source, &key, module)?);
@@ -4609,7 +4610,7 @@ pub(crate) fn promise_static_any(
             // `delete "abc"[100]` 先 ToObject 再 [[Delete]]（结果总是 true）；
             // null/undefined 的 ToObject 按规范抛 TypeError。
             other => {
-                let boxed = crate::builtins::to_object(&mut self.heap, other)?;
+                let boxed = crate::vm::convert::to_object(&mut self.heap, other)?;
                 self.delete_member(&boxed, key, module)
             }
         }
@@ -5902,7 +5903,7 @@ pub(crate) fn promise_static_any(
         let is_default_factory = array_values_fn
             .as_ref()
             .is_some_and(|v| v.strict_eq(&factory))
-            || crate::builtins::native_function_name(&factory).as_deref()
+            || crate::vm::convert::native_function_name(&factory).as_deref()
                 == Some(crate::vm::iterator::ITERATOR_NATIVE_NAME);
 
         let state = match &src {
@@ -6214,7 +6215,7 @@ pub(crate) fn promise_static_any(
         if let Some(nt) = new_target_override {
             roots.push(nt);
         }
-        if crate::builtins::is_native_function(callee) {
+        if crate::vm::convert::is_native_function(callee) {
             return self.native_construct_from_value(callee, args, new_target_override, module);
         }
 
@@ -6357,7 +6358,7 @@ pub(crate) fn promise_static_any(
         }
         // Built-in constructors (Object, Array, Error, `f.bind(…)`, …) share
         // their `[[Construct]]` with the `New` opcode.
-        if crate::builtins::is_native_function(constructor_val) {
+        if crate::vm::convert::is_native_function(constructor_val) {
             return self.native_construct_from_value(constructor_val, args, new_target, module);
         }
 

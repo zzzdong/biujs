@@ -28,6 +28,10 @@ use crate::vm::value::Value;
 use crate::vm::native::{GlobalBuiltin, NativeConstruct, NativeEntry};
 
 pub use crate::vm::ObjectKind;
+pub use crate::vm::convert::{
+    wrapper_prototype, to_object, to_integer_or_infinity, to_uint16, to_uint32_number, next_char_boundary, require_object_coercible, to_string_throwing, to_number_throwing, string_receiver, require_string, to_integer_or_infinity_throwing, to_length_throwing, method_descriptor, require_number, is_native_function, native_function_name,
+};
+
 
 pub use array::{
     ARRAY_SPECIES_NATIVE, MAX_MATERIALIZED_LEN, array_constructor, validate_array_length,
@@ -108,63 +112,18 @@ pub fn register_wrapper_prototype(heap: &mut Heap, name: &'static str, proto: Gc
 
 /// Look up a built-in prototype in `heap`'s realm. Constructors take `&Heap`
 /// explicitly so two live VMs cannot hand each other a `Gc` from the wrong heap.
-pub fn wrapper_prototype(heap: &Heap, name: &str) -> Option<Gc<Object>> {
-    heap.realm().prototype(name)
-}
+
 
 /// ES `ToObject` (7.1.13): primitives are boxed in a wrapper object whose
 /// prototype is the corresponding built-in prototype; objects pass through;
 /// `undefined`/`null` raise `TypeError`.
-pub fn to_object(heap: &mut Heap, value: &Value) -> Result<Value, RuntimeError> {
-    match value {
-        Value::Object(_) | Value::Function(_) => Ok(value.clone()),
-        Value::Undefined | Value::Null => Err(RuntimeError::TypeError(
-            "Cannot convert undefined or null to object".to_string(),
-        )),
-        kind => {
-            let name: &'static str = match kind {
-                Value::Bool(_) => "Boolean",
-                Value::Number(_) => "Number",
-                Value::String(_) => "String",
-                Value::Symbol(_) => "Symbol",
-                _ => "Object",
-            };
-            let proto = wrapper_prototype(heap, name);
-            Ok(Value::Object(heap.alloc(Object::PrimitiveWrapper(
-                crate::vm::object::PrimitiveWrapperObject::new(value.clone(), proto),
-            ))))
-        }
-    }
-}
+
 
 /// ES `ToIntegerOrInfinity` (7.1.5), saturating `±Infinity` to `i64` bounds.
-pub fn to_integer_or_infinity(value: Option<&Value>) -> i64 {
-    let n = value.map(|v| v.to_number()).unwrap_or(f64::NAN);
-    if n.is_nan() {
-        return 0;
-    }
-    if n.is_infinite() {
-        return if n.is_sign_positive() { i64::MAX } else { i64::MIN };
-    }
-    let truncated = n.trunc();
-    if truncated >= i64::MAX as f64 {
-        i64::MAX
-    } else if truncated <= i64::MIN as f64 {
-        i64::MIN
-    } else {
-        truncated as i64
-    }
-}
+
 
 /// ES `ToUint16` (7.1.6): `ToNumber` first, then the value modulo 2**16.
-pub fn to_uint16(n: f64) -> u16 {
-    if n.is_nan() || n.is_infinite() || n == 0.0 {
-        return 0;
-    }
-    let truncated = n.trunc();
-    let rem = truncated % 65_536.0;
-    (rem as i64 % 65_536) as u16
-}
+
 
 // ─────────────────────────────────────────────────────────
 // Abstract operations with their abrupt completions
@@ -189,12 +148,7 @@ pub fn to_uint16(n: f64) -> u16 {
 /// `-1` is `4294967295`, not 0 — that is what makes
 /// `"a,b".split(",", -1)` keep both pieces while `"a,b".split(",", 0)` returns
 /// an empty array.
-pub fn to_uint32_number(n: f64) -> u32 {
-    if n.is_nan() || n.is_infinite() || n == 0.0 {
-        return 0;
-    }
-    (n.trunc().rem_euclid(4_294_967_296.0)) as u32
-}
+
 
 /// Next byte offset after `at` that sits on a `char` boundary (`at` itself is
 /// always one, and so is `s.len()`).
@@ -204,49 +158,18 @@ pub fn to_uint32_number(n: f64) -> u32 {
 /// anyway, so stepping by character is the same walk for every non-empty
 /// separator (the code-unit behaviour matters only for the empty separator,
 /// which has its own branch in `string::split_string`).
-pub fn next_char_boundary(s: &str, at: usize) -> usize {
-    let mut i = at + 1;
-    while i < s.len() && !s.is_char_boundary(i) {
-        i += 1;
-    }
-    i.min(s.len())
-}
 
-pub fn require_object_coercible(value: &Value) -> Result<&Value, RuntimeError> {
-    match value {
-        Value::Undefined | Value::Null => Err(RuntimeError::TypeError(
-            "Cannot convert undefined or null to object".to_string(),
-        )),
-        other => Ok(other),
-    }
-}
+
 
 /// ES `ToString` (7.1.12) as an operation that can be abrupt.
-pub fn to_string_throwing(value: &Value) -> Result<String, RuntimeError> {
-    match value {
-        Value::Symbol(_) => Err(RuntimeError::TypeError(
-            "Cannot convert a Symbol value to a string".to_string(),
-        )),
-        _ => Ok(value.to_js_string()),
-    }
-}
+
 
 /// ES `ToNumber` (7.1.3) as an operation that can be abrupt.
-pub fn to_number_throwing(value: &Value) -> Result<f64, RuntimeError> {
-    match value {
-        Value::Symbol(_) => Err(RuntimeError::TypeError(
-            "Cannot convert a Symbol value to a number".to_string(),
-        )),
-        _ => Ok(value.to_number()),
-    }
-}
+
 
 /// The preamble shared by nearly every `String.prototype` method:
 /// `RequireObjectCoercible(this)` followed by `ToString(this)`.
-pub fn string_receiver(value: &Value) -> Result<String, RuntimeError> {
-    require_object_coercible(value)?;
-    to_string_throwing(value)
-}
+
 
 /// `RequireString(this)` — ES 21.1.3.26 / 21.1.3.27.
 ///
@@ -254,69 +177,16 @@ pub fn string_receiver(value: &Value) -> Result<String, RuntimeError> {
 /// and **reject** everything else: `String.prototype.valueOf.call(123)` is a
 /// `TypeError`, it does not coerce (that is what `string_receiver` does, and
 /// why these two cannot share it).
-pub fn require_string(value: &Value) -> Result<String, RuntimeError> {
-    let incompatible = || {
-        RuntimeError::TypeError(
-            "String.prototype.toString/valueOf called on an incompatible receiver".to_string(),
-        )
-    };
-    match value {
-        Value::String(text) => Ok(text.to_string()),
-        Value::Object(obj_ref) => {
-            let borrowed = obj_ref.borrow();
-            if let crate::vm::gc::Object::PrimitiveWrapper(wrapper) = &*borrowed
-                && let Value::String(text) = wrapper.wrapped()
-            {
-                return Ok(text.to_string());
-            }
-            Err(incompatible())
-        }
-        _ => Err(incompatible()),
-    }
-}
+
 
 /// ES `ToIntegerOrInfinity` (7.1.5) that propagates `ToNumber`'s abrupt
 /// completion, saturating `±Infinity` to `i64` bounds.
-pub fn to_integer_or_infinity_throwing(value: Option<&Value>) -> Result<i64, RuntimeError> {
-    let n = match value {
-        Some(v) => to_number_throwing(v)?,
-        None => f64::NAN,
-    };
-    Ok(to_integer_or_infinity_from(n))
-}
 
-fn to_integer_or_infinity_from(n: f64) -> i64 {
-    if n.is_nan() {
-        return 0;
-    }
-    if n.is_infinite() {
-        return if n.is_sign_positive() { i64::MAX } else { i64::MIN };
-    }
-    let truncated = n.trunc();
-    if truncated >= i64::MAX as f64 {
-        i64::MAX
-    } else if truncated <= i64::MIN as f64 {
-        i64::MIN
-    } else {
-        truncated as i64
-    }
-}
+
 
 /// ES `ToLength` (7.1.19) that propagates `ToNumber`'s abrupt completion.
-pub fn to_length_throwing(value: &Value) -> Result<u64, RuntimeError> {
-    let n = to_number_throwing(value)?;
-    Ok(to_length_from(n))
-}
 
-fn to_length_from(n: f64) -> u64 {
-    if n.is_nan() || n <= 0.0 {
-        0
-    } else if n.is_infinite() {
-        (1u64 << 53) - 1
-    } else {
-        n.trunc().min(((1u64 << 53) - 1) as f64) as u64
-    }
-}
+
 
 /// `parseInt(string, radix)` — parses a leading integer in the given radix.
 /// `encodeURI` / `encodeURIComponent` (ES 19.2.6.?) — percent-encoding of the
@@ -1274,16 +1144,7 @@ impl Builtins {
 /// Attribute set of every built-in *method*: writable, non-enumerable,
 /// configurable. Applies to prototype methods, static methods and `constructor`
 /// back-references.
-pub fn method_descriptor(value: Value) -> PropertyDescriptor {
-    PropertyDescriptor {
-        value,
-        writable: true,
-        enumerable: false,
-        configurable: true,
-        getter: None,
-        setter: None,
-    }
-}
+
 
 /// Attribute set of a built-in *constant* (`Math.PI`, `Number.MAX_VALUE`, …):
 /// read-only, non-enumerable, non-configurable.
@@ -2129,26 +1990,7 @@ pub(crate) fn set_prototype_method_arity_impl(
 /// nothing else. `Number.prototype.toString.call({})` / `.call('1')` are
 /// TypeErrors, they do not coerce (that is `ToNumber`, which is a different
 /// operation and needs user `valueOf` anyway).
-pub fn require_number(value: &Value) -> Result<f64, RuntimeError> {
-    let incompatible = || {
-        RuntimeError::TypeError(
-            "Number.prototype method called on an incompatible receiver".to_string(),
-        )
-    };
-    match value {
-        Value::Number(n) => Ok(*n),
-        Value::Object(obj_ref) => {
-            let borrowed = obj_ref.borrow();
-            if let crate::vm::gc::Object::PrimitiveWrapper(wrapper) = &*borrowed
-                && let Value::Number(n) = wrapper.wrapped()
-            {
-                return Ok(*n);
-            }
-            Err(incompatible())
-        }
-        _ => Err(incompatible()),
-    }
-}
+
 
 /// `thisBooleanValue` — the Boolean twin of [`require_number`].
 pub fn require_boolean(value: &Value) -> Result<bool, RuntimeError> {
@@ -2171,32 +2013,13 @@ pub fn require_boolean(value: &Value) -> Result<bool, RuntimeError> {
         _ => Err(incompatible()),
     }
 }
-pub fn is_native_function(val: &Value) -> bool {
-    match val {
-        Value::Object(obj_ref) => obj_ref.borrow().kind() == ObjectKind::NativeFunction,
-        _ => false,
-    }
-}
+
 
 /// 是不是原生内建函数 —— **只判种类，不复制名字**（已有实现，调用路径上用它，
 /// 免得为了问一句"是不是原生"去 `clone` 一个名字串）。
-pub fn native_function_name(val: &Value) -> Option<String> {
-    match val {
-        Value::Object(obj_ref) => {
-            let borrowed = obj_ref.borrow();
-            if borrowed.kind() == ObjectKind::NativeFunction {
-                borrowed.as_native_function()
-                    .map(|f| f.name.clone())
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
+
 
 pub use object::{descriptor_to_value, object_keys, object_values};
-
 
 
 

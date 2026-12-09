@@ -71,7 +71,7 @@ impl VM {
         let _root_desc = self.root(&Value::Object(*desc_ref));
         let _root_raw = self.root(&raw);
         let prim = self.to_primitive(&raw, "number", module)?;
-        let n = crate::builtins::to_number_throwing(&prim)?;
+        let n = crate::vm::convert::to_number_throwing(&prim)?;
         let _ = desc_ref
             .borrow_mut()
             .property_set(&mut self.heap, value_key, Value::Number(n));
@@ -112,7 +112,7 @@ impl VM {
             Value::Object(_) | Value::Function(_) => self.to_primitive(value, "number", module)?,
             other => other.clone(),
         };
-        Ok(Value::Number(crate::builtins::to_number_throwing(&primitive)?))
+        Ok(Value::Number(crate::vm::convert::to_number_throwing(&primitive)?))
     }
 
     /// 对象字面量 `__proto__: value` 的原型设置：不经过
@@ -144,7 +144,7 @@ impl VM {
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        let n = crate::builtins::require_number(this)?;
+        let n = crate::vm::convert::require_number(this)?;
         let arg = args.first().filter(|v| !v.is_undefined());
         let radix = match arg {
             None => 10,
@@ -171,7 +171,7 @@ impl VM {
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        let n = crate::builtins::require_number(this)?;
+        let n = crate::vm::convert::require_number(this)?;
         let arg = args.first().filter(|v| !v.is_undefined());
         let value = match method {
             "toFixed" => {
@@ -264,7 +264,7 @@ impl VM {
             None | Some(Value::Undefined) => Value::Undefined,
             Some(value) => {
                 let primitive = self.to_primitive(value, "string", module)?;
-                Value::string(&crate::builtins::to_string_throwing(&primitive)?)
+                Value::string(&crate::vm::convert::to_string_throwing(&primitive)?)
             }
         };
         let mut call_args = vec![message];
@@ -287,14 +287,14 @@ impl VM {
                 "Error.prototype.toString called on non-object".to_string(),
             ));
         }
-        let boxed = crate::builtins::to_object(&mut self.heap, this)?;
+        let boxed = crate::vm::convert::to_object(&mut self.heap, this)?;
         let name_key = PropertyKey::intern(&mut self.heap, "name");
         let msg_key = PropertyKey::intern(&mut self.heap, "message");
         let name_val = self.get_member(&boxed, &name_key, module)?;
         let msg_val = self.get_member(&boxed, &msg_key, module)?;
         let to_string = |vm: &mut Self, value: &Value| -> Result<String, RuntimeError> {
             let primitive = vm.to_primitive(value, "string", module)?;
-            crate::builtins::to_string_throwing(&primitive)
+            crate::vm::convert::to_string_throwing(&primitive)
         };
         let name = if name_val.is_undefined() {
             "Error".to_string()
@@ -324,7 +324,7 @@ impl VM {
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        crate::builtins::require_object_coercible(receiver)?;
+        crate::vm::convert::require_object_coercible(receiver)?;
         let matches = crate::builtins::match_all_matches(
             &mut self.heap,
             receiver,
@@ -647,9 +647,9 @@ impl VM {
         if op == StringOp::Split {
             return self.string_prototype_split(this, args, module);
         }
-        crate::builtins::require_object_coercible(this)?;
+        crate::vm::convert::require_object_coercible(this)?;
         let text = if matches!(op, StringOp::ToString | StringOp::ValueOf) {
-            crate::builtins::require_string(this)?
+            crate::vm::convert::require_string(this)?
         } else {
             let primitive = match this {
                 Value::Object(_) | Value::Function(_) => {
@@ -657,7 +657,7 @@ impl VM {
                 }
                 other => other.clone(),
             };
-            crate::builtins::to_string_throwing(&primitive)?
+            crate::vm::convert::to_string_throwing(&primitive)?
         };
         let coerced = self.coerce_string_method_args(method, args, module)?;
         let dispatch_args: &[Value] = match &coerced {
@@ -687,11 +687,11 @@ impl VM {
         }
         // `RequireObjectCoercible(this)`：`String.prototype.trim.call(null)`
         // 是 TypeError，不能因为 `ToString(null)` 恰好是 "null" 就放过去。
-        crate::builtins::require_object_coercible(this)?;
+        crate::vm::convert::require_object_coercible(this)?;
         // `toString` / `valueOf` 例外：它们要求接收者**本身**是字符串
         // （21.1.3.26 / 21.1.3.27），不能把 `123` 悄悄转成 `"123"`。
         let text = if matches!(method, "toString" | "valueOf") {
-            crate::builtins::require_string(this)?
+            crate::vm::convert::require_string(this)?
         } else {
             let primitive = match this {
                 Value::Object(_) | Value::Function(_) => {
@@ -699,7 +699,7 @@ impl VM {
                 }
                 other => other.clone(),
             };
-            crate::builtins::to_string_throwing(&primitive)?
+            crate::vm::convert::to_string_throwing(&primitive)?
         };
         // 参数也要按规范逐个转换：`ToString(searchString)` /
         // `ToIntegerOrInfinity(position)` 对**对象**参数会跑用户的
@@ -887,7 +887,7 @@ impl VM {
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        crate::builtins::require_object_coercible(this)?;
+        crate::vm::convert::require_object_coercible(this)?;
         let separator = args.first().cloned().unwrap_or(Value::Undefined);
         // `@@split` 只对**对象**分隔符查找（ES 22.1.3.23 第 2 步 "If separator
         // is not Object, then …"）：原语分隔符不会走到原型上的 getter，
@@ -917,7 +917,7 @@ impl VM {
                     }
                     other => other.clone(),
                 };
-                crate::builtins::to_uint32_number(crate::builtins::to_number_throwing(&primitive)?)
+                crate::vm::convert::to_uint32_number(crate::vm::convert::to_number_throwing(&primitive)?)
             }
         };
         let separator_text = match &separator {
@@ -993,7 +993,7 @@ impl VM {
             // 内建层的 `to_js_string()` 只会给出 "[object Object]"。
             let pattern = if matches!(search, Value::Object(_) | Value::Function(_)) {
                 let primitive = self.to_primitive(&search, "string", module)?;
-                Value::string(&crate::builtins::to_string_throwing(&primitive)?)
+                Value::string(&crate::vm::convert::to_string_throwing(&primitive)?)
             } else {
                 search.clone()
             };
@@ -1010,7 +1010,7 @@ impl VM {
         // 走到这里说明 `replace` / `replaceAll` 的参数是没有 `@@replace` 的
         // 普通值 → 按字符串字面量替换（`split` 的字面量路径则由 builtins 里
         // 的实现处理）。
-        let text = match crate::builtins::string_receiver(this) {
+        let text = match crate::vm::convert::string_receiver(this) {
             Ok(text) => text,
             Err(_) => return Ok(None),
         };
@@ -1271,7 +1271,7 @@ impl VM {
         if method != "getOwnPropertyDescriptors" && !matches!(value, Value::Object(_) | Value::Function(_)) {
             return Ok(Value::Bool(true));
         }
-        let target = crate::builtins::to_object(&mut self.heap, &value)?;
+        let target = crate::vm::convert::to_object(&mut self.heap, &value)?;
         let keys_value = match self.proxy_static_trap("Reflect.ownKeys", &[target.clone()], module)? {
             Some(result) => result,
             None => {
@@ -1361,7 +1361,7 @@ impl VM {
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        let source = crate::builtins::to_object(
+        let source = crate::vm::convert::to_object(
             &mut self.heap,
             &args.first().cloned().unwrap_or(Value::Undefined),
         )?;
@@ -1725,7 +1725,7 @@ impl VM {
         // `ToObject(this value)`：原语接收者先装箱（`indexOf.call('ab','b')`）。
         let receiver = match this {
             Value::Object(_) | Value::Function(_) => this.clone(),
-            other => crate::builtins::to_object(&mut self.heap, other)?,
+            other => crate::vm::convert::to_object(&mut self.heap, other)?,
         };
         // `Get(O, "join")` 后调用它，可跑用户代码；否则回 Object.prototype.toString。
         if op == ArrayOp::ToString {
@@ -1780,10 +1780,10 @@ impl VM {
         this: &Value,
         _module: &Module,
     ) -> Result<Value, RuntimeError> {
-        crate::builtins::require_object_coercible(this)?;
+        crate::vm::convert::require_object_coercible(this)?;
         let target = match this {
             Value::Object(_) | Value::Function(_) => this.clone(),
-            other => crate::builtins::to_object(&mut self.heap, other)?,
+            other => crate::vm::convert::to_object(&mut self.heap, other)?,
         };
         self.make_array_iterator(&target, kind)
     }
@@ -1858,12 +1858,12 @@ impl VM {
     pub(crate) fn string_raw(&mut self, args: &[Value], module: &Module) -> Result<Value, RuntimeError> {
         let template = args.first().cloned().unwrap_or(Value::Undefined);
         // 1. `ToObject(template)`：非对象（含 undefined / null）是 TypeError。
-        let cooked = crate::builtins::to_object(&mut self.heap, &template)?;
+        let cooked = crate::vm::convert::to_object(&mut self.heap, &template)?;
         // 2. `Get(cooked, "raw")` 再 `ToObject` —— raw 常常是**字符串**
         //    （`String.raw({raw: "abc"})`），它的索引属性就是各段。
         let raw_key = PropertyKey::well_known("raw").expect("well-known name");
         let raw = self.get_member(&cooked, &raw_key, module)?;
-        let raw = crate::builtins::to_object(&mut self.heap, &raw)?;
+        let raw = crate::vm::convert::to_object(&mut self.heap, &raw)?;
         // 3. `ToLength(Get(raw, "length"))`：`ToNumber` 会跑用户 `valueOf`，
         //    Symbol 长度是 TypeError（`template-length-is-symbol-throws`）。
         let length_key = PropertyKey::well_known("length").expect("well-known name");
@@ -1876,7 +1876,7 @@ impl VM {
         };
         // 上限与 `array_like_length` 一致：只是声称 `length = 2**53-1` 的接收者
         // 不该把一次调用变成无限循环/无界分配。
-        let segments = crate::builtins::to_length_throwing(&length_value)?.min(1 << 24);
+        let segments = crate::vm::convert::to_length_throwing(&length_value)?.min(1 << 24);
         if segments == 0 {
             return Ok(Value::string(""));
         }
@@ -1888,7 +1888,7 @@ impl VM {
             // `ToString(Get(raw, nextKey))`：Symbol 段是 TypeError
             // （`nextkey-is-symbol-throws`）。
             let segment = self.to_primitive(&segment, "string", module)?;
-            out.push_str(&crate::builtins::to_string_throwing(&segment)?);
+            out.push_str(&crate::vm::convert::to_string_throwing(&segment)?);
             // 9.e：**最后一段之后立刻返回** —— 末尾不再插替换值，多余的替换值
             // 被忽略（`substitutions-are-limited-to-template-raw-length`：三个替换值
             // 配三段，第三段的 `toString` 根本不该被调用）。
@@ -1897,7 +1897,7 @@ impl VM {
             }
             if let Some(sub) = substitutions.get(index as usize) {
                 let sub = self.to_primitive(sub, "string", module)?;
-                out.push_str(&crate::builtins::to_string_throwing(&sub)?);
+                out.push_str(&crate::vm::convert::to_string_throwing(&sub)?);
             }
         }
         Ok(Value::string(&out))
@@ -2070,7 +2070,7 @@ impl VM {
                 let join_args = coerced.as_deref().unwrap_or(args);
                 let sep = match join_args.first() {
                     None | Some(Value::Undefined) => ",".to_string(),
-                    Some(v) => crate::builtins::to_string_throwing(v)?,
+                    Some(v) => crate::vm::convert::to_string_throwing(v)?,
                 };
                 let mut out = String::new();
                 for (i, e) in elements.iter().enumerate() {
@@ -2080,7 +2080,7 @@ impl VM {
                     if e.is_undefined() || matches!(e, Value::Null) {
                         continue;
                     }
-                    out.push_str(&crate::builtins::to_string_throwing(e)?);
+                    out.push_str(&crate::vm::convert::to_string_throwing(e)?);
                 }
                 return Ok(Some(Value::string(&out)));
             }
@@ -2092,7 +2092,7 @@ impl VM {
                 let source = args.first().cloned().unwrap_or(Value::Undefined);
                 // ES SetTypedArrayFromArrayLike 第 1 步是 ToObject(source)：
                 // 字符串等原语也有索引属性，null/undefined 才抛 TypeError。
-                let source = crate::builtins::to_object(&mut self.heap, &source)?;
+                let source = crate::vm::convert::to_object(&mut self.heap, &source)?;
                 // 先读 source 的 length（`array_like_length_raw` 走 `[[Get]]`，
                 // Symbol 长度是 TypeError），再转 offset —— 每次转换都跑用户代码。
                 let src_len = self.array_like_length_raw(&source, module)?.min(1 << 24);
@@ -2140,7 +2140,7 @@ impl VM {
                         }
                         other => other.clone(),
                     };
-                    let number = crate::builtins::to_number_throwing(&primitive)?;
+                    let number = crate::vm::convert::to_number_throwing(&primitive)?;
                     // 边读边写：ToNumber 抛错时，之前的元素必须已经写进目标。
                     {
                         let mut ta = target_ref.borrow_mut();
@@ -2170,12 +2170,12 @@ impl VM {
                     // 元素恒为 Number 原语：属性访问要先装箱成一个 Number
                     // wrapper，否则 `[[Get]]` 查不到 Number.prototype 上被
                     // 用户覆盖的 toLocaleString。
-                    let boxed = crate::builtins::to_object(&mut self.heap, e)?;
+                    let boxed = crate::vm::convert::to_object(&mut self.heap, e)?;
                     let method_value = self.get_member(&boxed, &locale_key, module)?;
                     let piece = self.invoke(&method_value, boxed, &[], module)?;
                     // ToString(piece) 可能是用户对象的 toString/valueOf。
                     let primitive = self.to_primitive(&piece, "string", module)?;
-                    out.push_str(&crate::builtins::to_string_throwing(&primitive)?);
+                    out.push_str(&crate::vm::convert::to_string_throwing(&primitive)?);
                 }
                 return Ok(Some(Value::string(&out)));
             }
@@ -2671,7 +2671,7 @@ impl VM {
             // （基本类型先装箱，索引属性长在包装对象上）。
             let target = match receiver {
                 Value::Object(_) | Value::Function(_) => receiver.clone(),
-                other => crate::builtins::to_object(&mut self.heap, other)
+                other => crate::vm::convert::to_object(&mut self.heap, other)
                     .unwrap_or_else(|_| other.clone()),
             };
             // 真实长度（不截到 1<<24）：`a[4294967294] = 2; a.lastIndexOf(2)`
@@ -2692,7 +2692,7 @@ impl VM {
             }
             let target = match receiver {
                 Value::Object(_) | Value::Function(_) => receiver.clone(),
-                other => crate::builtins::to_object(&mut self.heap, other)?,
+                other => crate::vm::convert::to_object(&mut self.heap, other)?,
             };
             return self
                 .array_copy_within_live(&target, len, args, module)
@@ -2727,7 +2727,7 @@ impl VM {
                 }
                 let method_value = self.get_member(&element, &locale_key, module)?;
                 let piece = self.invoke(&method_value, element, &[], module)?;
-                out.push_str(&crate::builtins::to_string_throwing(&piece)?);
+                out.push_str(&crate::vm::convert::to_string_throwing(&piece)?);
             }
             return Ok(Some(Value::string(&out)));
         }
@@ -2773,7 +2773,7 @@ impl VM {
             }
             let target = match receiver {
                 Value::Object(_) | Value::Function(_) => receiver.clone(),
-                other => crate::builtins::to_object(&mut self.heap, other)?,
+                other => crate::vm::convert::to_object(&mut self.heap, other)?,
             };
             // 真实长度，**不截到 1<<24**：`obj.length = 4294967296; obj.push(…)`
             // 必须返回 4294967299（`S15.4.4.7_A4_T1`）。搬运循环另有上限，
@@ -2801,7 +2801,7 @@ impl VM {
         // wrapper.
         let callback_receiver = match receiver {
             Value::Object(_) | Value::Function(_) => receiver.clone(),
-            other => crate::builtins::to_object(&mut self.heap, other)
+            other => crate::vm::convert::to_object(&mut self.heap, other)
                 .unwrap_or_else(|_| other.clone()),
         };
         let call = |vm: &mut Self,
@@ -3295,7 +3295,7 @@ impl VM {
             Value::Object(_) | Value::Function(_) => self.to_primitive(value, "number", module)?,
             other => other.clone(),
         };
-        crate::builtins::to_integer_or_infinity_throwing(Some(&primitive))
+        crate::vm::convert::to_integer_or_infinity_throwing(Some(&primitive))
     }
 
     /// `ToIntegerOrInfinity(arg)` 再按 `copyWithin` 的口径夹到 `[0, len]`
@@ -3382,12 +3382,12 @@ impl VM {
         // 名字形如 __defineGetter__（尾部也有下划线），不能直接 ends_with。
         let want_getter = method.trim_end_matches('_').ends_with("Getter");
         let defining = method.starts_with("__define");
-        crate::builtins::require_object_coercible(this)?;
+        crate::vm::convert::require_object_coercible(this)?;
         let get_key = PropertyKey::intern(&mut self.heap, "get");
         let set_key = PropertyKey::intern(&mut self.heap, "set");
         let obj = match this {
             Value::Object(_) | Value::Function(_) => this.clone(),
-            other => crate::builtins::to_object(&mut self.heap, other)?,
+            other => crate::vm::convert::to_object(&mut self.heap, other)?,
         };
 
         if defining {
@@ -3855,7 +3855,7 @@ impl VM {
                     }
                     _ => v.clone(),
                 };
-                crate::builtins::to_integer_or_infinity_throwing(Some(&primitive))?
+                crate::vm::convert::to_integer_or_infinity_throwing(Some(&primitive))?
             }
             None => {
                 if method == "indexOf" {
@@ -3949,7 +3949,7 @@ impl VM {
             Value::Object(_) | Value::Function(_) => self.to_primitive(value, "string", module)?,
             other => other.clone(),
         };
-        crate::builtins::to_string_throwing(&primitive)
+        crate::vm::convert::to_string_throwing(&primitive)
     }
 
     /// `Array.prototype` 的**读族**（`join` / `slice` / `includes` / `at` /
@@ -4148,7 +4148,7 @@ impl VM {
         let Some(v) = arg else { return Ok(missing) };
         // `ToIntegerOrInfinity` starts with `ToNumber`, which throws for a Symbol
         // (`[1, 2].at(Symbol())` is a TypeError, not index 0).
-        let n = crate::builtins::to_number_throwing(v)?;
+        let n = crate::vm::convert::to_number_throwing(v)?;
         if n.is_nan() {
             return Ok(0);
         }

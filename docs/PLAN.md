@@ -134,6 +134,14 @@
     完成**。全量 17929/10655/414，逐 test ID 与逐套件无回退，护栏
     timeout 0 / step 0 / memory 3，墙钟 99.6s，编译警告 82 条。
     P4 仅剩：解除 vm ⇄ builtins 模块环（底层类型下移）。
+20. **P4 第 4a 批（2026-12-09）**：19 个纯转换/函数元数据函数从 builtins
+    下移到 `vm::convert`（`to_object` / `to_string_throwing` / `method_descriptor`
+    / `native_function_name` 等），vm 侧改走本层，builtins 用重导出保持 API；
+    vm → builtins 调用点从 237 降到 159。全量 17929/10655/414，逐 test ID 与
+    逐套件无回退，护栏 timeout 0 / step 0 / memory 3；首轮墙钟 3695.4s 为
+    极端环境离群，复测 89.1s 回到基线区间；编译警告 82 条。
+    剩余 159 处调用主要是 VM 特有的内建实现后端（typedarray/reflect/proxy 等），
+    需要 RuntimeOps 端口或再下移一批类型才能彻底解环。
 
 ## 每批验收
 

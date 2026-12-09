@@ -2176,7 +2176,7 @@ pub fn new_function_object(
     .ok();
 
     // `F.prototype` inherits from `Object.prototype` (ES 9.2.3 step 4).
-    let proto_obj = match crate::builtins::wrapper_prototype(heap, "Object") {
+    let proto_obj = match crate::vm::convert::wrapper_prototype(heap, "Object") {
         Some(object_proto) => new_ordinary_object_with_prototype(heap, object_proto),
         None => new_ordinary_object(heap),
     };

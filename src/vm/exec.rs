@@ -557,7 +557,7 @@ impl VM {
         // `ToLength`：负数取 0，`NaN` 取 0。这里是参数列表的独立内存护栏，
         // 不是数组元素的存储策略（后者已改走稀疏模式）。
         const CREATE_LIST_MAX: i64 = 1 << 20;
-        let len = crate::builtins::to_integer_or_infinity(Some(&len_value)).max(0);
+        let len = crate::vm::convert::to_integer_or_infinity(Some(&len_value)).max(0);
         if len > CREATE_LIST_MAX {
             return Err(RuntimeError::RangeError(format!(
                 "CreateListFromArrayLike: length {len} is out of the supported range"
@@ -648,7 +648,7 @@ impl VM {
         if Self::is_proxy(callee) {
             return CalleeKind::Proxy;
         }
-        if crate::builtins::is_native_function(callee) {
+        if crate::vm::convert::is_native_function(callee) {
             return CalleeKind::Native;
         }
         match self.callable_func_id(callee) {
@@ -687,7 +687,7 @@ impl VM {
         }
         // 2. 原生内建：走函数对象自带的实现（未迁移的那批仍按名字分发，
         //    `Function.prototype.bind` 的产物也在其中）。
-        if crate::builtins::is_native_function(callee) {
+        if crate::vm::convert::is_native_function(callee) {
             let args = self.call_args_vec(args)?;
             let result = self.invoke_native(callee, this, &args, module)?;
             self.set_value(target, result)?;
@@ -861,7 +861,7 @@ impl VM {
         // the instance with `newTarget.prototype` (ES 9.1.14
         // GetPrototypeFromConstructor), which is what makes
         // `class C extends Error {}` produce a real error object.
-        if crate::builtins::is_native_function(callee) {
+        if crate::vm::convert::is_native_function(callee) {
             if let Some(new_target) = &new_target_override {
                 if new_target.is_object() {
                     return self.native_construct_from_value(
@@ -1338,12 +1338,12 @@ impl VM {
                 "Object.assign requires at least 1 argument".to_string(),
             ));
         };
-        let target = crate::builtins::to_object(&mut self.heap, target)?;
+        let target = crate::vm::convert::to_object(&mut self.heap, target)?;
         for source in args.iter().skip(1) {
             if matches!(source, Value::Undefined | Value::Null) {
                 continue;
             }
-            let source = crate::builtins::to_object(&mut self.heap, source)?;
+            let source = crate::vm::convert::to_object(&mut self.heap, source)?;
             // ES 19.1.2.1：OwnPropertyKeys 与 [[GetOwnProperty]] 都要走
             // Proxy trap；静态 own_keys 会让 Proxy 源看起来是空的。
             let keys_value = match self.proxy_static_trap("Reflect.ownKeys", &[source.clone()], module)? {
@@ -1555,7 +1555,7 @@ impl VM {
         };
         let gap = match &space {
             Value::Number(_) => " "
-                .repeat(crate::builtins::to_integer_or_infinity(Some(&space)).clamp(0, 10) as usize),
+                .repeat(crate::vm::convert::to_integer_or_infinity(Some(&space)).clamp(0, 10) as usize),
             Value::String(s) => s.chars().take(10).collect(),
             _ => String::new(),
         };
@@ -1563,7 +1563,7 @@ impl VM {
         // The value is reached through a synthetic wrapper object holding it
         // under the empty key, exactly as the spec's algorithm starts.
         let mut wrapper = crate::vm::object::OrdinaryObject::new();
-        if let Some(proto) = crate::builtins::wrapper_prototype(&self.heap, "Object") {
+        if let Some(proto) = crate::vm::convert::wrapper_prototype(&self.heap, "Object") {
             wrapper.set_prototype(Some(proto));
         }
         let root_key = PropertyKey::intern(&mut self.heap, "");
@@ -1810,7 +1810,7 @@ impl VM {
         }
 
         let mut holder = crate::vm::object::OrdinaryObject::new();
-        if let Some(proto) = crate::builtins::wrapper_prototype(&self.heap, "Object") {
+        if let Some(proto) = crate::vm::convert::wrapper_prototype(&self.heap, "Object") {
             holder.set_prototype(Some(proto));
         }
         let key = PropertyKey::intern(&mut self.heap, "");
@@ -1844,7 +1844,7 @@ impl VM {
                 // `length` 是真 `[[Get]]`（Proxy 的 get trap 可抛 / 可 coercion）。
                 let length_key = PropertyKey::well_known("length").expect("well-known name");
                 let length_val = self.get_member(&value, &length_key, module)?;
-                let len = crate::builtins::to_number_throwing(&length_val)?;
+                let len = crate::vm::convert::to_number_throwing(&length_val)?;
                 let len = if len.is_nan() || len <= 0.0 {
                     0
                 } else if len >= usize::MAX as f64 {
@@ -2862,7 +2862,7 @@ impl VM {
 
     /// bound function 的 target（不是 bound function 时是 `None`）。
     fn bound_function_target(&self, val: &Value) -> Option<Value> {
-        let name = crate::builtins::native_function_name(val)?;
+        let name = crate::vm::convert::native_function_name(val)?;
         let id: u32 = name.strip_prefix(BOUND_PREFIX)?.parse().ok()?;
         self.bound_functions.get(&id).map(|b| b.target.clone())
     }
@@ -2896,7 +2896,7 @@ impl VM {
             }
             Instr::RequireObjectCoercible { src } => {
                 let src = self.get_value(src)?;
-                crate::builtins::require_object_coercible(&src)?;
+                crate::vm::convert::require_object_coercible(&src)?;
             }
             Instr::MakeRest { dst, from } => {
                 // Collect the tail of the incoming arguments into a fresh
@@ -3502,7 +3502,7 @@ impl VM {
                 // 单独接一次：接收者的 `ToString` 与参数的 `ToPrimitive` 都要
                 // 跑用户代码，按名字分派的兜底拿不到 `module`。
                 // 是原生内建吗？只判种类，不复制名字（热路径）。
-                let is_native = crate::builtins::is_native_function(&method_val);
+                let is_native = crate::vm::convert::is_native_function(&method_val);
                 if !is_native {
                     // 原语 Number 也查不到属性表：这三个格式化方法的参数
                     // ToInteger 可跑用户代码，必须走同一个 VM host。

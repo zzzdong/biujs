@@ -1017,7 +1017,7 @@ impl VmSlot {
         if matches!(self, VmSlot::RequireObjectCoercible) {
             return NativeEntry::Vm(|_vm, _this, args, _module| {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
-                crate::builtins::require_object_coercible(&value)?;
+                crate::vm::convert::require_object_coercible(&value)?;
                 Ok(value)
             });
         }
@@ -1025,7 +1025,7 @@ impl VmSlot {
             return NativeEntry::Vm(|vm, this, _args, _module| {
                 // Object.prototype.valueOf does ToObject(this) and returns that
                 // object itself — primitives become wrappers.
-                crate::builtins::to_object(&mut vm.heap, this)
+                crate::vm::convert::to_object(&mut vm.heap, this)
             });
         }
         if matches!(self, VmSlot::SymbolProtoValueOf) {
