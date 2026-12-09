@@ -132,7 +132,7 @@ pub fn register_map_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("getOrInsert", CollectionOp::MapGetOrInsert),
         ("getOrInsertComputed", CollectionOp::MapGetOrInsertComputed),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry());
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
     // 迭代器工厂各带 slot：与 Array/Set 的同名方法靠函数身份区分。
     for (name, slot) in [
@@ -140,7 +140,7 @@ pub fn register_map_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("keys", VmSlot::MapKeys),
         ("values", VmSlot::MapValues),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, slot.entry());
+        super::set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
 
     // `size` is an accessor (ES 23.1.3.9): a getter with no setter.

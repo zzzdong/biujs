@@ -30,7 +30,7 @@ pub fn register_promise_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("catch", VmSlot::PromiseCatch),
         ("finally", VmSlot::PromiseFinally),
     ] {
-        set_prototype_method_impl(proto, heap, name, slot.entry());
+        set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
 }
 
@@ -53,6 +53,6 @@ pub fn register_promise_statics(ctor: &Value, heap: &mut Heap) {
         ("allSettled", VmSlot::PromiseAllSettled),
         ("any", VmSlot::PromiseAny),
     ] {
-        set_static_method_impl(ctor, name, heap, slot.entry());
+        set_static_method_impl(ctor, name, heap, slot.entry(), crate::builtins::builtin_arity(&format!("Promise.{name}")), &crate::builtins::display_name_for(&name));
     }
 }

@@ -17,7 +17,7 @@ pub fn register_boolean_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("toString", |_h, t, _a| boolean_to_string(t)),
     ];
     for (name, entry) in methods {
-        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry));
+        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
 }
 

@@ -112,6 +112,14 @@
     memory 3；墙钟 382.3s 为环境离群（同轮多次复测回落到 85s 区间）；
     编译警告 82 条。剩余：3 个通用注册 helper 的逐点显式化；
     vm ⇄ builtins 模块环（底层类型下移）。
+17. **P4 第 3h 批（2026-12-09）**：4 个通用注册 helper 改为显式接收
+    `length` / `display`，71 个调用点全部传值；字面量方法名写死元数据，
+    循环注册点按各自 owner 计算。修正静态方法的 owner 前缀与
+    `Object.assign` / `Proxy.revocable` / `String.raw` 的 arity，
+    消除一次 3 条逐 test ID 回退。全量 17929/10655/414，逐 test ID 与
+    逐套件无回退，护栏 timeout 0 / step 0 / memory 3，墙钟 94.8s，
+    编译警告 82 条。剩余：循环注册点仍按名字求 length；
+    vm ⇄ builtins 模块环（底层类型下移）。
 
 ## 每批验收
 

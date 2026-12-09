@@ -73,7 +73,7 @@ pub fn register_string_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("lastIndexOf", StringOp::LastIndexOf),
     ];
     for (name, op) in methods {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::StringProto(*op).entry());
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::StringProto(*op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
 }
 
@@ -115,7 +115,7 @@ pub fn register_string_statics(string_fn: &Value, heap: &mut Heap) {
         ("fromCharCode", crate::vm::native::VmSlot::StringFromCharCode),
         ("fromCodePoint", crate::vm::native::VmSlot::StringFromCodePoint),
     ] {
-        super::set_static_method_impl(string_fn, name, heap, slot.entry());
+        super::set_static_method_impl(string_fn, name, heap, slot.entry(), crate::builtins::builtin_arity(&format!("String.{name}")), &crate::builtins::display_name_for(&name));
     }
     // `String.raw`（ES 22.1.2.3）：读 `template.raw` 可能触发 getter，实现在 VM。
     super::set_static_method_impl(
@@ -123,7 +123,7 @@ pub fn register_string_statics(string_fn: &Value, heap: &mut Heap) {
         "raw",
         heap,
         crate::vm::native::VmSlot::StringRaw.entry(),
-    );
+    1, "raw");
 }
 
 /// `IsRegExp` 检查：`{startsWith,endsWith,includes}` 的第一个参数是正则时抛

@@ -155,7 +155,7 @@ pub fn register_weakmap_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("getOrInsert", CollectionOp::WeakMapGetOrInsert),
         ("getOrInsertComputed", CollectionOp::WeakMapGetOrInsertComputed),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry());
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
     super::define_string_tag(heap, proto, "WeakMap");
 }
@@ -168,7 +168,7 @@ pub fn register_weakset_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("has", CollectionOp::WeakSetHas),
         ("delete", CollectionOp::WeakSetDelete),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry());
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
     super::define_string_tag(heap, proto, "WeakSet");
 }

@@ -262,7 +262,7 @@ pub fn setup_error_prototype(
         heap,
         "toString",
         crate::vm::native::VmSlot::ErrorToString.entry(),
-    );
+    0, "toString");
 }
 
 /// Install the own `name` / `message` properties of a native error prototype.

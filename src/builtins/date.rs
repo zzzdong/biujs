@@ -331,15 +331,15 @@ pub fn register_date_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("setUTCMilliseconds", |_h, t, a| date_set_parts(t, "setUTCMilliseconds", a, 6, 1, true)),
     ];
     for (name, entry) in methods {
-        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry));
+        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
 }
 
 pub fn register_date_statics(ctor: &Value, heap: &mut Heap) {
     use super::set_static_method_impl;
-    set_static_method_impl(ctor, "now", heap, NativeEntry::Heap(|_h, _t, a| date_now(a)));
-    set_static_method_impl(ctor, "parse", heap, NativeEntry::Heap(|_h, _t, a| date_parse(a)));
-    set_static_method_impl(ctor, "UTC", heap, NativeEntry::Heap(|_h, _t, a| date_utc(a)));
+    set_static_method_impl(ctor, "now", heap, NativeEntry::Heap(|_h, _t, a| date_now(a)), 0, "now");
+    set_static_method_impl(ctor, "parse", heap, NativeEntry::Heap(|_h, _t, a| date_parse(a)), 0, "parse");
+    set_static_method_impl(ctor, "UTC", heap, NativeEntry::Heap(|_h, _t, a| date_utc(a)), 0, "UTC");
 }
 
 // ── instance behaviour ─────────────────────────────────────────────────────

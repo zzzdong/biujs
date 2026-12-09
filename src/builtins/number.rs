@@ -24,7 +24,7 @@ pub fn register_number_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("toLocaleString", |_h, t, _a| number_to_string_proto(t)),
     ];
     for (name, entry) in methods {
-        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry));
+        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
     use crate::vm::native::VmSlot;
     for (name, slot) in [
@@ -32,7 +32,7 @@ pub fn register_number_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("toExponential", VmSlot::NumberToExponential),
         ("toPrecision", VmSlot::NumberToPrecision),
     ] {
-        set_prototype_method_impl(proto, heap, name, slot.entry());
+        set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
     // `Number.prototype.toString.length` is 1（radix 算一个形参），
     // 其他所有 `toString` 都是 0，名字推不出来，只能显式给。
@@ -42,7 +42,7 @@ pub fn register_number_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         "toString",
         1,
         crate::vm::native::VmSlot::NumberToString.entry(),
-    );
+    "toString");
 }
 
 fn number_value_of(obj: &Value) -> Result<Value, RuntimeError> {
@@ -111,7 +111,7 @@ pub fn register_number_statics(number_fn: &Value, _proto: &Gc<Object>, heap: &mu
         ("parseFloat", |_h, _t, a| super::global_parse_float(a)),
     ];
     for (name, f) in pure {
-        set_static_method_impl(number_fn, name, heap, NativeEntry::Heap(*f));
+        set_static_method_impl(number_fn, name, heap, NativeEntry::Heap(*f), crate::builtins::builtin_arity(&format!("Number.{name}")), &crate::builtins::display_name_for(&name));
     }
 
     // Numeric constants live as own properties of the constructor.

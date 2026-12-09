@@ -103,7 +103,7 @@ pub fn register_set_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("isSupersetOf", CollectionOp::SetIsSupersetOf),
         ("isDisjointFrom", CollectionOp::SetIsDisjointFrom),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry());
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
     // 迭代器工厂各带 slot：与 Array/Map 的同名方法靠函数身份区分。
     for (name, slot) in [
@@ -111,7 +111,7 @@ pub fn register_set_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("keys", VmSlot::SetKeys),
         ("values", VmSlot::SetValues),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, slot.entry());
+        super::set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
 
     // `Set.prototype.size` is an accessor (ES 23.2.3.9).

@@ -90,6 +90,6 @@ pub fn create_proxy_constructor(heap: &mut Heap) -> Value {
         "revocable",
         heap,
         crate::vm::native::VmSlot::ProxyRevocable.entry(),
-    );
+    2, "revocable");
     ctor
 }

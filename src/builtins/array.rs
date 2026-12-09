@@ -55,7 +55,7 @@ pub fn register_array_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("with", ArrayOp::With),
     ];
     for (name, op) in methods {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::ArrayProto(*op).entry());
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::ArrayProto(*op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
 
     // 迭代器工厂也需要 VM；三个名字各自带 slot，不再由分派口按方法名猜。
@@ -64,7 +64,7 @@ pub fn register_array_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("keys", VmSlot::ArrayKeys),
         ("values", VmSlot::ArrayValues),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, slot.entry());
+        super::set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
 }
 
@@ -79,7 +79,7 @@ pub fn register_array_statics(array_fn: &Value, heap: &mut Heap) {
         ("of", VmSlot::ArrayOf),
         ("from", VmSlot::ArrayFrom),
     ] {
-        set_static_method_impl(array_fn, name, heap, slot.entry());
+        set_static_method_impl(array_fn, name, heap, slot.entry(), crate::builtins::builtin_arity(&format!("Array.{name}")), &crate::builtins::display_name_for(&name));
     }
     register_species_accessor(array_fn, heap);
 }

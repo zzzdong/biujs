@@ -244,8 +244,8 @@ pub const SYMBOL_DESCRIPTION_NATIVE: &str = "__symbol_description__";
 /// the VM's `call_prototype_method` performs the actual conversion.
 pub fn register_symbol_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 
-    super::set_prototype_method_impl(proto, heap, "toString", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("toString").expect("legacy proto op")).entry());
-    super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::SymbolProtoValueOf.entry());
+    super::set_prototype_method_impl(proto, heap, "toString", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("toString").expect("legacy proto op")).entry(), 0, "toString");
+    super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::SymbolProtoValueOf.entry(), 0, "valueOf");
 
     // ES 20.4.3.3 `Symbol.prototype[@@toPrimitive]`：先 thisSymbolValue
     //（Symbol wrapper 解包），再原样返回那个 Symbol。
@@ -326,7 +326,7 @@ pub fn register_symbol_statics(symbol_fn: &Value, symbol_proto: &Gc<Object>, hea
             ("keyFor", |_h, _t, a| symbol_key_for(a)),
         ];
         for (name, f) in pure {
-            super::set_static_method_impl(symbol_fn, name, heap, NativeEntry::Heap(*f));
+            super::set_static_method_impl(symbol_fn, name, heap, NativeEntry::Heap(*f), crate::builtins::builtin_arity(&format!("Symbol.{name}")), &crate::builtins::display_name_for(&name));
         }
 
         // Set Symbol.prototype

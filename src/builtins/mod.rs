@@ -745,7 +745,7 @@ impl Builtins {
                             Some(Value::Object(o)) if o.borrow().class_name() == "Error"
                         )))
                     }),
-                );
+                0, "isError");
             }
             globals.insert(PropertyKey::intern(heap, name), method_descriptor(fn_val));
         }
@@ -864,7 +864,7 @@ impl Builtins {
             crate::vm::native::NativeEntry::Heap(|_h, _t, args| {
                 typedarray::arraybuffer_is_view(args)
             }),
-        );
+        0, "isView");
         globals.insert(PropertyKey::intern(heap, "ArrayBuffer"), method_descriptor(ab_fn_val));
 
         // `DataView` (ES 25.3): a byte-addressable view over an `ArrayBuffer`.
@@ -899,8 +899,8 @@ impl Builtins {
         // 可能回调、还要 `new C(len)`，实现在 VM。八个具体构造器经
         // `[[Prototype]]` 继承即可，不必各自再登记一份。
         use crate::vm::native::VmSlot;
-        set_static_method_arity_impl(&ta_ctor, "from", heap, 1, VmSlot::TypedArrayFrom.entry());
-        set_static_method_impl(&ta_ctor, "of", heap, VmSlot::TypedArrayOf.entry());
+        set_static_method_arity_impl(&ta_ctor, "from", heap, 1, VmSlot::TypedArrayFrom.entry(), "from");
+        set_static_method_impl(&ta_ctor, "of", heap, VmSlot::TypedArrayOf.entry(), 0, "of");
         let ta_ctor_gc = match &ta_ctor {
             Value::Object(g) => *g,
             _ => unreachable!("刚分配的构造器"),
@@ -1001,7 +1001,7 @@ impl Builtins {
             "groupBy",
             heap,
             crate::vm::native::VmSlot::MapGroupBy.entry(),
-        );
+        0, "groupBy");
         register_wrapper_prototype(heap, "Map", self.map_prototype);
         // `Map[Symbol.species]` is an accessor returning its receiver
         // (ES 23.1.2.2); like `Array`'s, the getter is dispatched by the VM.
@@ -1990,6 +1990,8 @@ pub(crate) fn set_static_method_impl(
     name: &str,
     heap: &mut Heap,
     entry: crate::vm::native::NativeEntry,
+    length: usize,
+    display: &str,
 ) {
     let Value::Object(obj_ref) = obj else {
         return;
@@ -2002,7 +2004,7 @@ pub(crate) fn set_static_method_impl(
     };
     let key = PropertyKey::intern(heap, name);
     let desc = method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(&full, entry, builtin_arity(&full), display_name_for(&full)),
+        crate::vm::object::NativeFunctionObject::new(&full, entry, length, display),
     ))));
     let _ = obj_ref.borrow_mut().define_property(heap, key, desc);
 }
@@ -2013,8 +2015,9 @@ pub(crate) fn set_static_method_arity_impl(
     heap: &mut Heap,
     arity: usize,
     entry: crate::vm::native::NativeEntry,
+    display: &str,
 ) {
-    set_static_method_impl(obj, name, heap, entry);
+    set_static_method_impl(obj, name, heap, entry, arity, display);
     let Value::Object(obj_ref) = obj else {
         return;
     };
@@ -2260,10 +2263,12 @@ pub(crate) fn set_prototype_method_impl(
     heap: &mut Heap,
     name: &str,
     entry: crate::vm::native::NativeEntry,
+    length: usize,
+    display: &str,
 ) {
     let key = PropertyKey::intern(heap, name);
     let method_val = Value::Object(heap.alloc(Object::NativeFunction(
-        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}"), entry, builtin_arity(&format!("{PROTO_METHOD_PREFIX}{name}")), display_name_for(&format!("{PROTO_METHOD_PREFIX}{name}"))),
+        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}"), entry, length, display),
     )));
     let _ = proto
         .borrow_mut()
@@ -2278,10 +2283,11 @@ pub(crate) fn set_prototype_method_arity_impl(
     name: &str,
     arity: usize,
     entry: crate::vm::native::NativeEntry,
+    display: &str,
 ) {
     let key = PropertyKey::intern(heap, name);
     let mut method =
-        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}"), entry, builtin_arity(&format!("{PROTO_METHOD_PREFIX}{name}")), display_name_for(&format!("{PROTO_METHOD_PREFIX}{name}")));
+        crate::vm::object::NativeFunctionObject::new(&format!("{PROTO_METHOD_PREFIX}{name}"), entry, arity, display);
     method.set_length(arity);
     let value = method_descriptor(Value::Object(heap.alloc(Object::NativeFunction(method))));
     let _ = proto.borrow_mut().define_property(heap, key, value);
@@ -2357,3 +2363,5 @@ pub fn native_function_name(val: &Value) -> Option<String> {
 }
 
 pub use object::{descriptor_to_value, object_keys, object_values};
+
+

@@ -1036,12 +1036,12 @@ pub fn register_object_prototype(proto: &Gc<Object>, object_fn: &Value, heap: &m
         PropertyKey::well_known("toString").expect("well-known name"),
         desc,
     );
-    super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::ObjectProtoValueOf.entry());
+    super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::ObjectProtoValueOf.entry(), 0, "valueOf");
     // 闭包从不被调用（`set_prototype_method` 忽略它，真正走
     // `call_prototype_method` 的按名分派）；实现需要 heap，住在分派里。
-    super::set_prototype_method_impl(proto, heap, "hasOwnProperty", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("hasOwnProperty").expect("legacy proto op")).entry());
-    super::set_prototype_method_impl(proto, heap, "isPrototypeOf", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("isPrototypeOf").expect("legacy proto op")).entry());
-    super::set_prototype_method_impl(proto, heap, "propertyIsEnumerable", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("propertyIsEnumerable").expect("legacy proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "hasOwnProperty", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("hasOwnProperty").expect("legacy proto op")).entry(), 1, "hasOwnProperty");
+    super::set_prototype_method_impl(proto, heap, "isPrototypeOf", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("isPrototypeOf").expect("legacy proto op")).entry(), 1, "isPrototypeOf");
+    super::set_prototype_method_impl(proto, heap, "propertyIsEnumerable", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("propertyIsEnumerable").expect("legacy proto op")).entry(), 1, "propertyIsEnumerable");
     // ES B.2.2.1 / B.2.2.2（web 兼容遗留）：沿原型链找 accessor 的一半。
     // 找不到 ⇒ `undefined`；数据属性 ⇒ `undefined`。实现之前这两条路是靠
     // "方法不存在时静默返回 undefined" 的 bug 顺带跑过的（测试因此假绿），
@@ -1060,9 +1060,9 @@ pub fn register_object_prototype(proto: &Gc<Object>, object_fn: &Value, heap: &m
             name,
             arity,
             crate::vm::native::NativeEntry::VmSpecial(op),
-        );
+        &crate::builtins::display_name_for(&name));
     }
-    super::set_prototype_method_impl(proto, heap, "toLocaleString", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("toLocaleString").expect("legacy proto op")).entry());
+    super::set_prototype_method_impl(proto, heap, "toLocaleString", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("toLocaleString").expect("legacy proto op")).entry(), 0, "toLocaleString");
     let _ = proto.borrow_mut().define_property(
         heap,
         PropertyKey::well_known("constructor").expect("well-known name"),
@@ -1120,7 +1120,7 @@ pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, h
         ("is", |_h, _t, a| object_is(a)),
     ];
     for (name, f) in pure {
-        set_static_method_impl(object_fn, name, heap, NativeEntry::Heap(*f));
+        set_static_method_impl(object_fn, name, heap, NativeEntry::Heap(*f), crate::builtins::builtin_arity(&format!("Object.{name}")), &crate::builtins::display_name_for(&name));
     }
     // `assign` 要走真实的 `[[Get]]` / `[[Set]]`（访问器、Proxy trap），实现在 VM。
     set_static_method_impl(
@@ -1128,7 +1128,7 @@ pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, h
         "assign",
         heap,
         crate::vm::native::VmSlot::ObjectAssign.entry(),
-    );
+    2, "assign");
     // 下面几个要先在 VM 里做 ToPropertyKey / Proxy trap / 描述符 [[Get]]，
     // 再落到纯 builtin 表 —— 统一由 `VM::object_static_vm` 串起来。
     use crate::vm::native::VmSlot;
@@ -1138,25 +1138,25 @@ pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, h
         "__forInKeys__",
         heap,
         VmSlot::ForInKeys.entry(),
-    );
+    0, "__forInKeys__");
     set_static_method_impl(
         object_fn,
         "__objectLiteralProto__",
         heap,
         VmSlot::ObjectLiteralProto.entry(),
-    );
+    0, "__objectLiteralProto__");
     set_static_method_impl(
         object_fn,
         "__toPropertyKey__",
         heap,
         VmSlot::ToPropertyKey.entry(),
-    );
+    0, "__toPropertyKey__");
     set_static_method_impl(
         object_fn,
         "__requireObjectCoercible__",
         heap,
         VmSlot::RequireObjectCoercible.entry(),
-    );
+    0, "__requireObjectCoercible__");
     for (name, slot) in [
         ("defineProperty", VmSlot::ObjectDefineProperty),
         ("defineProperties", VmSlot::ObjectDefineProperties),
@@ -1178,6 +1178,6 @@ pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, h
         ("isExtensible", VmSlot::ObjectIsExtensible),
         ("preventExtensions", VmSlot::ObjectPreventExtensions),
     ] {
-        set_static_method_impl(object_fn, name, heap, slot.entry());
+        set_static_method_impl(object_fn, name, heap, slot.entry(), crate::builtins::builtin_arity(&format!("Object.{name}")), &crate::builtins::display_name_for(&name));
     }
 }
