@@ -127,6 +127,13 @@
     82 条。剩余 11 处循环点仍调用注册期 `builtin_arity`（Array/Boolean/Date/
     Number/String/Symbol/TypedArray/DataView/Object）；vm ⇄ builtins 模块环
     （底层类型下移）。
+19. **P4 第 3j 批（2026-12-09）**：剩余 11 处循环注册点的 arity 全部写进
+    各自方法表（Array/Boolean/Date/Number/String/Symbol/TypedArray/DataView/
+    Object），循环直接传值；`builtin_arity` / `display_name_for` 两个名字
+    元数据表已无任何调用者，删除。**至此 P4 第 1 项（元数据显式化）
+    完成**。全量 17929/10655/414，逐 test ID 与逐套件无回退，护栏
+    timeout 0 / step 0 / memory 3，墙钟 99.6s，编译警告 82 条。
+    P4 仅剩：解除 vm ⇄ builtins 模块环（底层类型下移）。
 
 ## 每批验收
 

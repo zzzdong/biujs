@@ -1062,41 +1062,41 @@ pub fn register_arraybuffer_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 /// `DataView.prototype`: the 8 `get*` / 8 `set*` methods and the three accessors
 /// (`buffer` / `byteLength` / `byteOffset`).
 pub fn register_dataview_prototype(proto: &Gc<Object>, heap: &mut Heap) {
-    let get_types: [(DataViewType, &str); 8] = [
-        (DataViewType::Int8, "getInt8"),
-        (DataViewType::Uint8, "getUint8"),
-        (DataViewType::Int16, "getInt16"),
-        (DataViewType::Uint16, "getUint16"),
-        (DataViewType::Int32, "getInt32"),
-        (DataViewType::Uint32, "getUint32"),
-        (DataViewType::Float32, "getFloat32"),
-        (DataViewType::Float64, "getFloat64"),
+    let get_types: [(DataViewType, &str, usize); 8] = [
+        (DataViewType::Int8, "getInt8", 1),
+        (DataViewType::Uint8, "getUint8", 1),
+        (DataViewType::Int16, "getInt16", 1),
+        (DataViewType::Uint16, "getUint16", 1),
+        (DataViewType::Int32, "getInt32", 1),
+        (DataViewType::Uint32, "getUint32", 1),
+        (DataViewType::Float32, "getFloat32", 1),
+        (DataViewType::Float64, "getFloat64", 1),
     ];
-    for (_ty, name) in get_types {
+    for (_ty, name, length) in get_types {
         super::set_prototype_method_impl(
             proto,
             heap,
             name,
             crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name(name).expect("legacy proto op")).entry(),
-        crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        length, name);
     }
-    let set_types: [(DataViewType, &str); 8] = [
-        (DataViewType::Int8, "setInt8"),
-        (DataViewType::Uint8, "setUint8"),
-        (DataViewType::Int16, "setInt16"),
-        (DataViewType::Uint16, "setUint16"),
-        (DataViewType::Int32, "setInt32"),
-        (DataViewType::Uint32, "setUint32"),
-        (DataViewType::Float32, "setFloat32"),
-        (DataViewType::Float64, "setFloat64"),
+    let set_types: [(DataViewType, &str, usize); 8] = [
+        (DataViewType::Int8, "setInt8", 2),
+        (DataViewType::Uint8, "setUint8", 2),
+        (DataViewType::Int16, "setInt16", 2),
+        (DataViewType::Uint16, "setUint16", 2),
+        (DataViewType::Int32, "setInt32", 2),
+        (DataViewType::Uint32, "setUint32", 2),
+        (DataViewType::Float32, "setFloat32", 2),
+        (DataViewType::Float64, "setFloat64", 2),
     ];
-    for (_ty, name) in set_types {
+    for (_ty, name, length) in set_types {
         super::set_prototype_method_impl(
             proto,
             heap,
             name,
             crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name(name).expect("legacy proto op")).entry(),
-        crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        length, name);
     }
     let desc = accessor(heap, DV_BUFFER_NATIVE, SpecialOp::DvBuffer);
     let _ = proto.borrow_mut().define_property(heap, PropertyKey::well_known("buffer").expect("well-known name"), desc);
@@ -1173,18 +1173,18 @@ pub fn register_typedarray_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     let _ = proto
         .borrow_mut()
         .define_property(heap, crate::builtins::to_string_tag_symbol_key(), desc);
-    for m in [
-        "map",
-        "filter",
-        "forEach",
-        "some",
-        "every",
-        "find",
-        "findIndex",
-        "reduce",
-        "reduceRight",
+    for (m, length) in [
+        ("map", 1),
+        ("filter", 1),
+        ("forEach", 1),
+        ("some", 1),
+        ("every", 1),
+        ("find", 1),
+        ("findIndex", 1),
+        ("reduce", 1),
+        ("reduceRight", 1),
     ] {
-        super::set_prototype_method_impl(proto, heap, m, VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name(m).expect("typedarray proto op")).entry(), crate::builtins::builtin_arity(&m), &crate::builtins::display_name_for(&m));
+        super::set_prototype_method_impl(proto, heap, m, VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name(m).expect("typedarray proto op")).entry(), length, m);
     }
 
     let desc = accessor(heap, TA_LENGTH_NATIVE, SpecialOp::TaLength);

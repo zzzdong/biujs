@@ -19,12 +19,12 @@ pub fn register_number_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 
     // 归属（Number 而非 String/Array）现在由函数对象身份携带，`this` 只做
     // brand check（`require_number`），分派口不再按接收者形状猜。
-    let methods: &[(&str, HeapImpl)] = &[
-        ("valueOf", |_h, t, _a| number_value_of(t)),
-        ("toLocaleString", |_h, t, _a| number_to_string_proto(t)),
+    let methods: &[(&str, usize, HeapImpl)] = &[
+        ("valueOf", 0, |_h, t, _a| number_value_of(t)),
+        ("toLocaleString", 0, |_h, t, _a| number_to_string_proto(t)),
     ];
-    for (name, entry) in methods {
-        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+    for (name, length, entry) in methods {
+        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry), *length, name);
     }
     use crate::vm::native::VmSlot;
     for (name, length, slot) in [
@@ -94,11 +94,11 @@ pub fn number_constructor(args: &[Value]) -> Result<Value, RuntimeError> {
 
 pub fn register_number_statics(number_fn: &Value, _proto: &Gc<Object>, heap: &mut Heap) {
     use super::set_static_method_impl;
-    let pure: &[(&str, HeapImpl)] = &[
-        ("isNaN", |_h, _t, a| number_is_nan(a)),
-        ("isFinite", |_h, _t, a| number_is_finite(a)),
-        ("isInteger", |_h, _t, a| number_is_integer(a)),
-        ("isSafeInteger", |_h, _t, a| {
+    let pure: &[(&str, usize, HeapImpl)] = &[
+        ("isNaN", 1, |_h, _t, a| number_is_nan(a)),
+        ("isFinite", 1, |_h, _t, a| number_is_finite(a)),
+        ("isInteger", 1, |_h, _t, a| number_is_integer(a)),
+        ("isSafeInteger", 1, |_h, _t, a| {
             // ES 20.1.2.5：非 Number 值直接 false，不做 ToNumber。
             Ok(Value::Bool(match a.first() {
                 Some(Value::Number(n)) => {
@@ -107,11 +107,11 @@ pub fn register_number_statics(number_fn: &Value, _proto: &Gc<Object>, heap: &mu
                 _ => false,
             }))
         }),
-        ("parseInt", |_h, _t, a| super::global_parse_int(a)),
-        ("parseFloat", |_h, _t, a| super::global_parse_float(a)),
+        ("parseInt", 2, |_h, _t, a| super::global_parse_int(a)),
+        ("parseFloat", 1, |_h, _t, a| super::global_parse_float(a)),
     ];
-    for (name, f) in pure {
-        set_static_method_impl(number_fn, name, heap, NativeEntry::Heap(*f), crate::builtins::builtin_arity(&format!("Number.{name}")), &crate::builtins::display_name_for(&name));
+    for (name, length, f) in pure {
+        set_static_method_impl(number_fn, name, heap, NativeEntry::Heap(*f), *length, name);
     }
 
     // Numeric constants live as own properties of the constructor.

@@ -1060,7 +1060,7 @@ pub fn register_object_prototype(proto: &Gc<Object>, object_fn: &Value, heap: &m
             name,
             arity,
             crate::vm::native::NativeEntry::VmSpecial(op),
-        &crate::builtins::display_name_for(&name));
+        name);
     }
     super::set_prototype_method_impl(proto, heap, "toLocaleString", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("toLocaleString").expect("legacy proto op")).entry(), 0, "toLocaleString");
     let _ = proto.borrow_mut().define_property(

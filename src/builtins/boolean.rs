@@ -12,12 +12,12 @@ pub fn register_boolean_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     use crate::vm::native::{HeapImpl, NativeEntry};
 
     // 归属写在函数对象上，`thisBooleanValue` 留在实现里做 brand check。
-    let methods: &[(&str, HeapImpl)] = &[
-        ("valueOf", |_h, t, _a| boolean_value_of(t)),
-        ("toString", |_h, t, _a| boolean_to_string(t)),
+    let methods: &[(&str, usize, HeapImpl)] = &[
+        ("valueOf", 0, |_h, t, _a| boolean_value_of(t)),
+        ("toString", 0, |_h, t, _a| boolean_to_string(t)),
     ];
-    for (name, entry) in methods {
-        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+    for (name, length, entry) in methods {
+        set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry), *length, name);
     }
 }
 
