@@ -1,11 +1,11 @@
-pub(crate) use crate::vm::convert::to_uint32;
+pub use crate::vm::convert::{array_constructor};
 pub use crate::vm::convert::validate_array_length;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
-use crate::vm::object::{ArrayObject, JSObject};
+use crate::vm::object::ArrayObject;
 use crate::vm::property::ObjectKind;
 use crate::vm::property::PropertyKey;
 use crate::vm::value::Value;
@@ -123,31 +123,7 @@ fn register_species_accessor(array_fn: &Value, heap: &mut Heap) {
 /// raises `RangeError` instead of trying to allocate gigabytes up front.
 pub const MAX_MATERIALIZED_LEN: usize = 1 << 20;
 
-pub fn array_constructor(heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
-    if args.len() == 1 {
-        if let Value::Number(n) = args[0] {
-            // ES `Array(len)`: `intLen = ToUint32(len)` and `len` must equal it.
-            // This rejects NaN, ±Infinity, negatives, non-integers and anything
-            // >= 2**32 (previously `new Array(2**32)` tried to allocate 96 GB).
-            let int_len = to_uint32(n);
-            if n != int_len as f64 {
-                return Err(RuntimeError::RangeError("Invalid array length".to_string()));
-            }
-            let len = int_len as usize;
-            // `new Array(n)` is `n` **holes**, not `n` `undefined` elements:
-            // `0 in new Array(3)` is false and `Object.keys` is empty. Only the
-            // length moves, so the `MAX_MATERIALIZED_LEN` guard is no longer
-            // needed on this path — nothing is allocated.
-            let arr = ArrayObject::with_length(len);
-            return Ok(Value::Object(heap.alloc(Object::Array(arr))));
-        }
-    }
-    let mut arr = ArrayObject::new();
-    for arg in args {
-        arr.push(arg.clone())?;
-    }
-    Ok(Value::Object(heap.alloc(Object::Array(arr))))
-}
+
 
 /// Validate an array `length` assignment, returning the new length or `Err`
 /// when the spec requires a `RangeError` (ES 10.4.2.4: `ToUint32` round-trip).

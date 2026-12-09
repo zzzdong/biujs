@@ -1,3 +1,4 @@
+pub use crate::vm::convert::{object_constructor};
 pub use crate::vm::convert::{descriptor_to_value, object_prototype_to_string};
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
@@ -10,28 +11,7 @@ use std::rc::Rc;
 
 use super::set_static_method_impl;
 
-pub fn object_constructor(heap: &mut super::Heap, args: &[Value]) -> Result<Value, RuntimeError> {
-    match args.first() {
-        // `Object()` / `Object(null)` / `Object(undefined)`: an empty ordinary
-        // object. The prototype comes from the wrapper registry (a plain
-        // `Object()` call reaches this builtin without the VM's `New` prologue,
-        // which would otherwise leave the object prototype-less).
-        None => {
-            let proto = super::wrapper_prototype(heap, "Object");
-            let mut obj = crate::vm::object::OrdinaryObject::new();
-            obj.set_prototype(proto);
-            Ok(Value::Object(heap.alloc(Object::Ordinary(obj))))
-        }
-        Some(v) if matches!(v, Value::Undefined | Value::Null) => {
-            let proto = super::wrapper_prototype(heap, "Object");
-            let mut obj = crate::vm::object::OrdinaryObject::new();
-            obj.set_prototype(proto);
-            Ok(Value::Object(heap.alloc(Object::Ordinary(obj))))
-        }
-        // `Object(value)`: ToObject — primitives are boxed in wrapper objects.
-        Some(v) => super::to_object(heap, v),
-    }
-}
+
 
 /// Own enumerable string keys of a value, applying `ToObject` first.
 ///

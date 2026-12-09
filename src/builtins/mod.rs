@@ -28,6 +28,7 @@ use crate::vm::value::Value;
 use crate::vm::native::{GlobalBuiltin, NativeConstruct, NativeEntry};
 
 pub use crate::vm::ObjectKind;
+pub use crate::vm::convert::{global_encode_uri};
 pub use crate::vm::convert::{is_unknown_builtin, number_to_string, number_to_string_radix};
 pub use crate::vm::convert::{
     wrapper_prototype, to_object, to_integer_or_infinity, to_uint16, to_uint32_number, next_char_boundary, require_object_coercible, to_string_throwing, to_number_throwing, string_receiver, require_string, to_integer_or_infinity_throwing, to_length_throwing, method_descriptor, require_number, is_native_function, native_function_name,
@@ -192,21 +193,6 @@ pub fn register_wrapper_prototype(heap: &mut Heap, name: &'static str, proto: Gc
 /// `parseInt(string, radix)` — parses a leading integer in the given radix.
 /// `encodeURI` / `encodeURIComponent` (ES 19.2.6.?) — percent-encoding of the
 /// UTF-8 bytes, keeping the unescaped set the spec lists for each function.
-pub(crate) fn global_encode_uri(args: &[Value], whole_uri: bool) -> Result<Value, RuntimeError> {
-    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        let keep = b.is_ascii_alphanumeric()
-            || matches!(b, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')')
-            || (whole_uri && matches!(b, b';' | b',' | b'/' | b'?' | b':' | b'@' | b'&' | b'=' | b'+' | b'$' | b'#'));
-        if keep {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    Ok(Value::string(&out))
-}
 
 /// `decodeURI` / `decodeURIComponent` — the inverse. A malformed escape is a
 /// URIError per the spec; the engine has no `URIError` variant of

@@ -6666,14 +6666,14 @@ pub(crate) fn promise_static_any(
             args
         };
         let result = match construct {
-            NativeConstruct::Object => crate::builtins::object_constructor(&mut self.heap, args),
-            NativeConstruct::Array => crate::builtins::array_constructor(&mut self.heap, args),
-            NativeConstruct::Boolean => crate::builtins::boolean_constructor(args),
-            NativeConstruct::Number => crate::builtins::number_constructor(args),
-            NativeConstruct::String => crate::builtins::string_constructor(args),
-            NativeConstruct::Function => crate::builtins::function_constructor(&mut self.heap, args),
+            NativeConstruct::Object => crate::vm::convert::object_constructor(&mut self.heap, args),
+            NativeConstruct::Array => crate::vm::convert::array_constructor(&mut self.heap, args),
+            NativeConstruct::Boolean => crate::vm::convert::boolean_constructor(args),
+            NativeConstruct::Number => crate::vm::convert::number_constructor(args),
+            NativeConstruct::String => crate::vm::convert::string_constructor(args),
+            NativeConstruct::Function => crate::vm::convert::function_constructor(&mut self.heap, args),
             NativeConstruct::Error(kind) => {
-                crate::builtins::error_constructor(&mut self.heap, kind, args)
+                crate::vm::convert::error_constructor(&mut self.heap, kind, args)
             }
             NativeConstruct::RegExp => {
                 crate::builtins::regexp_construct_value(&mut self.heap, args, None)

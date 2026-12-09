@@ -176,7 +176,7 @@ impl VM {
         let value = match method {
             "toFixed" => {
                 let digits = self.to_integer_or_infinity_arg(arg, 0, module)?;
-                return crate::builtins::number_to_fixed_ready(n, Some(digits));
+                return crate::vm::convert::number_to_fixed_ready(n, Some(digits));
             }
             "toExponential" => match arg {
                 None => None,
@@ -189,9 +189,9 @@ impl VM {
         };
         match method {
             "toExponential" => {
-                crate::builtins::number_to_exponential_ready(n, value)
+                crate::vm::convert::number_to_exponential_ready(n, value)
             }
-            _ => crate::builtins::number_to_precision_ready(n, value),
+            _ => crate::vm::convert::number_to_precision_ready(n, value),
         }
     }
 
@@ -256,7 +256,7 @@ impl VM {
     /// ToPrimitive（Symbol 抛 TypeError，对象 valueOf/toString 可抛）。
     pub(crate) fn error_ctor_host(
         &mut self,
-        kind: crate::builtins::ErrorType,
+        kind: crate::vm::convert::ErrorType,
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
@@ -271,7 +271,7 @@ impl VM {
         if let Some(options) = args.get(1) {
             call_args.push(options.clone());
         }
-        crate::builtins::error_constructor(&mut self.heap, kind, &call_args)
+        crate::vm::convert::error_constructor(&mut self.heap, kind, &call_args)
     }
 
     /// `Error.prototype.toString`（ES 20.5.3.4）：`name` / `message` 都通过

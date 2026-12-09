@@ -1,6 +1,7 @@
+pub use crate::vm::convert::{string_constructor};
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
-use crate::vm::object::{new_array_object_from_vec, JSObject};
+use crate::vm::object::new_array_object_from_vec;
 use crate::vm::value::Value;
 
 // ─────────────────────────────────────────────────────────
@@ -256,17 +257,7 @@ pub fn string_last_index_of(obj: &Value, args: &[Value]) -> Result<Value, Runtim
 // String constructor
 // ─────────────────────────────────────────────────────────
 
-pub fn string_constructor(args: &[Value]) -> Result<Value, RuntimeError> {
-    if args.is_empty() {
-        Ok(Value::string(""))
-    } else {
-        let s = args[0].to_js_string();
-        if s.len() > 1024 * 1024 * 256 {
-            return Err(RuntimeError::RangeError("String too long".to_string()));
-        }
-        Ok(Value::string(&s))
-    }
-}
+
 
 // ─────────────────────────────────────────────────────────
 // Prototype methods

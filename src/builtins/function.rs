@@ -1,3 +1,4 @@
+pub use crate::vm::convert::{function_constructor};
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::object::NativeFunctionObject;
@@ -17,11 +18,7 @@ pub const FUNCTION_PROTO_TO_STRING_NATIVE: &str = "Function.prototype.toString";
 
 /// Function constructor
 /// In ES6 without eval, calling `new Function(str)` throws a SyntaxError
-pub fn function_constructor(_heap: &mut Heap, _args: &[Value]) -> Result<Value, RuntimeError> {
-    Err(RuntimeError::TypeError(
-        "Function constructor is not supported (eval-like features are disabled)".to_string(),
-    ))
-}
+
 
 /// `Function.prototype.toString()` (ES 19.2.3.5).
 ///

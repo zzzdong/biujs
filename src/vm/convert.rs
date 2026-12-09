@@ -3,7 +3,7 @@
 use crate::RuntimeError;
 use crate::vm::ObjectKind;
 use crate::vm::gc::{Gc, Heap, Object};
-use crate::vm::object::JSObject;
+use crate::vm::object::{ArrayObject, JSObject, OrdinaryObject};
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
 use crate::vm::value::Value;
 
@@ -383,7 +383,7 @@ fn radix_format_frac(mut frac: f64, radix: u32, max_digits: usize) -> String {
 }
 
 pub fn descriptor_to_value(
-    heap: &mut super::Heap,
+    heap: &mut Heap,
     descriptor: Option<PropertyDescriptor>,
 ) -> Value {
     let Some(desc) = descriptor else {
@@ -449,4 +449,288 @@ pub fn can_be_held_weakly(value: &Value) -> bool {
         Value::Symbol(sym) => !sym.registered,
         _ => false,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ErrorType {
+    Error,
+    TypeError,
+    ReferenceError,
+    RangeError,
+    SyntaxError,
+    URIError,
+    EvalError,
+}
+
+impl ErrorType {
+    pub fn name(&self) -> &'static str {
+        match self {
+            ErrorType::Error => "Error",
+            ErrorType::TypeError => "TypeError",
+            ErrorType::ReferenceError => "ReferenceError",
+            ErrorType::RangeError => "RangeError",
+            ErrorType::SyntaxError => "SyntaxError",
+            ErrorType::URIError => "URIError",
+            ErrorType::EvalError => "EvalError",
+        }
+    }
+}
+
+fn half_up(value: f64, digits: i64) -> f64 {
+    let factor = 10f64.powi(digits as i32);
+    (value.abs() * factor + 0.5).floor() / factor
+}
+
+pub fn number_to_fixed_ready(n: f64, digits: Option<i64>) -> Result<Value, RuntimeError> {
+    let d = digits.unwrap_or(0);
+    if !(0..=100).contains(&d) {
+        return Err(RuntimeError::RangeError(
+            "toFixed: fractionDigits out of range".to_string(),
+        ));
+    }
+    if n.is_nan() {
+        return Ok(Value::string("NaN"));
+    }
+    if n.is_infinite() {
+        return Ok(Value::string(if n > 0.0 { "Infinity" } else { "-Infinity" }));
+    }
+    if n.abs() >= 1e21 {
+        return Ok(Value::string(&number_to_string(n)));
+    }
+    let rounded = half_up(n, d);
+    let text = format!("{:.*}", d as usize, rounded);
+    Ok(Value::string(&if n < 0.0 && rounded != 0.0 {
+        format!("-{text}")
+    } else {
+        text
+    }))
+}
+
+pub fn number_to_exponential_ready(n: f64, digits: Option<i64>) -> Result<Value, RuntimeError> {
+    // NaN / Infinity 在范围检查之前返回（参数仍已由 VM 转换过）。
+    if n.is_nan() {
+        return Ok(Value::string("NaN"));
+    }
+    if n.is_infinite() {
+        return Ok(Value::string(if n > 0.0 { "Infinity" } else { "-Infinity" }));
+    }
+    if let Some(d) = digits {
+        if !(0..=100).contains(&d) {
+            return Err(RuntimeError::RangeError(
+                "toExponential: fractionDigits out of range".to_string(),
+            ));
+        }
+    }
+    let Some(d) = digits else {
+        // Rust 的 `{:e}` 给最短十进制数字，对应 ES 的 undefined 分支。
+        let s = format!("{n:e}");
+        return Ok(Value::string(&if let Some((m, e)) = s.split_once('e') {
+            let exp = e.parse::<i64>().unwrap_or(0);
+            format!("{m}e{}{}", if exp < 0 { "-" } else { "+" }, exp.abs())
+        } else {
+            s
+        }));
+    };
+    if n == 0.0 {
+        return Ok(Value::string(&if d == 0 {
+            "0e+0".to_string()
+        } else {
+            format!("0.{}e+0", "0".repeat(d as usize))
+        }));
+    }
+    let mut exponent = n.abs().log10().floor() as i64;
+    let mut mantissa = half_up(n / 10f64.powi(exponent as i32), d);
+    if mantissa >= 10.0 {
+        mantissa /= 10.0;
+        exponent += 1;
+    }
+    let sign = if n < 0.0 { "-" } else { "" };
+    Ok(Value::string(&format!(
+        "{sign}{:.*}e{}{}",
+        d as usize,
+        mantissa,
+        if exponent < 0 { "-" } else { "+" },
+        exponent.abs()
+    )))
+}
+
+pub fn number_to_precision_ready(n: f64, prec: Option<i64>) -> Result<Value, RuntimeError> {
+    if n.is_nan() {
+        return Ok(Value::string("NaN"));
+    }
+    if n.is_infinite() {
+        return Ok(Value::string(if n > 0.0 { "Infinity" } else { "-Infinity" }));
+    }
+    if let Some(p) = prec {
+        if !(1..=100).contains(&p) {
+            return Err(RuntimeError::RangeError(
+                "toPrecision: precision out of range".to_string(),
+            ));
+        }
+    }
+    let Some(p) = prec else {
+        return Ok(Value::string(&number_to_string(n)));
+    };
+    if n == 0.0 {
+        return Ok(Value::string(&format!("{:.*}", (p - 1) as usize, 0.0)));
+    }
+    let exponent = n.abs().log10().floor() as i64;
+    let sign = if n < 0.0 { "-" } else { "" };
+    if exponent < -6 || exponent >= p {
+        let v = number_to_exponential_ready(n, Some(p - 1))?;
+        return Ok(v);
+    }
+    let digits = (p - 1 - exponent).max(0);
+    let rounded = half_up(n, digits);
+    Ok(Value::string(&format!("{sign}{:.*}", digits as usize, rounded)))
+}
+
+pub fn global_encode_uri(args: &[Value], whole_uri: bool) -> Result<Value, RuntimeError> {
+    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        let keep = b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')')
+            || (whole_uri && matches!(b, b';' | b',' | b'/' | b'?' | b':' | b'@' | b'&' | b'=' | b'+' | b'$' | b'#'));
+        if keep {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Ok(Value::string(&out))
+}
+
+pub fn error_message_descriptor(value: Value) -> crate::vm::property::PropertyDescriptor {
+    crate::vm::property::PropertyDescriptor {
+        value,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+        getter: None,
+        setter: None,
+    }
+}
+
+pub fn array_constructor(heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
+    if args.len() == 1 {
+        if let Value::Number(n) = args[0] {
+            // ES `Array(len)`: `intLen = ToUint32(len)` and `len` must equal it.
+            // This rejects NaN, ±Infinity, negatives, non-integers and anything
+            // >= 2**32 (previously `new Array(2**32)` tried to allocate 96 GB).
+            let int_len = to_uint32(n);
+            if n != int_len as f64 {
+                return Err(RuntimeError::RangeError("Invalid array length".to_string()));
+            }
+            let len = int_len as usize;
+            // `new Array(n)` is `n` **holes**, not `n` `undefined` elements:
+            // `0 in new Array(3)` is false and `Object.keys` is empty. Only the
+            // length moves, so the `MAX_MATERIALIZED_LEN` guard is no longer
+            // needed on this path — nothing is allocated.
+            let arr = ArrayObject::with_length(len);
+            return Ok(Value::Object(heap.alloc(Object::Array(arr))));
+        }
+    }
+    let mut arr = ArrayObject::new();
+    for arg in args {
+        arr.push(arg.clone())?;
+    }
+    Ok(Value::Object(heap.alloc(Object::Array(arr))))
+}
+
+pub fn boolean_constructor(args: &[Value]) -> Result<Value, RuntimeError> {
+    if args.is_empty() {
+        Ok(Value::Bool(false))
+    } else {
+        Ok(Value::Bool(args[0].to_boolean()))
+    }
+}
+
+pub fn error_constructor(heap: &mut Heap, error_type: ErrorType, args: &[Value]) -> Result<Value, RuntimeError> {
+    // `new Error()` has no own `message`; `new Error(undefined)` neither. The
+    // VM installs the constructor's `prototype` afterwards.
+    let message = match args.first() {
+        None | Some(Value::Undefined) => None,
+        Some(v) => Some(v.to_js_string()),
+    };
+
+    // `Error(...)` called *without* `new` must still produce an object whose
+    // `[[Prototype]]` is the matching error prototype (ES 20.5.1.1 step 3).
+    let mut obj = OrdinaryObject::with_class_name("Error");
+    if let Some(proto) = crate::builtins::wrapper_prototype(heap, error_type.name()) {
+        obj.set_prototype(Some(proto));
+    }
+    if let Some(msg) = message {
+        obj.define_property(heap, PropertyKey::well_known("message").expect("well-known name"),
+            error_message_descriptor(Value::string(&msg)),
+        )
+        .ok();
+    }
+    // `new Error(message, { cause })` installs an own, non-enumerable `cause`
+    // (ES 20.5.1.1 step 3).
+    if let Some(cause) = options_cause(args.get(1)) {
+        obj.define_property(heap, PropertyKey::well_known("cause").expect("well-known name"), cause)
+        .ok();
+    }
+
+    Ok(Value::Object(heap.alloc(Object::Ordinary(obj))))
+}
+
+pub fn function_constructor(_heap: &mut Heap, _args: &[Value]) -> Result<Value, RuntimeError> {
+    Err(RuntimeError::TypeError(
+        "Function constructor is not supported (eval-like features are disabled)".to_string(),
+    ))
+}
+
+pub fn number_constructor(args: &[Value]) -> Result<Value, RuntimeError> {
+    if args.is_empty() {
+        Ok(Value::Number(0.0))
+    } else {
+        Ok(Value::Number(args[0].to_number()))
+    }
+}
+
+pub fn object_constructor(heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
+    match args.first() {
+        // `Object()` / `Object(null)` / `Object(undefined)`: an empty ordinary
+        // object. The prototype comes from the wrapper registry (a plain
+        // `Object()` call reaches this builtin without the VM's `New` prologue,
+        // which would otherwise leave the object prototype-less).
+        None => {
+            let proto = wrapper_prototype(heap, "Object");
+            let mut obj = crate::vm::object::OrdinaryObject::new();
+            obj.set_prototype(proto);
+            Ok(Value::Object(heap.alloc(Object::Ordinary(obj))))
+        }
+        Some(v) if matches!(v, Value::Undefined | Value::Null) => {
+            let proto = wrapper_prototype(heap, "Object");
+            let mut obj = crate::vm::object::OrdinaryObject::new();
+            obj.set_prototype(proto);
+            Ok(Value::Object(heap.alloc(Object::Ordinary(obj))))
+        }
+        // `Object(value)`: ToObject — primitives are boxed in wrapper objects.
+        Some(v) => to_object(heap, v),
+    }
+}
+
+pub fn string_constructor(args: &[Value]) -> Result<Value, RuntimeError> {
+    if args.is_empty() {
+        Ok(Value::string(""))
+    } else {
+        let s = args[0].to_js_string();
+        if s.len() > 1024 * 1024 * 256 {
+            return Err(RuntimeError::RangeError("String too long".to_string()));
+        }
+        Ok(Value::string(&s))
+    }
+}
+
+pub fn options_cause(options: Option<&Value>) -> Option<crate::vm::property::PropertyDescriptor> {
+    let Value::Object(obj_ref) = options? else {
+        return None;
+    };
+    obj_ref
+        .borrow()
+        .property_get(&PropertyKey::well_known("cause").expect("well-known name"))
+        .map(|d| error_message_descriptor(d.value))
 }

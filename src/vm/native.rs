@@ -66,10 +66,10 @@ pub(crate) enum GlobalBuiltin {
 impl GlobalBuiltin {
     fn call(self, heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
         match self {
-            Self::Object => crate::builtins::object_constructor(heap, args),
-            Self::Array => crate::builtins::array_constructor(heap, args),
-            Self::Boolean => crate::builtins::boolean_constructor(args),
-            Self::Function => crate::builtins::function_constructor(heap, args),
+            Self::Object => crate::vm::convert::object_constructor(heap, args),
+            Self::Array => crate::vm::convert::array_constructor(heap, args),
+            Self::Boolean => crate::vm::convert::boolean_constructor(args),
+            Self::Function => crate::vm::convert::function_constructor(heap, args),
             Self::Symbol => crate::builtins::symbol_constructor(heap, args),
             Self::Date => crate::builtins::date_as_function(heap, args),
             Self::RegExp => crate::builtins::regexp_construct_value(heap, args, None),
@@ -87,8 +87,8 @@ impl GlobalBuiltin {
             )),
             Self::ParseInt => crate::builtins::global_parse_int(args),
             Self::ParseFloat => crate::builtins::global_parse_float(args),
-            Self::EncodeURI => crate::builtins::global_encode_uri(args, true),
-            Self::EncodeURIComponent => crate::builtins::global_encode_uri(args, false),
+            Self::EncodeURI => crate::vm::convert::global_encode_uri(args, true),
+            Self::EncodeURIComponent => crate::vm::convert::global_encode_uri(args, false),
             Self::DecodeURI => crate::builtins::global_decode_uri(heap, args, true),
             Self::DecodeURIComponent => crate::builtins::global_decode_uri(heap, args, false),
             Self::IsNaN => Ok(Value::Bool(
@@ -358,7 +358,7 @@ pub(crate) enum NativeEntry {
     /// TypedArray 原型方法：方法名在注册期钉在函数对象上。
     VmTypedArray(TypedArrayProtoOp),
     /// Error 构造器：种类在注册期钉在函数对象上。
-    ErrorCtor(crate::builtins::ErrorType),
+    ErrorCtor(crate::vm::convert::ErrorType),
     /// 尚未迁移的原型方法：名字在注册期固定，调用期直接查纯内建表。
     LegacyProto(LegacyProtoOp),
     /// 尚未迁移的纯静态方法：同上，作为显式变体而非 `entry == None` 回退。
@@ -379,7 +379,7 @@ pub(crate) enum NativeConstruct {
     Number,
     String,
     Function,
-    Error(crate::builtins::ErrorType),
+    Error(crate::vm::convert::ErrorType),
     Map,
     Set,
     WeakMap,
@@ -586,7 +586,7 @@ pub(crate) enum VmSlot {
     ObjectLiteralProto,
     RequireObjectCoercible,
     ObjectProtoToLocaleString,
-    ErrorCtor(crate::builtins::ErrorType),
+    ErrorCtor(crate::vm::convert::ErrorType),
     ObjectProtoValueOf,
     SymbolProtoValueOf,
     ToPropertyKey,

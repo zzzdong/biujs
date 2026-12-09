@@ -156,6 +156,15 @@
     逐 test ID 与逐套件无回退，护栏 timeout 0 / step 0 / memory 3，
     墙钟 138.2s，编译警告 82 条。剩余 115 处调用仍为内建实现后端与
     按名分派表，需要 RuntimeOps 端口注入才能彻底解环。
+23. **P4 第 4d 批（2026-12-09）**：继续合批改造后单次全量验证。下移
+    `ErrorType`（含 name/derive）、Number 三个 `*Ready` 格式化函数、
+    `global_encode_uri`，以及 7 个内建构造器实现（`Object` / `Array` /
+    `Boolean` / `Number` / `String` / `Function` / `Error`，含 `options_cause`
+    与 `error_message_descriptor`），原模块重导出保持 API；vm → builtins
+    调用从 115 降到 95。单次全量 17929/10655/414，逐 test ID 与逐套件
+    无回退，护栏 timeout 0 / step 0 / memory 3，墙钟 81.1s，编译警告
+    81 条（较基线少 1 条）。剩余 95 处调用仍为按名分派表与少数内建后端，
+    需要 RuntimeOps 端口注入才能彻底解环。
 
 ## 每批验收
 

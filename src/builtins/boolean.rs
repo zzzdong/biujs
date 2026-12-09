@@ -1,3 +1,4 @@
+pub use crate::vm::convert::{boolean_constructor};
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::object::JSObject;
@@ -25,13 +26,7 @@ pub fn register_boolean_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 // Boolean constructor
 // ─────────────────────────────────────────────────────────
 
-pub fn boolean_constructor(args: &[Value]) -> Result<Value, RuntimeError> {
-    if args.is_empty() {
-        Ok(Value::Bool(false))
-    } else {
-        Ok(Value::Bool(args[0].to_boolean()))
-    }
-}
+
 
 // ─────────────────────────────────────────────────────────
 // Prototype methods

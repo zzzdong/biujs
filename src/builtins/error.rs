@@ -1,3 +1,4 @@
+pub use crate::vm::convert::{error_constructor};
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::object::{JSObject, OrdinaryObject};
@@ -8,31 +9,9 @@ use crate::vm::value::Value;
 // Error types
 // ─────────────────────────────────────────────────────────
 
-/// Error type identifier for different error constructors
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ErrorType {
-    Error,
-    TypeError,
-    ReferenceError,
-    RangeError,
-    SyntaxError,
-    URIError,
-    EvalError,
-}
+pub use crate::vm::convert::{ErrorType, error_message_descriptor};
 
-impl ErrorType {
-    pub fn name(&self) -> &'static str {
-        match self {
-            ErrorType::Error => "Error",
-            ErrorType::TypeError => "TypeError",
-            ErrorType::ReferenceError => "ReferenceError",
-            ErrorType::RangeError => "RangeError",
-            ErrorType::SyntaxError => "SyntaxError",
-            ErrorType::URIError => "URIError",
-            ErrorType::EvalError => "EvalError",
-        }
-    }
-}
+
 
 // ─────────────────────────────────────────────────────────
 // Error constructors
@@ -41,28 +20,11 @@ impl ErrorType {
 /// The `cause` descriptor from an options bag, if the bag has an own `cause`.
 ///
 /// The builtin layer cannot run accessors, so only a data property is honoured.
-fn options_cause(options: Option<&Value>) -> Option<crate::vm::property::PropertyDescriptor> {
-    let Value::Object(obj_ref) = options? else {
-        return None;
-    };
-    obj_ref
-        .borrow()
-        .property_get(&PropertyKey::well_known("cause").expect("well-known name"))
-        .map(|d| error_message_descriptor(d.value))
-}
+
 
 /// `{ writable: true, enumerable: false, configurable: true }` — the attribute
 /// set of an error's own `message` (ES 20.5.1.1).
-fn error_message_descriptor(value: Value) -> crate::vm::property::PropertyDescriptor {
-    crate::vm::property::PropertyDescriptor {
-        value,
-        writable: true,
-        enumerable: false,
-        configurable: true,
-        getter: None,
-        setter: None,
-    }
-}
+
 
 /// Create an Error object with the given message and prototype.
 ///
@@ -93,35 +55,7 @@ pub fn create_error_object(
 /// Note: The actual prototype is determined by the constructor function's [[Prototype]]
 /// which is set up in Builtins::register. This function creates the error object
 /// and the VM will set the correct prototype based on the constructor.
-pub fn error_constructor(heap: &mut Heap, error_type: ErrorType, args: &[Value]) -> Result<Value, RuntimeError> {
-    // `new Error()` has no own `message`; `new Error(undefined)` neither. The
-    // VM installs the constructor's `prototype` afterwards.
-    let message = match args.first() {
-        None | Some(Value::Undefined) => None,
-        Some(v) => Some(v.to_js_string()),
-    };
 
-    // `Error(...)` called *without* `new` must still produce an object whose
-    // `[[Prototype]]` is the matching error prototype (ES 20.5.1.1 step 3).
-    let mut obj = OrdinaryObject::with_class_name("Error");
-    if let Some(proto) = crate::builtins::wrapper_prototype(heap, error_type.name()) {
-        obj.set_prototype(Some(proto));
-    }
-    if let Some(msg) = message {
-        obj.define_property(heap, PropertyKey::well_known("message").expect("well-known name"),
-            error_message_descriptor(Value::string(&msg)),
-        )
-        .ok();
-    }
-    // `new Error(message, { cause })` installs an own, non-enumerable `cause`
-    // (ES 20.5.1.1 step 3).
-    if let Some(cause) = options_cause(args.get(1)) {
-        obj.define_property(heap, PropertyKey::well_known("cause").expect("well-known name"), cause)
-        .ok();
-    }
-
-    Ok(Value::Object(heap.alloc(Object::Ordinary(obj))))
-}
 
 // ─────────────────────────────────────────────────────────
 // RuntimeError to JS Error conversion
