@@ -5,6 +5,7 @@ pub(crate) mod gc;
 pub(crate) mod runtime_ops;
 pub(crate) mod convert;
 pub(crate) mod native;
+pub(crate) mod symbols;
 pub mod atom;
 pub mod object;
 pub mod property;
@@ -1074,7 +1075,7 @@ impl VM {
         if !obj_ref.borrow().is_proxy() {
             match crate::vm::prototype::find_descriptor(
                 *obj_ref,
-                &crate::builtins::is_concat_spreadable_symbol_key(),
+                &crate::vm::symbols::is_concat_spreadable_symbol_key(),
             ) {
                 Ok(None) => return self.is_array_including_proxies(value, module),
                 Ok(Some((_, desc))) if !desc.is_accessor_descriptor() => {
@@ -1091,7 +1092,7 @@ impl VM {
         }
         let flag = self.get_member(
             value,
-            &crate::builtins::is_concat_spreadable_symbol_key(),
+            &crate::vm::symbols::is_concat_spreadable_symbol_key(),
             module,
         )?;
         if !flag.is_undefined() {
@@ -1382,7 +1383,7 @@ impl VM {
         // Step 7: only an *object* `constructor` is asked for `@@species`, and
         // a nullish result falls back to an ordinary array.
         if species.is_object() {
-            species = self.get_member(&species, &crate::builtins::species_symbol_key(), module)?;
+            species = self.get_member(&species, &crate::vm::symbols::species_symbol_key(), module)?;
             if species.is_null() {
                 return self.array_species_ordinary(len);
             }
@@ -3674,7 +3675,7 @@ pub(crate) fn promise_static_any(
         };
         let species = self.get_member(
             &constructor,
-            &crate::builtins::species_symbol_key(),
+            &crate::vm::symbols::species_symbol_key(),
             module,
         )?;
         if matches!(species, Value::Undefined | Value::Null) {

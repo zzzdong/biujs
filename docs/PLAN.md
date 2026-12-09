@@ -142,6 +142,12 @@
     极端环境离群，复测 89.1s 回到基线区间；编译警告 82 条。
     剩余 159 处调用主要是 VM 特有的内建实现后端（typedarray/reflect/proxy 等），
     需要 RuntimeOps 端口或再下移一批类型才能彻底解环。
+21. **P4 第 4b 批（2026-12-09）**：well-known Symbol key、值注册表与
+    `@@toPrimitive` / `description` 取值器下移到 `vm::symbols`，builtins
+    重导出保持 API；vm → builtins 调用从 159 降到 132。全量两轮
+    17929/10655/414，逐 test ID 与逐套件无回退，护栏 timeout 0 / step 0 /
+    memory 3；首轮墙钟 339.1s 为环境离群，复测 81.9s 回到基线区间；
+    编译警告 82 条。剩余 132 处调用主要是内建实现后端与按名分派表。
 
 ## 每批验收
 

@@ -360,7 +360,7 @@ impl VM {
         // `{ [Symbol.toPrimitive]: null, valueOf() { return 1 } }`.
         let exotic = self.get_member(
             val,
-            &crate::builtins::to_primitive_symbol_key(),
+            &crate::vm::symbols::to_primitive_symbol_key(),
             module,
         )?;
         if !exotic.is_undefined() && !exotic.is_null() {
@@ -1360,7 +1360,7 @@ impl VM {
                                 let text = self.heap.resolve(atom).to_string();
                                 Value::string(&text)
                             }
-                            PropertyKey::Symbol(id) => crate::builtins::symbol_value_by_id(id),
+                            PropertyKey::Symbol(id) => crate::vm::symbols::symbol_value_by_id(id),
                             PropertyKey::Index(i) => Value::string(&i.to_string()),
                         })
                         .collect::<Vec<_>>();
@@ -1442,7 +1442,7 @@ impl VM {
                             let text = self.heap.resolve(*atom).to_string();
                             Value::string(&text)
                         }
-                        PropertyKey::Symbol(id) => crate::builtins::symbol_value_by_id(*id),
+                        PropertyKey::Symbol(id) => crate::vm::symbols::symbol_value_by_id(*id),
                         PropertyKey::Index(i) => Value::string(&i.to_string()),
                     })
                     .collect::<Vec<_>>();
@@ -1875,7 +1875,7 @@ impl VM {
                                             Value::string(&text)
                                         }
                                         PropertyKey::Symbol(id) => {
-                                            crate::builtins::symbol_value_by_id(id)
+                                            crate::vm::symbols::symbol_value_by_id(id)
                                         }
                                         PropertyKey::Index(i) => Value::string(&i.to_string()),
                                     })
@@ -1897,7 +1897,7 @@ impl VM {
                             let text = self.heap.resolve(*atom).to_string();
                             Value::string(&text)
                         }
-                        PropertyKey::Symbol(id) => crate::builtins::symbol_value_by_id(*id),
+                        PropertyKey::Symbol(id) => crate::vm::symbols::symbol_value_by_id(*id),
                         PropertyKey::Index(i) => Value::string(&i.to_string()),
                     };
                     // enumerable 要在任何 reviver 调用**之前**快照：前面的回调
@@ -1927,7 +1927,7 @@ impl VM {
                         let text = self.heap.resolve(*atom).to_string();
                         Value::string(&text)
                     }
-                    PropertyKey::Symbol(id) => crate::builtins::symbol_value_by_id(*id),
+                    PropertyKey::Symbol(id) => crate::vm::symbols::symbol_value_by_id(*id),
                     PropertyKey::Index(i) => Value::string(&i.to_string()),
                 };
                 let new_element = self.json_internalize(&value, &key, reviver, module)?;
@@ -1990,7 +1990,7 @@ impl VM {
         if !matches!(this, Value::Undefined | Value::Null) {
             let tag = self.get_member(
                 this,
-                &crate::builtins::to_string_tag_symbol_key(),
+                &crate::vm::symbols::to_string_tag_symbol_key(),
                 module,
             )?;
             if !tag.is_undefined() {
@@ -2749,7 +2749,7 @@ impl VM {
         if ctor.is_object() {
             let has_instance = self.get_member(
                 &ctor,
-                &crate::builtins::has_instance_symbol_key(),
+                &crate::vm::symbols::has_instance_symbol_key(),
                 module,
             )?;
             if !has_instance.is_undefined() {

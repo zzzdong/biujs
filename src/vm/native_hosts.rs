@@ -241,7 +241,7 @@ impl VM {
                         let text = self.heap.resolve(atom).to_string();
                         Value::string(&text)
                     }
-                    PropertyKey::Symbol(id) => crate::builtins::symbol_value_by_id(id),
+                    PropertyKey::Symbol(id) => crate::vm::symbols::symbol_value_by_id(id),
                     PropertyKey::Index(i) => Value::string(&i.to_string()),
                 });
             }
@@ -548,7 +548,7 @@ impl VM {
             Op::ThrowTypeError => Err(RuntimeError::TypeError(
                 "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions".to_string(),
             )),
-            Op::SymbolDescription => crate::builtins::symbol_description(this),
+            Op::SymbolDescription => crate::vm::symbols::symbol_description(this),
             Op::MapSize => crate::builtins::map_size(this),
             Op::SetSize => crate::builtins::set_size(this),
             Op::TaLength => crate::builtins::typedarray::ta_length(this),
@@ -896,7 +896,7 @@ impl VM {
         // 上的 getter 触发了一次。
         if matches!(separator, Value::Object(_) | Value::Function(_)) {
             let splitter =
-                self.get_member(&separator, &crate::builtins::split_symbol_key(), module)?;
+                self.get_member(&separator, &crate::vm::symbols::split_symbol_key(), module)?;
             if splitter.is_callable() || matches!(splitter, Value::Function(_)) {
                 let limit = args.get(1).cloned().unwrap_or(Value::Undefined);
                 return self.invoke(&splitter, separator, &[this.clone(), limit], module);
@@ -968,10 +968,10 @@ impl VM {
         // 直接强转字符串，自定义对象上的 `@@replace` 完全看不到。
         use StringProtocolOp as P;
         let symbol_key = match op {
-            P::Match => crate::builtins::match_symbol_key(),
-            P::Search => crate::builtins::search_symbol_key(),
-            P::Split => crate::builtins::split_symbol_key(),
-            P::Replace | P::ReplaceAll => crate::builtins::replace_symbol_key(),
+            P::Match => crate::vm::symbols::match_symbol_key(),
+            P::Search => crate::vm::symbols::search_symbol_key(),
+            P::Split => crate::vm::symbols::split_symbol_key(),
+            P::Replace | P::ReplaceAll => crate::vm::symbols::replace_symbol_key(),
         };
         let search = args.first().cloned().unwrap_or(Value::Undefined);
         // GetMethod only applies to an **object** argument (ES 2024 text:
@@ -1227,7 +1227,7 @@ impl VM {
                 let text = self.heap.resolve(*atom).to_string();
                 Value::string(&text)
             }
-            PropertyKey::Symbol(id) => crate::builtins::symbol_value_by_id(*id),
+            PropertyKey::Symbol(id) => crate::vm::symbols::symbol_value_by_id(*id),
             PropertyKey::Index(i) => Value::string(&i.to_string()),
         }
     }
@@ -1406,7 +1406,7 @@ impl VM {
             }
             let name = match &key {
                 PropertyKey::Str(atom) => Value::string(&self.heap.resolve(*atom).to_string()),
-                PropertyKey::Symbol(id) => crate::builtins::symbol_value_by_id(*id),
+                PropertyKey::Symbol(id) => crate::vm::symbols::symbol_value_by_id(*id),
                 PropertyKey::Index(i) => Value::string(&i.to_string()),
             };
             // EnumerableOwnProperties 只产出字符串键；符号键一律跳过。
@@ -2505,7 +2505,7 @@ impl VM {
         let species = if ctor.is_undefined() || matches!(ctor, Value::Null) {
             default_ctor
         } else if matches!(ctor, Value::Object(_) | Value::Function(_)) {
-            let s = self.get_member(&ctor, &crate::builtins::species_symbol_key(), module)?;
+            let s = self.get_member(&ctor, &crate::vm::symbols::species_symbol_key(), module)?;
             if matches!(s, Value::Undefined | Value::Null) {
                 default_ctor
             } else {
@@ -3357,7 +3357,7 @@ impl VM {
         match receiver {
             Value::Object(obj_ref) => crate::vm::prototype::find_descriptor(
                 *obj_ref,
-                &crate::builtins::is_concat_spreadable_symbol_key(),
+                &crate::vm::symbols::is_concat_spreadable_symbol_key(),
             )
             .ok()
             .flatten()
@@ -4184,7 +4184,7 @@ impl VM {
             return Ok(false);
         }
         // Through `[[Get]]`, so an accessor `@@isConcatSpreadable` runs.
-        let key = crate::builtins::is_concat_spreadable_symbol_key();
+        let key = crate::vm::symbols::is_concat_spreadable_symbol_key();
         let flag = self.get_member(item, &key, module)?;
         if flag.is_undefined() {
             return Ok(Self::is_array_value(item));

@@ -1030,7 +1030,7 @@ impl VmSlot {
         }
         if matches!(self, VmSlot::SymbolProtoValueOf) {
             return NativeEntry::Vm(|_vm, this, _args, _module| {
-                crate::builtins::symbol_to_primitive(this)
+                crate::vm::symbols::symbol_to_primitive(this)
             });
         }
         if matches!(self, VmSlot::ToPropertyKey) {

@@ -2183,7 +2183,7 @@ pub fn new_function_object(
 
     if is_generator {
         for (target, tag) in [(&obj_ref, "GeneratorFunction")] {
-            let tag_key = crate::builtins::to_string_tag_symbol_key();
+            let tag_key = crate::vm::symbols::to_string_tag_symbol_key();
             let _ = target.borrow_mut().define_property(
                 heap,
                 tag_key,
@@ -2202,7 +2202,7 @@ pub fn new_function_object(
     if !is_method && let Value::Object(ref proto_ref) = proto_obj {
         // ES 25.2.4.2：generator 的 `prototype` 是普通空对象，没有 constructor。
         if is_generator {
-            let tag_key = crate::builtins::to_string_tag_symbol_key();
+            let tag_key = crate::vm::symbols::to_string_tag_symbol_key();
             let _ = proto_ref.borrow_mut().define_property(
                 heap,
                 tag_key,
