@@ -1115,12 +1115,12 @@ pub fn register_object_prototype(proto: &Gc<Object>, object_fn: &Value, heap: &m
 pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, heap: &mut Heap) {
     // 纯静态方法：实现就是普通的 `fn` 指针，注册时放进函数对象。
     use crate::vm::native::{HeapImpl, NativeEntry};
-    let pure: &[(&str, HeapImpl)] = &[
-        ("fromEntries", |h, _t, a| object_from_entries(h, a)),
-        ("is", |_h, _t, a| object_is(a)),
+    let pure: &[(&str, usize, HeapImpl)] = &[
+        ("fromEntries", 1, |h, _t, a| object_from_entries(h, a)),
+        ("is", 2, |_h, _t, a| object_is(a)),
     ];
-    for (name, f) in pure {
-        set_static_method_impl(object_fn, name, heap, NativeEntry::Heap(*f), crate::builtins::builtin_arity(&format!("Object.{name}")), &crate::builtins::display_name_for(&name));
+    for (name, length, f) in pure {
+        set_static_method_impl(object_fn, name, heap, NativeEntry::Heap(*f), *length, name);
     }
     // `assign` 要走真实的 `[[Get]]` / `[[Set]]`（访问器、Proxy trap），实现在 VM。
     set_static_method_impl(
@@ -1157,27 +1157,27 @@ pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, h
         heap,
         VmSlot::RequireObjectCoercible.entry(),
     0, "__requireObjectCoercible__");
-    for (name, slot) in [
-        ("defineProperty", VmSlot::ObjectDefineProperty),
-        ("defineProperties", VmSlot::ObjectDefineProperties),
-        ("getOwnPropertyDescriptor", VmSlot::ObjectGetOwnPropertyDescriptor),
-        ("create", VmSlot::ObjectCreate),
-        ("hasOwn", VmSlot::ObjectHasOwn),
-        ("seal", VmSlot::ObjectSeal),
-        ("freeze", VmSlot::ObjectFreeze),
-        ("keys", VmSlot::ObjectKeys),
-        ("values", VmSlot::ObjectValues),
-        ("entries", VmSlot::ObjectEntries),
-        ("getOwnPropertyNames", VmSlot::ObjectGetOwnPropertyNames),
-        ("getOwnPropertySymbols", VmSlot::ObjectGetOwnPropertySymbols),
-        ("getOwnPropertyDescriptors", VmSlot::ObjectGetOwnPropertyDescriptors),
-        ("isSealed", VmSlot::ObjectIsSealed),
-        ("isFrozen", VmSlot::ObjectIsFrozen),
-        ("getPrototypeOf", VmSlot::ObjectGetPrototypeOf),
-        ("setPrototypeOf", VmSlot::ObjectSetPrototypeOf),
-        ("isExtensible", VmSlot::ObjectIsExtensible),
-        ("preventExtensions", VmSlot::ObjectPreventExtensions),
+    for (name, length, slot) in [
+        ("defineProperty", 3, VmSlot::ObjectDefineProperty),
+        ("defineProperties", 2, VmSlot::ObjectDefineProperties),
+        ("getOwnPropertyDescriptor", 2, VmSlot::ObjectGetOwnPropertyDescriptor),
+        ("create", 2, VmSlot::ObjectCreate),
+        ("hasOwn", 2, VmSlot::ObjectHasOwn),
+        ("seal", 1, VmSlot::ObjectSeal),
+        ("freeze", 1, VmSlot::ObjectFreeze),
+        ("keys", 1, VmSlot::ObjectKeys),
+        ("values", 1, VmSlot::ObjectValues),
+        ("entries", 1, VmSlot::ObjectEntries),
+        ("getOwnPropertyNames", 1, VmSlot::ObjectGetOwnPropertyNames),
+        ("getOwnPropertySymbols", 1, VmSlot::ObjectGetOwnPropertySymbols),
+        ("getOwnPropertyDescriptors", 0, VmSlot::ObjectGetOwnPropertyDescriptors),
+        ("isSealed", 1, VmSlot::ObjectIsSealed),
+        ("isFrozen", 1, VmSlot::ObjectIsFrozen),
+        ("getPrototypeOf", 1, VmSlot::ObjectGetPrototypeOf),
+        ("setPrototypeOf", 2, VmSlot::ObjectSetPrototypeOf),
+        ("isExtensible", 1, VmSlot::ObjectIsExtensible),
+        ("preventExtensions", 1, VmSlot::ObjectPreventExtensions),
     ] {
-        set_static_method_impl(object_fn, name, heap, slot.entry(), crate::builtins::builtin_arity(&format!("Object.{name}")), &crate::builtins::display_name_for(&name));
+        set_static_method_impl(object_fn, name, heap, slot.entry(), length, name);
     }
 }

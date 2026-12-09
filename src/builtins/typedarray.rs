@@ -1146,17 +1146,26 @@ pub fn register_typedarray_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // 建出同类视图，builtins 层拿不到 VM）。
     // `keys` / `values` / `entries`：各带一个 slot，brand/detached check 在
     // `VM::typed_array_iterator_host` 里，不再由按名分派口猜接收者。
-    for (name, slot) in [
-        ("keys", VmSlot::TypedArrayKeys),
-        ("values", VmSlot::TypedArrayValues),
-        ("entries", VmSlot::TypedArrayEntries),
+    for (name, length, slot) in [
+        ("keys", 0, VmSlot::TypedArrayKeys),
+        ("values", 0, VmSlot::TypedArrayValues),
+        ("entries", 0, VmSlot::TypedArrayEntries),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        super::set_prototype_method_impl(proto, heap, name, slot.entry(), length, name);
     }
     // ES2023 的一族：同样由 VM 分派 —— `findLast*` 要 invoke 谓词，`toSorted` 要
     // invoke 比较器，`with` / `toReversed` / `toSorted` 还要按 species 建新视图。
-    for m in ["with", "toReversed", "toSorted", "findLast", "findLastIndex", "sort", "toString", "toLocaleString"] {
-        super::set_prototype_method_impl(proto, heap, m, VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name(m).expect("typedarray proto op")).entry(), crate::builtins::builtin_arity(&m), &crate::builtins::display_name_for(&m));
+    for (m, length) in [
+        ("with", 2),
+        ("toReversed", 0),
+        ("toSorted", 0),
+        ("findLast", 1),
+        ("findLastIndex", 1),
+        ("sort", 1),
+        ("toString", 0),
+        ("toLocaleString", 0),
+    ] {
+        super::set_prototype_method_impl(proto, heap, m, VmSlot::TypedArrayProto(crate::vm::native::TypedArrayProtoOp::from_name(m).expect("typedarray proto op")).entry(), length, m);
     }
     // `get %TypedArray%.prototype[@@toStringTag]`（23.2.3.32）：返回接收者自己的
     // TypedArray 名，不是常量 —— 故必须是取值器而非数据属性。

@@ -122,25 +122,25 @@ pub fn register_map_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // (`get`, `has`, `set`, `delete`, `clear` — and `has`/`delete`/`clear` also
     // exist on `Set.prototype`). The VM validates the receiver kind.
     use crate::vm::native::{CollectionOp, VmSlot};
-    for (name, op) in [
-        ("get", CollectionOp::MapGet),
-        ("has", CollectionOp::MapHas),
-        ("set", CollectionOp::MapSet),
-        ("delete", CollectionOp::MapDelete),
-        ("clear", CollectionOp::MapClear),
-        ("forEach", CollectionOp::MapForEach),
-        ("getOrInsert", CollectionOp::MapGetOrInsert),
-        ("getOrInsertComputed", CollectionOp::MapGetOrInsertComputed),
+    for (name, length, op) in [
+        ("get", 1, CollectionOp::MapGet),
+        ("has", 1, CollectionOp::MapHas),
+        ("set", 2, CollectionOp::MapSet),
+        ("delete", 1, CollectionOp::MapDelete),
+        ("clear", 0, CollectionOp::MapClear),
+        ("forEach", 1, CollectionOp::MapForEach),
+        ("getOrInsert", 2, CollectionOp::MapGetOrInsert),
+        ("getOrInsertComputed", 2, CollectionOp::MapGetOrInsertComputed),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), length, name);
     }
     // 迭代器工厂各带 slot：与 Array/Set 的同名方法靠函数身份区分。
-    for (name, slot) in [
-        ("entries", VmSlot::MapEntries),
-        ("keys", VmSlot::MapKeys),
-        ("values", VmSlot::MapValues),
+    for (name, length, slot) in [
+        ("entries", 0, VmSlot::MapEntries),
+        ("keys", 0, VmSlot::MapKeys),
+        ("values", 0, VmSlot::MapValues),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        super::set_prototype_method_impl(proto, heap, name, slot.entry(), length, name);
     }
 
     // `size` is an accessor (ES 23.1.3.9): a getter with no setter.

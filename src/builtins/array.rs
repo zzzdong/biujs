@@ -59,12 +59,12 @@ pub fn register_array_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     }
 
     // 迭代器工厂也需要 VM；三个名字各自带 slot，不再由分派口按方法名猜。
-    for (name, slot) in [
-        ("entries", VmSlot::ArrayEntries),
-        ("keys", VmSlot::ArrayKeys),
-        ("values", VmSlot::ArrayValues),
+    for (name, length, slot) in [
+        ("entries", 0, VmSlot::ArrayEntries),
+        ("keys", 0, VmSlot::ArrayKeys),
+        ("values", 0, VmSlot::ArrayValues),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        super::set_prototype_method_impl(proto, heap, name, slot.entry(), length, name);
     }
 }
 
@@ -74,12 +74,12 @@ pub fn register_array_statics(array_fn: &Value, heap: &mut Heap) {
     use crate::vm::native::VmSlot;
 
     // `isArray` 要看穿 Proxy；`from` / `of` 要用 `this` 当构造器并跑迭代协议。
-    for (name, slot) in [
-        ("isArray", VmSlot::ArrayIsArray),
-        ("of", VmSlot::ArrayOf),
-        ("from", VmSlot::ArrayFrom),
+    for (name, length, slot) in [
+        ("isArray", 1, VmSlot::ArrayIsArray),
+        ("of", 0, VmSlot::ArrayOf),
+        ("from", 1, VmSlot::ArrayFrom),
     ] {
-        set_static_method_impl(array_fn, name, heap, slot.entry(), crate::builtins::builtin_arity(&format!("Array.{name}")), &crate::builtins::display_name_for(&name));
+        set_static_method_impl(array_fn, name, heap, slot.entry(), length, name);
     }
     register_species_accessor(array_fn, heap);
 }

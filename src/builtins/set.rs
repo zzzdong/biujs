@@ -89,29 +89,29 @@ pub fn register_set_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // `Map.prototype` and are ordinary property names elsewhere, while
     // `forEach`/`entries`/`values` need the receiver-kind check.
     use crate::vm::native::{CollectionOp, VmSlot};
-    for (name, op) in [
-        ("add", CollectionOp::SetAdd),
-        ("has", CollectionOp::SetHas),
-        ("delete", CollectionOp::SetDelete),
-        ("clear", CollectionOp::SetClear),
-        ("forEach", CollectionOp::SetForEach),
-        ("union", CollectionOp::SetUnion),
-        ("intersection", CollectionOp::SetIntersection),
-        ("difference", CollectionOp::SetDifference),
-        ("symmetricDifference", CollectionOp::SetSymmetricDifference),
-        ("isSubsetOf", CollectionOp::SetIsSubsetOf),
-        ("isSupersetOf", CollectionOp::SetIsSupersetOf),
-        ("isDisjointFrom", CollectionOp::SetIsDisjointFrom),
+    for (name, length, op) in [
+        ("add", 1, CollectionOp::SetAdd),
+        ("has", 1, CollectionOp::SetHas),
+        ("delete", 1, CollectionOp::SetDelete),
+        ("clear", 0, CollectionOp::SetClear),
+        ("forEach", 1, CollectionOp::SetForEach),
+        ("union", 1, CollectionOp::SetUnion),
+        ("intersection", 1, CollectionOp::SetIntersection),
+        ("difference", 1, CollectionOp::SetDifference),
+        ("symmetricDifference", 1, CollectionOp::SetSymmetricDifference),
+        ("isSubsetOf", 1, CollectionOp::SetIsSubsetOf),
+        ("isSupersetOf", 1, CollectionOp::SetIsSupersetOf),
+        ("isDisjointFrom", 1, CollectionOp::SetIsDisjointFrom),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), length, name);
     }
     // 迭代器工厂各带 slot：与 Array/Map 的同名方法靠函数身份区分。
-    for (name, slot) in [
-        ("entries", VmSlot::SetEntries),
-        ("keys", VmSlot::SetKeys),
-        ("values", VmSlot::SetValues),
+    for (name, length, slot) in [
+        ("entries", 0, VmSlot::SetEntries),
+        ("keys", 0, VmSlot::SetKeys),
+        ("values", 0, VmSlot::SetValues),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        super::set_prototype_method_impl(proto, heap, name, slot.entry(), length, name);
     }
 
     // `Set.prototype.size` is an accessor (ES 23.2.3.9).

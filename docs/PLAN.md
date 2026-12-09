@@ -120,6 +120,13 @@
     逐套件无回退，护栏 timeout 0 / step 0 / memory 3，墙钟 94.8s，
     编译警告 82 条。剩余：循环注册点仍按名字求 length；
     vm ⇄ builtins 模块环（底层类型下移）。
+18. **P4 第 3i 批（2026-12-09）**：把 15 处循环注册点的 arity 写进各自方法表，
+    循环直接传 `length` 与 `name`，不再逐条查名字表；同步修正 WeakSet/Map/Set
+    迭代器表与 Object statics 的元组形状。全量 17929/10655/414，逐 test ID 与
+    逐套件无回退，护栏 timeout 0 / step 0 / memory 3，墙钟 86.9s，编译警告
+    82 条。剩余 11 处循环点仍调用注册期 `builtin_arity`（Array/Boolean/Date/
+    Number/String/Symbol/TypedArray/DataView/Object）；vm ⇄ builtins 模块环
+    （底层类型下移）。
 
 ## 每批验收
 

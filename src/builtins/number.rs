@@ -27,12 +27,12 @@ pub fn register_number_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
     }
     use crate::vm::native::VmSlot;
-    for (name, slot) in [
-        ("toFixed", VmSlot::NumberToFixed),
-        ("toExponential", VmSlot::NumberToExponential),
-        ("toPrecision", VmSlot::NumberToPrecision),
+    for (name, length, slot) in [
+        ("toFixed", 1, VmSlot::NumberToFixed),
+        ("toExponential", 1, VmSlot::NumberToExponential),
+        ("toPrecision", 1, VmSlot::NumberToPrecision),
     ] {
-        set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        set_prototype_method_impl(proto, heap, name, slot.entry(), length, name);
     }
     // `Number.prototype.toString.length` is 1（radix 算一个形参），
     // 其他所有 `toString` 都是 0，名字推不出来，只能显式给。

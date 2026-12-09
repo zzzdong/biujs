@@ -147,15 +147,15 @@ pub fn weakset_delete(this: &Value, args: &[Value]) -> Result<Value, RuntimeErro
 /// computed form needs the VM for the callback, so both are dispatched there.
 pub fn register_weakmap_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     use crate::vm::native::{CollectionOp, VmSlot};
-    for (name, op) in [
-        ("set", CollectionOp::WeakMapSet),
-        ("get", CollectionOp::WeakMapGet),
-        ("has", CollectionOp::WeakMapHas),
-        ("delete", CollectionOp::WeakMapDelete),
-        ("getOrInsert", CollectionOp::WeakMapGetOrInsert),
-        ("getOrInsertComputed", CollectionOp::WeakMapGetOrInsertComputed),
+    for (name, length, op) in [
+        ("set", 2, CollectionOp::WeakMapSet),
+        ("get", 1, CollectionOp::WeakMapGet),
+        ("has", 1, CollectionOp::WeakMapHas),
+        ("delete", 1, CollectionOp::WeakMapDelete),
+        ("getOrInsert", 2, CollectionOp::WeakMapGetOrInsert),
+        ("getOrInsertComputed", 2, CollectionOp::WeakMapGetOrInsertComputed),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), length, name);
     }
     super::define_string_tag(heap, proto, "WeakMap");
 }
@@ -163,12 +163,12 @@ pub fn register_weakmap_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 /// Populate `WeakSet.prototype` (ES 23.4.3): `add` / `has` / `delete`.
 pub fn register_weakset_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     use crate::vm::native::{CollectionOp, VmSlot};
-    for (name, op) in [
-        ("add", CollectionOp::WeakSetAdd),
-        ("has", CollectionOp::WeakSetHas),
-        ("delete", CollectionOp::WeakSetDelete),
+    for (name, length, op) in [
+        ("add", 1, CollectionOp::WeakSetAdd),
+        ("has", 1, CollectionOp::WeakSetHas),
+        ("delete", 1, CollectionOp::WeakSetDelete),
     ] {
-        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        super::set_prototype_method_impl(proto, heap, name, VmSlot::Collection(op).entry(), length, name);
     }
     super::define_string_tag(heap, proto, "WeakSet");
 }

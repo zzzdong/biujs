@@ -111,11 +111,11 @@ pub fn string_from_code_point(args: &[Value]) -> Result<Value, RuntimeError> {
 /// Register the `String` constructor's static methods.
 pub fn register_string_statics(string_fn: &Value, heap: &mut Heap) {
     // 两个方法的参数都要跑真 `ToNumber`（对象参数的 valueOf 等），实现在 VM。
-    for (name, slot) in [
-        ("fromCharCode", crate::vm::native::VmSlot::StringFromCharCode),
-        ("fromCodePoint", crate::vm::native::VmSlot::StringFromCodePoint),
+    for (name, length, slot) in [
+        ("fromCharCode", 1, crate::vm::native::VmSlot::StringFromCharCode),
+        ("fromCodePoint", 1, crate::vm::native::VmSlot::StringFromCodePoint),
     ] {
-        super::set_static_method_impl(string_fn, name, heap, slot.entry(), crate::builtins::builtin_arity(&format!("String.{name}")), &crate::builtins::display_name_for(&name));
+        super::set_static_method_impl(string_fn, name, heap, slot.entry(), length, name);
     }
     // `String.raw`（ES 22.1.2.3）：读 `template.raw` 可能触发 getter，实现在 VM。
     super::set_static_method_impl(

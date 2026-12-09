@@ -25,12 +25,12 @@ pub fn register_promise_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 
     // 三个方法都要回调用户函数 / 入微任务队列，走 `NativeEntry::Vm`。
     // 归属由函数身份决定：`obj.then` 若是用户自己的函数，根本不会到这里。
-    for (name, slot) in [
-        ("then", VmSlot::PromiseThen),
-        ("catch", VmSlot::PromiseCatch),
-        ("finally", VmSlot::PromiseFinally),
+    for (name, length, slot) in [
+        ("then", 2, VmSlot::PromiseThen),
+        ("catch", 1, VmSlot::PromiseCatch),
+        ("finally", 1, VmSlot::PromiseFinally),
     ] {
-        set_prototype_method_impl(proto, heap, name, slot.entry(), crate::builtins::builtin_arity(&name), &crate::builtins::display_name_for(&name));
+        set_prototype_method_impl(proto, heap, name, slot.entry(), length, name);
     }
 }
 
@@ -45,14 +45,14 @@ pub fn register_promise_statics(ctor: &Value, heap: &mut Heap) {
 
     // 六个静态方法需要 VM（建 promise / 入微任务队列 / 读 `this.resolve`）。
     // 这里只登记符号，`VmSlot::entry()` 在 vm/native.rs 里解析成函数指针。
-    for (name, slot) in [
-        ("resolve", VmSlot::PromiseResolve),
-        ("reject", VmSlot::PromiseReject),
-        ("all", VmSlot::PromiseAll),
-        ("race", VmSlot::PromiseRace),
-        ("allSettled", VmSlot::PromiseAllSettled),
-        ("any", VmSlot::PromiseAny),
+    for (name, length, slot) in [
+        ("resolve", 1, VmSlot::PromiseResolve),
+        ("reject", 1, VmSlot::PromiseReject),
+        ("all", 1, VmSlot::PromiseAll),
+        ("race", 1, VmSlot::PromiseRace),
+        ("allSettled", 1, VmSlot::PromiseAllSettled),
+        ("any", 1, VmSlot::PromiseAny),
     ] {
-        set_static_method_impl(ctor, name, heap, slot.entry(), crate::builtins::builtin_arity(&format!("Promise.{name}")), &crate::builtins::display_name_for(&name));
+        set_static_method_impl(ctor, name, heap, slot.entry(), length, name);
     }
 }
