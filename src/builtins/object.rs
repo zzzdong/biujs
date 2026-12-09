@@ -1,3 +1,4 @@
+pub use crate::vm::convert::{descriptor_to_value, object_prototype_to_string};
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::property::PropertyDescriptor;
@@ -282,52 +283,7 @@ pub fn object_get_own_property_descriptors(
 
 /// A `PropertyDescriptor` as the object `Object.getOwnPropertyDescriptor` (and
 /// `Reflect.getOwnPropertyDescriptor`) answers. `None` becomes `undefined`.
-pub fn descriptor_to_value(
-    heap: &mut super::Heap,
-    descriptor: Option<PropertyDescriptor>,
-) -> Value {
-    let Some(desc) = descriptor else {
-        return Value::Undefined;
-    };
-    {
-        // Create a descriptor object
-        let mut desc_obj = crate::vm::object::OrdinaryObject::new();
-        if desc.is_accessor_descriptor() {
-            // Accessor descriptor: report get/set, never value/writable.
-            let undefined = Value::Undefined;
-            desc_obj
-                .property_set(heap, PropertyKey::well_known("get").expect("well-known name"),
-                    desc.getter.clone().unwrap_or(undefined.clone()),
-                )
-                .ok();
-            desc_obj
-                .property_set(heap, PropertyKey::well_known("set").expect("well-known name"),
-                    desc.setter.clone().unwrap_or(undefined),
-                )
-                .ok();
-        } else {
-            desc_obj
-                .property_set(heap, PropertyKey::well_known("value").expect("well-known name"), desc.value.clone())
-                .ok();
-            desc_obj
-                .property_set(heap, PropertyKey::well_known("writable").expect("well-known name"),
-                    Value::Bool(desc.writable),
-                )
-                .ok();
-        }
-        desc_obj
-            .property_set(heap, PropertyKey::well_known("enumerable").expect("well-known name"),
-                Value::Bool(desc.enumerable),
-            )
-            .ok();
-        desc_obj
-            .property_set(heap, PropertyKey::well_known("configurable").expect("well-known name"),
-                Value::Bool(desc.configurable),
-            )
-            .ok();
-        return Value::Object(heap.alloc(Object::Ordinary(desc_obj)));
-    }
-}
+
 
 pub fn object_get_own_property_names(
     heap: &mut super::Heap,
@@ -817,19 +773,7 @@ pub fn object_define_properties(
 }
 
 /// `Object.prototype.toString.call(value)` — the spec's [[Class]] based form.
-pub fn object_prototype_to_string(obj: &Value, _args: &[Value]) -> Result<Value, RuntimeError> {
-    let class = match obj {
-        Value::Object(o) => o.borrow().class_name().to_string(),
-        Value::Undefined => "Undefined".to_string(),
-        Value::Null => "Null".to_string(),
-        Value::Bool(_) => "Boolean".to_string(),
-        Value::Number(_) => "Number".to_string(),
-        Value::String(_) => "String".to_string(),
-        Value::Symbol(_) => "Symbol".to_string(),
-        Value::Function(_) => "Function".to_string(),
-    };
-    Ok(Value::string(&format!("[object {class}]")))
-}
+
 
 /// `Object.prototype.hasOwnProperty(V)`
 pub fn object_has_own_property(

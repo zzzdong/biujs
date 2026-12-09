@@ -3,7 +3,8 @@
 use crate::RuntimeError;
 use crate::vm::ObjectKind;
 use crate::vm::gc::{Gc, Heap, Object};
-use crate::vm::property::PropertyDescriptor;
+use crate::vm::object::JSObject;
+use crate::vm::property::{PropertyDescriptor, PropertyKey};
 use crate::vm::value::Value;
 
 pub fn wrapper_prototype(heap: &Heap, name: &str) -> Option<Gc<Object>> {
@@ -218,5 +219,234 @@ pub fn native_function_name(val: &Value) -> Option<String> {
             }
         }
         _ => None,
+    }
+}
+
+pub fn validate_array_length(n: f64) -> Result<usize, RuntimeError> {
+    let int_len = to_uint32(n) as usize;
+    if n != int_len as f64 {
+        return Err(RuntimeError::RangeError(
+            "Invalid array length".to_string(),
+        ));
+    }
+    Ok(int_len)
+}
+
+pub(crate) fn to_uint32(n: f64) -> u32 {
+    if n.is_nan() || n.is_infinite() || n == 0.0 {
+        return 0;
+    }
+    let truncated = n.trunc();
+    let rem = truncated % 4_294_967_296.0; // 2**32
+    (rem as i64 % 4_294_967_296i64) as u32
+}
+
+pub fn quote_json_string(value: &str, out: &mut String) {
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+pub fn is_unknown_builtin(err: &RuntimeError) -> bool {
+    matches!(
+        err,
+        RuntimeError::TypeError(msg)
+            if msg.starts_with("unknown prototype method: ")
+                || msg.starts_with("unknown static method: ")
+                || msg.starts_with("unknown built-in: ")
+    )
+}
+
+pub fn number_to_string(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".to_string();
+    }
+    if n == 0.0 {
+        // Also covers `-0`.
+        return "0".to_string();
+    }
+    if n < 0.0 {
+        return format!("-{}", number_to_string(-n));
+    }
+    if n.is_infinite() {
+        return "Infinity".to_string();
+    }
+
+    // `s * 10^(n_es - k)` is exactly `n`, with `k = |s|` minimal.
+    let scientific = format!("{n:e}");
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("`{:e}` always emits an exponent");
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let k = digits.len() as i32;
+    let n_es = exponent + 1;
+
+    if k <= n_es && n_es <= 21 {
+        // Integers: the digits, then `n_es - k` zeros.
+        let mut out = digits;
+        out.push_str(&"0".repeat((n_es - k) as usize));
+        out
+    } else if 0 < n_es && n_es <= 21 {
+        // A decimal point inside the digits.
+        let (head, tail) = digits.split_at(n_es as usize);
+        format!("{head}.{tail}")
+    } else if -6 < n_es && n_es <= 0 {
+        // `0.` followed by `-n_es` zeros, then the digits.
+        format!("0.{}{}", "0".repeat((-n_es) as usize), digits)
+    } else {
+        let e = n_es - 1;
+        let sign = if e >= 0 { '+' } else { '-' };
+        let e_abs = e.abs();
+        if k == 1 {
+            format!("{digits}e{sign}{e_abs}")
+        } else {
+            let (head, tail) = digits.split_at(1);
+            format!("{head}.{tail}e{sign}{e_abs}")
+        }
+    }
+}
+
+pub fn number_to_string_radix(n: f64, radix: u32) -> String {
+    if n.is_nan() {
+        return "NaN".to_string();
+    }
+    if n.is_infinite() {
+        return if n.is_sign_positive() {
+            "Infinity".to_string()
+        } else {
+            "-Infinity".to_string()
+        };
+    }
+    if radix < 2 || radix > 36 {
+        // Default to base 10
+        return number_to_string(n);
+    }
+    if radix == 10 {
+        return number_to_string(n);
+    }
+    let int_part = n.trunc() as i64;
+    match int_part.checked_abs() {
+        Some(abs) => {
+            let sign = if n.is_sign_negative() { "-" } else { "" };
+            let converted = radix_format(abs as u64, radix);
+            let frac = n.fract().abs();
+            if frac > 0.0 {
+                format!("{sign}{converted}.{}", radix_format_frac(frac, radix, 8))
+            } else {
+                format!("{sign}{converted}")
+            }
+        }
+        None => format!("{}", n),
+    }
+}
+
+fn radix_format(mut n: u64, radix: u32) -> String {
+    if n == 0 {
+        return "0".to_string();
+    }
+    let digits = "0123456789abcdefghijklmnopqrstuvwxyz".as_bytes();
+    let mut result = Vec::new();
+    while n > 0 {
+        result.push(digits[(n % radix as u64) as usize]);
+        n /= radix as u64;
+    }
+    result.reverse();
+    String::from_utf8(result).unwrap_or_else(|_| "0".to_string())
+}
+
+fn radix_format_frac(mut frac: f64, radix: u32, max_digits: usize) -> String {
+    let digits = "0123456789abcdefghijklmnopqrstuvwxyz".as_bytes();
+    let mut result = Vec::new();
+    for _ in 0..max_digits {
+        frac *= radix as f64;
+        let digit = frac.trunc() as usize;
+        result.push(digits[digit.min(35)]);
+        frac -= digit as f64;
+        if frac.abs() < 1e-12 {
+            break;
+        }
+    }
+    String::from_utf8(result).unwrap_or_default()
+}
+
+pub fn descriptor_to_value(
+    heap: &mut super::Heap,
+    descriptor: Option<PropertyDescriptor>,
+) -> Value {
+    let Some(desc) = descriptor else {
+        return Value::Undefined;
+    };
+    {
+        // Create a descriptor object
+        let mut desc_obj = crate::vm::object::OrdinaryObject::new();
+        if desc.is_accessor_descriptor() {
+            // Accessor descriptor: report get/set, never value/writable.
+            let undefined = Value::Undefined;
+            desc_obj
+                .property_set(heap, PropertyKey::well_known("get").expect("well-known name"),
+                    desc.getter.clone().unwrap_or(undefined.clone()),
+                )
+                .ok();
+            desc_obj
+                .property_set(heap, PropertyKey::well_known("set").expect("well-known name"),
+                    desc.setter.clone().unwrap_or(undefined),
+                )
+                .ok();
+        } else {
+            desc_obj
+                .property_set(heap, PropertyKey::well_known("value").expect("well-known name"), desc.value.clone())
+                .ok();
+            desc_obj
+                .property_set(heap, PropertyKey::well_known("writable").expect("well-known name"),
+                    Value::Bool(desc.writable),
+                )
+                .ok();
+        }
+        desc_obj
+            .property_set(heap, PropertyKey::well_known("enumerable").expect("well-known name"),
+                Value::Bool(desc.enumerable),
+            )
+            .ok();
+        desc_obj
+            .property_set(heap, PropertyKey::well_known("configurable").expect("well-known name"),
+                Value::Bool(desc.configurable),
+            )
+            .ok();
+        return Value::Object(heap.alloc(Object::Ordinary(desc_obj)));
+    }
+}
+
+pub fn object_prototype_to_string(obj: &Value, _args: &[Value]) -> Result<Value, RuntimeError> {
+    let class = match obj {
+        Value::Object(o) => o.borrow().class_name().to_string(),
+        Value::Undefined => "Undefined".to_string(),
+        Value::Null => "Null".to_string(),
+        Value::Bool(_) => "Boolean".to_string(),
+        Value::Number(_) => "Number".to_string(),
+        Value::String(_) => "String".to_string(),
+        Value::Symbol(_) => "Symbol".to_string(),
+        Value::Function(_) => "Function".to_string(),
+    };
+    Ok(Value::string(&format!("[object {class}]")))
+}
+
+pub fn can_be_held_weakly(value: &Value) -> bool {
+    match value {
+        Value::Object(_) | Value::Function(_) => true,
+        Value::Symbol(sym) => !sym.registered,
+        _ => false,
     }
 }

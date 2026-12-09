@@ -155,7 +155,7 @@ impl VM {
                 "toString() radix argument must be between 2 and 36".to_string(),
             ));
         }
-        Ok(Value::string(&crate::builtins::number_to_string_radix(
+        Ok(Value::string(&crate::vm::convert::number_to_string_radix(
             n,
             radix as u32,
         )))
@@ -1734,7 +1734,7 @@ impl VM {
             if join.is_callable() || matches!(join, Value::Function(_)) {
                 return self.invoke(&join, receiver.clone(), &[], module);
             }
-            return crate::builtins::object_prototype_to_string(&receiver, &[]);
+            return crate::vm::convert::object_prototype_to_string(&receiver, &[]);
         }
         // `concat` 的 species / spreadable 检查要在 VM 里做（Proxy / 用户 valueOf）。
         if op == ArrayOp::Concat
@@ -3431,7 +3431,7 @@ impl VM {
             if let Value::Object(obj_ref) = &obj {
                 if obj_ref.borrow().is_proxy() {
                     let desc_value =
-                        crate::builtins::descriptor_to_value(&mut self.heap, Some(desc));
+                        crate::vm::convert::descriptor_to_value(&mut self.heap, Some(desc));
                     self.proxy_static_trap(
                         "Object.defineProperty",
                         &[obj.clone(), key_value, desc_value],
@@ -3465,10 +3465,10 @@ impl VM {
                         }
                     } else if let Some(desc) = obj_ref.borrow().property_get(&key) {
                         desc_value =
-                            Some(crate::builtins::descriptor_to_value(&mut self.heap, Some(desc)));
+                            Some(crate::vm::convert::descriptor_to_value(&mut self.heap, Some(desc)));
                     }
                 } else if let Some(desc) = obj_ref.borrow().property_get(&key) {
-                    desc_value = Some(crate::builtins::descriptor_to_value(&mut self.heap, Some(desc)));
+                    desc_value = Some(crate::vm::convert::descriptor_to_value(&mut self.heap, Some(desc)));
                 }
             }
             if let Some(desc_value) = desc_value {

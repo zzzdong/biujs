@@ -12,6 +12,8 @@
 //! covers is the spec's own: object-only keys, the non-throwing answers of
 //! `get`/`has`/`delete` for primitive keys, and the absence of enumeration.
 
+pub use crate::vm::convert::can_be_held_weakly;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -27,13 +29,7 @@ use crate::vm::value::Value;
 ///
 /// A bare `Value::Function(id)` counts as an object: the VM boxes such values
 /// before dispatch.
-pub fn can_be_held_weakly(value: &Value) -> bool {
-    match value {
-        Value::Object(_) | Value::Function(_) => true,
-        Value::Symbol(sym) => !sym.registered,
-        _ => false,
-    }
-}
+
 
 /// Kept as a short alias for the call sites below.
 fn is_object_like(value: &Value) -> bool {

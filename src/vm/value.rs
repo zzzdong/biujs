@@ -522,7 +522,7 @@ fn string_numeric_literal(text: &str) -> f64 {
 
 fn format_number(n: f64) -> String {
     // One implementation of `Number::toString` for the whole engine.
-    crate::builtins::number_to_string(n)
+    crate::vm::convert::number_to_string(n)
 }
 
 // ─────────────────────────────────────────────────────────

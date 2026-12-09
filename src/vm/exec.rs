@@ -1515,7 +1515,7 @@ impl VM {
             for item in self.json_array_like_elements(&replacer, module)? {
                 let name = match &item {
                     Value::String(s) => Some(s.to_string()),
-                    Value::Number(n) => Some(crate::builtins::number_to_string(*n)),
+                    Value::Number(n) => Some(crate::vm::convert::number_to_string(*n)),
                     Value::Object(o) => match o.borrow().kind() {
                         // A boxed String/Number counts, converted with `ToString`
                         // (so a user `toString` wins over the internal slot);
@@ -1654,7 +1654,7 @@ impl VM {
             Value::Bool(b) => Ok(Some(if *b { "true" } else { "false" }.to_string())),
             Value::String(s) => {
                 let mut out = String::new();
-                crate::builtins::quote_json_string(s, &mut out);
+                crate::vm::convert::quote_json_string(s, &mut out);
                 Ok(Some(out))
             }
             Value::Number(n) => Ok(Some(crate::builtins::json_number(*n))),
@@ -1732,7 +1732,7 @@ impl VM {
                 module,
             )? {
                 let mut quoted = String::new();
-                crate::builtins::quote_json_string(&name, &mut quoted);
+                crate::vm::convert::quote_json_string(&name, &mut quoted);
                 let colon = if gap.is_empty() { ":" } else { ": " };
                 partial.push(format!("{quoted}{colon}{serialized}"));
             }
@@ -2003,7 +2003,7 @@ impl VM {
                 return Ok(Value::string(&format!("[object {tag}]")));
             }
         }
-        crate::builtins::object_prototype_to_string(this, args)
+        crate::vm::convert::object_prototype_to_string(this, args)
     }
 
 
@@ -3536,7 +3536,7 @@ impl VM {
                                 return Ok(true);
                             }
                             // 没有这个方法：照旧回落到用户方法 / TypeError。
-                            Err(err) if crate::builtins::is_unknown_builtin(&err) => {}
+                            Err(err) if crate::vm::convert::is_unknown_builtin(&err) => {}
                             Err(err) => return Err(err),
                         }
                     }
@@ -3582,7 +3582,7 @@ impl VM {
                             self.state.jump_offset(1);
                             return Ok(true);
                         }
-                        Err(err) if crate::builtins::is_unknown_builtin(&err) => {}
+                        Err(err) if crate::vm::convert::is_unknown_builtin(&err) => {}
                         Err(err) => return Err(err),
                     }
                 }

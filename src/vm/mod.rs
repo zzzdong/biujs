@@ -1930,7 +1930,7 @@ impl VM {
             "getOrInsert" => {
                 let key = args.first().cloned().unwrap_or(Value::Undefined);
                 let value = args.get(1).cloned().unwrap_or(Value::Undefined);
-                if !crate::builtins::can_be_held_weakly(&key) {
+                if !crate::vm::convert::can_be_held_weakly(&key) {
                     return Err(RuntimeError::TypeError(
                         "Invalid value used as weak map key".to_string(),
                     ));
@@ -1960,7 +1960,7 @@ impl VM {
             "getOrInsertComputed" => {
                 let key = args.first().cloned().unwrap_or(Value::Undefined);
                 let callback = args.get(1).cloned().unwrap_or(Value::Undefined);
-                if !crate::builtins::can_be_held_weakly(&key) {
+                if !crate::vm::convert::can_be_held_weakly(&key) {
                     return Err(RuntimeError::TypeError(
                         "Invalid value used as weak map key".to_string(),
                     ));
@@ -2333,7 +2333,7 @@ impl VM {
                 self.proxy_trap(target, "defineProperty", module)?
             {
                 let key_value = Self::key_to_value(&mut self.heap, &key);
-                let desc = crate::builtins::descriptor_to_value(
+                let desc = crate::vm::convert::descriptor_to_value(
                     &mut self.heap,
                     Some(crate::vm::property::PropertyDescriptor::data_descriptor(
                         value,

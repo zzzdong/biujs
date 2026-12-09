@@ -1760,7 +1760,7 @@ impl JSObject for ArrayObject {
             // `ArraySetLength` throws a *RangeError*; the `String` channel
             // would flatten it into a TypeError, so it travels prefixed.
             let n = value.to_number();
-            let new_len = crate::builtins::validate_array_length(n)
+            let new_len = crate::vm::convert::validate_array_length(n)
                 .map_err(crate::vm::property::PropertyError::from)?;
             if !self.resize_length(new_len) {
                 return Err(PropertyError::type_error("Cannot assign to 'length': an index beyond it cannot be deleted"));
@@ -1844,7 +1844,7 @@ impl JSObject for ArrayObject {
             // (`RangeError`); the `String` channel of `define_property`
             // would flatten it into a TypeError, so it travels prefixed and
             // `RuntimeError::from` unpacks it.
-            let new_len = crate::builtins::validate_array_length(n)
+            let new_len = crate::vm::convert::validate_array_length(n)
                 .map_err(crate::vm::property::PropertyError::from)?;
             if !self.length_writable && new_len != self.length {
                 return Err(PropertyError::type_error("Cannot redefine property: length is non-writable"));

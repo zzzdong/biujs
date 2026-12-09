@@ -1,3 +1,5 @@
+pub(crate) use crate::vm::convert::to_uint32;
+pub use crate::vm::convert::validate_array_length;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -155,25 +157,10 @@ pub fn array_constructor(heap: &mut Heap, args: &[Value]) -> Result<Value, Runti
 /// nothing. The cap still guards the paths that *materialize* a result
 /// (`ArraySpeciesCreate` / `Array.from` / `join`), where a huge length would
 /// mean a huge allocation or loop.
-pub fn validate_array_length(n: f64) -> Result<usize, RuntimeError> {
-    let int_len = to_uint32(n) as usize;
-    if n != int_len as f64 {
-        return Err(RuntimeError::RangeError(
-            "Invalid array length".to_string(),
-        ));
-    }
-    Ok(int_len)
-}
+
 
 /// ES `ToUint32` (modulo 2**32, saturating NaN to 0).
-fn to_uint32(n: f64) -> u32 {
-    if n.is_nan() || n.is_infinite() || n == 0.0 {
-        return 0;
-    }
-    let truncated = n.trunc();
-    let rem = truncated % 4_294_967_296.0; // 2**32
-    (rem as i64 % 4_294_967_296i64) as u32
-}
+
 
 // ─────────────────────────────────────────────────────────
 // Generic (array-like) helpers

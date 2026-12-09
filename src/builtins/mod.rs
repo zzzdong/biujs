@@ -28,6 +28,7 @@ use crate::vm::value::Value;
 use crate::vm::native::{GlobalBuiltin, NativeConstruct, NativeEntry};
 
 pub use crate::vm::ObjectKind;
+pub use crate::vm::convert::{is_unknown_builtin, number_to_string, number_to_string_radix};
 pub use crate::vm::convert::{
     wrapper_prototype, to_object, to_integer_or_infinity, to_uint16, to_uint32_number, next_char_boundary, require_object_coercible, to_string_throwing, to_number_throwing, string_receiver, require_string, to_integer_or_infinity_throwing, to_length_throwing, method_descriptor, require_number, is_native_function, native_function_name,
 };
@@ -1183,15 +1184,7 @@ pub fn constructor_prototype_descriptor(value: Value) -> PropertyDescriptor {
 /// Both come back as a `TypeError` from the name-keyed dispatch tables, so the
 /// message is the only discriminator. Call sites that must not swallow real
 /// errors use this predicate; see `VM`'s `CallMethod`.
-pub fn is_unknown_builtin(err: &RuntimeError) -> bool {
-    matches!(
-        err,
-        RuntimeError::TypeError(msg)
-            if msg.starts_with("unknown prototype method: ")
-                || msg.starts_with("unknown static method: ")
-                || msg.starts_with("unknown built-in: ")
-    )
-}
+
 
 pub fn call_native(name: &str, args: &[Value], heap: &mut Heap) -> Result<Value, RuntimeError> {
     match name {
@@ -1687,119 +1680,14 @@ fn dispatch_to_string(heap: &mut Heap, obj: &Value) -> Result<Value, RuntimeErro
 /// (exponents below -6 or at/above 21 switch to `e` notation), which plain
 /// `f64::to_string` does not follow: `String(1e21)` is `"1e+21"`, and
 /// `String(0.0000001)` is `"1e-7"`.
-pub fn number_to_string(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n == 0.0 {
-        // Also covers `-0`.
-        return "0".to_string();
-    }
-    if n < 0.0 {
-        return format!("-{}", number_to_string(-n));
-    }
-    if n.is_infinite() {
-        return "Infinity".to_string();
-    }
-
-    // `s * 10^(n_es - k)` is exactly `n`, with `k = |s|` minimal.
-    let scientific = format!("{n:e}");
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("`{:e}` always emits an exponent");
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let n_es = exponent + 1;
-
-    if k <= n_es && n_es <= 21 {
-        // Integers: the digits, then `n_es - k` zeros.
-        let mut out = digits;
-        out.push_str(&"0".repeat((n_es - k) as usize));
-        out
-    } else if 0 < n_es && n_es <= 21 {
-        // A decimal point inside the digits.
-        let (head, tail) = digits.split_at(n_es as usize);
-        format!("{head}.{tail}")
-    } else if -6 < n_es && n_es <= 0 {
-        // `0.` followed by `-n_es` zeros, then the digits.
-        format!("0.{}{}", "0".repeat((-n_es) as usize), digits)
-    } else {
-        let e = n_es - 1;
-        let sign = if e >= 0 { '+' } else { '-' };
-        let e_abs = e.abs();
-        if k == 1 {
-            format!("{digits}e{sign}{e_abs}")
-        } else {
-            let (head, tail) = digits.split_at(1);
-            format!("{head}.{tail}e{sign}{e_abs}")
-        }
-    }
-}
 
 
-pub fn number_to_string_radix(n: f64, radix: u32) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n.is_sign_positive() {
-            "Infinity".to_string()
-        } else {
-            "-Infinity".to_string()
-        };
-    }
-    if radix < 2 || radix > 36 {
-        // Default to base 10
-        return number_to_string(n);
-    }
-    if radix == 10 {
-        return number_to_string(n);
-    }
-    let int_part = n.trunc() as i64;
-    match int_part.checked_abs() {
-        Some(abs) => {
-            let sign = if n.is_sign_negative() { "-" } else { "" };
-            let converted = radix_format(abs as u64, radix);
-            let frac = n.fract().abs();
-            if frac > 0.0 {
-                format!("{sign}{converted}.{}", radix_format_frac(frac, radix, 8))
-            } else {
-                format!("{sign}{converted}")
-            }
-        }
-        None => format!("{}", n),
-    }
-}
 
-fn radix_format(mut n: u64, radix: u32) -> String {
-    if n == 0 {
-        return "0".to_string();
-    }
-    let digits = "0123456789abcdefghijklmnopqrstuvwxyz".as_bytes();
-    let mut result = Vec::new();
-    while n > 0 {
-        result.push(digits[(n % radix as u64) as usize]);
-        n /= radix as u64;
-    }
-    result.reverse();
-    String::from_utf8(result).unwrap_or_else(|_| "0".to_string())
-}
 
-fn radix_format_frac(mut frac: f64, radix: u32, max_digits: usize) -> String {
-    let digits = "0123456789abcdefghijklmnopqrstuvwxyz".as_bytes();
-    let mut result = Vec::new();
-    for _ in 0..max_digits {
-        frac *= radix as f64;
-        let digit = frac.trunc() as usize;
-        result.push(digits[digit.min(35)]);
-        frac -= digit as f64;
-        if frac.abs() < 1e-12 {
-            break;
-        }
-    }
-    String::from_utf8(result).unwrap_or_default()
-}
+
+
+
+
 
 fn dispatch_value_of(obj: &Value) -> Result<Value, RuntimeError> {
     // ES 20.1.3.6: `Object.prototype.valueOf` starts with `ToObject(this)`, so
