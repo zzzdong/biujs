@@ -237,6 +237,14 @@ string_proto_host 与 string_prototype_method 不再走 call_prototype_method
 guards 8、golden 1，全绿 / 全量 17929-10655-414，护栏 0/0/3，墙钟 83.1s /
 逐 test ID 无回退 / 未完成项：5 处 call_prototype_method、C3–C7、§6.1。
 
+C2-续4（2026-12-10）：ArrayOp / TypedArrayProtoOp 增加 call 入口，
+array_proto_host、typed_array_proto_host 与两个 species/index 宿主改走
+枚举直连；曾试探移除 exec.rs 的通用名字分派兜底，features 出现 9 条回退
+（Symbol/DataView/Object 等），按纪律恢复该兜底。
+名字表调用 5→1，依赖计数 78→74 / 三级 lib 275、features 680（1 ignored）、
+guards 8、golden 1，全绿 / 全量 17929-10655-414，护栏 0/0/3，墙钟 82.1s /
+逐 test ID 无回退 / 未完成项：exec.rs 1 处通用兜底、C3–C7、§6.1。
+
 ## 每批验收
 
 ```powershell

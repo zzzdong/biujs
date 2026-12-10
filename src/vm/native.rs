@@ -367,7 +367,7 @@ impl NativeEntry {
             NativeEntry::ObjectStatic(data) => {
                 vm.object_static_vm(data.name, data.pure, data.coerce, data.desc, args, module)
             }
-            NativeEntry::VmTypedArray(op) => vm.typed_array_proto_host(op.as_str(), this, args, module),
+            NativeEntry::VmTypedArray(op) => vm.typed_array_proto_host(op, this, args, module),
             NativeEntry::ErrorCtor(kind) => vm.error_ctor_host(kind, args, module),
             NativeEntry::State(state) => vm.call_state(state, this, args, module),
         }

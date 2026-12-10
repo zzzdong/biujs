@@ -1070,3 +1070,56 @@ pub fn array_splice(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Valu
     generic_set_length(heap, obj, new_len)?;
     Ok(Value::Object(heap.alloc(Object::Array(removed))))
 }
+
+impl crate::vm::native::ArrayOp {
+    /// 由方法身份直接选实现，vm 侧不再经过 `call_prototype_method` 名字表。
+    pub(crate) fn call(
+        self,
+        heap: &mut crate::vm::gc::Heap,
+        obj: &Value,
+        args: &[Value],
+    ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::ArrayOp as Op;
+        match self {
+            Op::CopyWithin => array_copy_within(heap, obj, args),
+            Op::Flat => array_flat(heap, obj, args),
+            Op::Push => array_push(heap, obj, args),
+            Op::Pop => array_pop(heap, obj),
+            Op::Shift => array_shift(heap, obj),
+            Op::Unshift => array_unshift(heap, obj, args),
+            Op::Fill => array_fill(heap, obj, args),
+            Op::Join => array_join(heap, obj, args),
+            Op::Slice => array_slice(heap, obj, args),
+            Op::Includes => array_includes(heap, obj, args),
+            Op::At => array_at(heap, obj, args),
+            Op::Concat => array_concat(heap, obj, args),
+            Op::Reverse => array_reverse(heap, obj),
+            Op::Splice => array_splice(heap, obj, args),
+            Op::IndexOf => array_index_of(heap, obj, args),
+            Op::LastIndexOf => array_last_index_of(heap, obj, args),
+            Op::ToLocaleString => Ok(Value::string(&obj.to_js_string())),
+            Op::ToString => super::dispatch_to_string(heap, obj),
+            // 以下一族由 VM 的回调宿主处理，不会走到纯实现兜底。
+            Op::Map
+            | Op::Filter
+            | Op::ForEach
+            | Op::Some
+            | Op::Every
+            | Op::Reduce
+            | Op::ReduceRight
+            | Op::Find
+            | Op::FindIndex
+            | Op::FlatMap
+            | Op::Sort
+            | Op::FindLast
+            | Op::FindLastIndex
+            | Op::ToReversed
+            | Op::ToSorted
+            | Op::ToSpliced
+            | Op::With => Err(RuntimeError::TypeError(format!(
+                "Array.prototype.{} must be handled by the VM",
+                self.as_str()
+            ))),
+        }
+    }
+}

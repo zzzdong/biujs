@@ -344,11 +344,16 @@ impl VM {
     pub(crate) fn try_array_species_method(
         &mut self,
         receiver: &Value,
-        method: &str,
+        method: crate::vm::native::ArrayOp,
         args: &[Value],
         module: &Module,
     ) -> Result<Option<Value>, RuntimeError> {
-        if !matches!(method, "slice" | "splice" | "concat") {
+        if !matches!(
+            method,
+            crate::vm::native::ArrayOp::Slice
+                | crate::vm::native::ArrayOp::Splice
+                | crate::vm::native::ArrayOp::Concat
+        ) {
             return Ok(None);
         }
         // `concat` 的参数不是索引：`ArraySpeciesCreate` 要在循环之前做，
@@ -357,7 +362,7 @@ impl VM {
         //
         // 字符串接收者除外：`"a".concat("b")` 是 `String.prototype.concat`
         // （拼接），不是数组的展开 —— 让出，由字符串那条路接手。
-        if method == "concat" {
+        if method == crate::vm::native::ArrayOp::Concat {
             // 字符串接收者（`"a".concat("b")`）走 `String.prototype.concat`；
             // 没有 `length` 的接收者（`Object(42).concat(false, true)` 走的是
             // 引擎的同名回落）也原样让出 —— 否则会得到数组的 `"42,false,true"`。
@@ -369,7 +374,7 @@ impl VM {
             return self.array_concat_vm(receiver, args, module).map(Some);
         }
         // `slice(start, end)` / `splice(start, deleteCount, …)` 的索引参数。
-        let coerced = self.coerce_index_method_args("Array", method, args, module)?;
+        let coerced = self.coerce_index_method_args("Array", method.as_str(), args, module)?;
         let args: &[Value] = match &coerced {
             Some(values) => values,
             None => args,
@@ -379,7 +384,7 @@ impl VM {
         let Some(target) = self.array_species_create(receiver, 0, module)? else {
             return Ok(None);
         };
-        let plain = crate::builtins::call_prototype_method(&mut self.heap, receiver, method, args)?;
+        let plain = method.call(&mut self.heap, receiver, args)?;
         // Snapshot the present indices first: writing into `target` can run
         // user code (accessors, proxies once they land), and `plain` is a
         // RefCell that must not stay borrowed across that call.
@@ -424,11 +429,12 @@ impl VM {
     /// `%TypedArray%.prototype` 方法的唯一入口：brand/detached 检查都在实现里。
     pub(crate) fn typed_array_proto_host(
         &mut self,
-        method: &'static str,
+        op: crate::vm::native::TypedArrayProtoOp,
         this: &Value,
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
+        let method = op.as_str();
         if !crate::builtins::typedarray::is_typedarray_receiver(this) {
             return Err(RuntimeError::TypeError(format!(
                 "%TypedArray%.prototype.{method} called on a receiver that is not a TypedArray"
@@ -446,7 +452,7 @@ impl VM {
                 "%TypedArray%.prototype.{method} called on a detached buffer"
             )));
         }
-        if let Some(result) = self.try_typedarray_callback_method(this, method, args, module)? {
+        if let Some(result) = self.try_typedarray_callback_method(this, op, args, module)? {
             return Ok(result);
         }
         let coerced = self.coerce_index_method_args("TypedArray", method, args, module)?;
@@ -468,13 +474,7 @@ impl VM {
             Some(values) => values,
             None => args,
         };
-        crate::builtins::call_prototype_method_owned(
-            "TypedArray",
-            &mut self.heap,
-            this,
-            method,
-            dispatch_args,
-        )
+        op.call(&mut self.heap, this, dispatch_args)
     }
 
     /// Map/Set/WeakMap/WeakSet 原型方法的唯一入口：归属由 `CollectionOp` 决定。
@@ -1746,16 +1746,10 @@ impl VM {
             Some(values) => values,
             None => args,
         };
-        if let Some(result) = self.try_array_species_method(&receiver, method, args, module)? {
+        if let Some(result) = self.try_array_species_method(&receiver, op, args, module)? {
             return Ok(result);
         }
-        crate::builtins::call_prototype_method_owned(
-            "Array",
-            &mut self.heap,
-            &receiver,
-            method,
-            args,
-        )
+        op.call(&mut self.heap, &receiver, args)
     }
 
     /// `Array.prototype.entries/keys/values`：先 `ToObject(this)`，再建一个
@@ -1901,10 +1895,11 @@ impl VM {
     pub(crate) fn try_typedarray_callback_method(
         &mut self,
         receiver: &Value,
-        method: &str,
+        op: crate::vm::native::TypedArrayProtoOp,
         args: &[Value],
         module: &Module,
     ) -> Result<Option<Value>, RuntimeError> {
+        let method = op.as_str();
         const TA_CALLBACK_METHODS: &[&str] = &[
             "map",
             "filter",
@@ -1974,13 +1969,7 @@ impl VM {
                 dispatch_args.push(Value::Undefined);
             }
             dispatch_args[1] = Value::Number(from as f64);
-            return Ok(Some(crate::builtins::call_prototype_method_owned(
-                "TypedArray",
-                &mut self.heap,
-                receiver,
-                method,
-                &dispatch_args,
-            )?));
+            return Ok(Some(op.call(&mut self.heap, receiver, &dispatch_args)?));
         }
         if method == "slice" || method == "subarray" {
             let relative = |v: i64| -> usize {

@@ -1253,3 +1253,47 @@ fn accessor(
         setter: None,
     }
 }
+
+impl crate::vm::native::TypedArrayProtoOp {
+    /// 由方法身份直接选实现，vm 侧不再经过 `call_prototype_method` 名字表。
+    pub(crate) fn call(
+        self,
+        heap: &mut crate::vm::gc::Heap,
+        this: &Value,
+        args: &[Value],
+    ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::TypedArrayProtoOp as Op;
+        match self {
+            Op::set => ta_set(heap, this, args),
+            Op::subarray => ta_subarray(heap, this, args),
+            Op::slice => ta_slice(heap, this, args),
+            Op::fill => ta_fill(this, args),
+            Op::indexOf => ta_index_of(this, args),
+            Op::lastIndexOf => ta_last_index_of(this, args),
+            Op::includes => ta_includes(this, args),
+            Op::join | Op::toString | Op::toLocaleString => ta_join(this, args),
+            Op::reverse => ta_reverse(this, args),
+            Op::at => ta_at(this, args),
+            Op::copyWithin => ta_copy_within(this, args),
+            // 回调族由 VM 的宿主处理，不会走到纯实现兜底。
+            Op::with
+            | Op::toReversed
+            | Op::toSorted
+            | Op::findLast
+            | Op::findLastIndex
+            | Op::sort
+            | Op::map
+            | Op::filter
+            | Op::forEach
+            | Op::some
+            | Op::every
+            | Op::find
+            | Op::findIndex
+            | Op::reduce
+            | Op::reduceRight => Err(RuntimeError::TypeError(format!(
+                "%TypedArray%.prototype.{} must be handled by the VM",
+                self.as_str()
+            ))),
+        }
+    }
+}
