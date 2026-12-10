@@ -3529,15 +3529,17 @@ impl VM {
                             self.state.jump_offset(1);
                             return Ok(true);
                         }
-                        match self.string_prototype_method(&obj_val, &method_name, &args, module) {
-                            Ok(result) => {
-                                self.state.set_register(Register::Rv, result)?;
-                                self.state.jump_offset(1);
-                                return Ok(true);
+                        if let Some(op) = crate::vm::native::StringOp::from_name(&method_name) {
+                            match self.string_prototype_method(&obj_val, op, &args, module) {
+                                Ok(result) => {
+                                    self.state.set_register(Register::Rv, result)?;
+                                    self.state.jump_offset(1);
+                                    return Ok(true);
+                                }
+                                // 没有这个方法：照旧回落到用户方法 / TypeError。
+                                Err(err) if crate::vm::convert::is_unknown_builtin(&err) => {}
+                                Err(err) => return Err(err),
                             }
-                            // 没有这个方法：照旧回落到用户方法 / TypeError。
-                            Err(err) if crate::vm::convert::is_unknown_builtin(&err) => {}
-                            Err(err) => return Err(err),
                         }
                     }
                 }

@@ -660,21 +660,17 @@ impl VM {
             Some(values) => values,
             None => args,
         };
-        crate::builtins::call_prototype_method(
-            &mut self.heap,
-            &Value::string(&text),
-            method,
-            dispatch_args,
-        )
+        op.call(&mut self.heap, &Value::string(&text), dispatch_args)
     }
 
     pub(crate) fn string_prototype_method(
         &mut self,
         this: &Value,
-        method: &str,
+        op: crate::vm::native::StringOp,
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
+        let method = op.as_str();
         // `split` 的步骤顺序和别的方法不一样：`@@split` 协议在
         // `ToString(this)` **之前**，`ToUint32(limit)` 在 `ToString(separator)`
         // 之前 —— 三步都可能跑用户代码，只能在这里做。
@@ -705,12 +701,7 @@ impl VM {
             Some(values) => values,
             None => args,
         };
-        crate::builtins::call_prototype_method(
-            &mut self.heap,
-            &Value::string(&text),
-            method,
-            dispatch_args,
-        )
+        op.call(&mut self.heap, &Value::string(&text), dispatch_args)
     }
 
     /// `Array.prototype` / `%TypedArray%.prototype` 的**索引类**参数转换

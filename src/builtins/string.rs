@@ -746,3 +746,59 @@ pub fn string_substring(obj: &Value, args: &[Value]) -> Result<Value, RuntimeErr
     let to = start.max(end);
     Ok(Value::string(&crate::vm::utf16::from_units(&units[from..to])))
 }
+
+impl crate::vm::native::StringOp {
+    /// 由方法身份直接选实现，vm 侧不再经过 `call_prototype_method` 名字表。
+    pub(crate) fn call(
+        self,
+        heap: &mut crate::vm::gc::Heap,
+        this: &Value,
+        args: &[Value],
+    ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::StringOp as Op;
+        match self {
+            Op::ValueOf | Op::ToString => super::dispatch_to_string(heap, this),
+            Op::CharAt => string_char_at(this, args),
+            Op::CharCodeAt => string_char_code_at(this, args),
+            Op::Concat => string_concat(this, args),
+            Op::Includes => string_includes(this, args),
+            Op::IndexOf => string_index_of(this, args),
+            Op::Slice => string_slice(this, args),
+            Op::Substring => string_substring(this, args),
+            Op::ToUpperCase | Op::ToLocaleUpperCase => string_to_upper(this),
+            Op::ToLowerCase | Op::ToLocaleLowerCase => string_to_lower(this),
+            Op::Trim => string_trim_both(this),
+            Op::TrimStart => string_trim(this, true),
+            Op::TrimEnd => string_trim(this, false),
+            Op::Split => {
+                if super::regexp::is_regexp_receiver(args.first().unwrap_or(&Value::Undefined)) {
+                    super::regexp::regexp_split(heap, this, args)
+                } else {
+                    string_split(heap, this, args)
+                }
+            }
+            Op::Match => super::regexp::regexp_match(heap, this, args),
+            Op::Search => super::regexp::regexp_search(heap, this, args),
+            Op::Replace | Op::ReplaceAll => {
+                if super::regexp::is_regexp_receiver(args.first().unwrap_or(&Value::Undefined)) {
+                    super::regexp::regexp_replace(heap, this, args)
+                } else {
+                    string_replace(this, args, self == Op::ReplaceAll)
+                }
+            }
+            Op::StartsWith => string_starts_with(this, args),
+            Op::EndsWith => string_ends_with(this, args),
+            Op::Repeat => string_repeat(this, args),
+            Op::CodePointAt => string_code_point_at(this, args),
+            Op::At => string_at(this, args),
+            Op::Normalize => string_normalize(this, args),
+            Op::LocaleCompare => string_locale_compare(this, args),
+            Op::PadStart => string_pad(this, args, true),
+            Op::PadEnd => string_pad(this, args, false),
+            Op::LastIndexOf => string_last_index_of(this, args),
+            Op::MatchAll => Err(RuntimeError::TypeError(
+                "String.prototype.matchAll must be handled by the VM".to_string(),
+            )),
+        }
+    }
+}

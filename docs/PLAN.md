@@ -230,6 +230,13 @@ builtins::object 开放为 pub(crate)。名字表调用 14→7，依赖计数 83
 全量 17929-10655-414，护栏 0/0/3，墙钟 81.3s / 逐 test ID 无回退 /
 未完成项：7 处 call_prototype_method 动态名字调用、C3–C7、§6.1。
 
+C2-续3（2026-12-10）：为 StringOp 增加 call 入口（实现在 builtins/string.rs），
+string_proto_host 与 string_prototype_method 不再走 call_prototype_method
+名字表；exec.rs 改传 StringOp，未知方法保留原回退语义。
+名字表调用 7→5，依赖计数 80→78 / 三级 lib 275、features 680（1 ignored）、
+guards 8、golden 1，全绿 / 全量 17929-10655-414，护栏 0/0/3，墙钟 83.1s /
+逐 test ID 无回退 / 未完成项：5 处 call_prototype_method、C3–C7、§6.1。
+
 ## 每批验收
 
 ```powershell
