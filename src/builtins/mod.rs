@@ -1509,3 +1509,72 @@ pub use object::{descriptor_to_value, object_keys, object_values};
 
 
 
+
+impl crate::vm::native::CollectionOp {
+    /// 纯集合方法由方法身份直接选实现；VM 侧不再按名字分派。
+    pub(crate) fn call(
+        self,
+        heap: &mut crate::vm::gc::Heap,
+        this: &Value,
+        args: &[Value],
+    ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::CollectionOp as C;
+        match self {
+            C::MapGet => map::map_get(this, args),
+            C::MapHas => map::map_has(this, args),
+            C::MapSet => map::map_set(this, args),
+            C::MapDelete => map::map_delete(this, args),
+            C::MapClear => map::map_clear(this, args),
+            C::SetAdd => set::set_add(this, args),
+            C::SetHas => set::set_has(this, args),
+            C::SetDelete => set::set_delete(this, args),
+            C::SetClear => set::set_clear(this, args),
+            C::WeakMapSet => weak::weakmap_set(this, args),
+            C::WeakMapGet => weak::weakmap_get(this, args),
+            C::WeakMapHas => weak::weakmap_has(this, args),
+            C::WeakMapDelete => weak::weakmap_delete(this, args),
+            C::WeakSetAdd => weak::weakset_add(this, args),
+            C::WeakSetHas => weak::weakset_has(this, args),
+            C::WeakSetDelete => weak::weakset_delete(this, args),
+            C::MapForEach
+            | C::MapGetOrInsert
+            | C::MapGetOrInsertComputed
+            | C::SetForEach
+            | C::SetUnion
+            | C::SetIntersection
+            | C::SetDifference
+            | C::SetSymmetricDifference
+            | C::SetIsSubsetOf
+            | C::SetIsSupersetOf
+            | C::SetIsDisjointFrom
+            | C::WeakMapGetOrInsert
+            | C::WeakMapGetOrInsertComputed => Err(RuntimeError::TypeError(format!(
+                "{} must be handled by the VM",
+                self.as_str()
+            ))),
+        }
+    }
+
+    pub(crate) fn is_pure(self) -> bool {
+        use crate::vm::native::CollectionOp as C;
+        matches!(
+            self,
+            C::MapGet
+                | C::MapHas
+                | C::MapSet
+                | C::MapDelete
+                | C::MapClear
+                | C::SetAdd
+                | C::SetHas
+                | C::SetDelete
+                | C::SetClear
+                | C::WeakMapSet
+                | C::WeakMapGet
+                | C::WeakMapHas
+                | C::WeakMapDelete
+                | C::WeakSetAdd
+                | C::WeakSetHas
+                | C::WeakSetDelete
+        )
+    }
+}

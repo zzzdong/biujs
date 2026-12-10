@@ -486,6 +486,9 @@ impl VM {
         module: &Module,
     ) -> Result<Value, RuntimeError> {
         use CollectionOp as C;
+        if op.is_pure() {
+            return op.call(&mut self.heap, this, args);
+        }
         let method = op.as_str();
         match op {
             C::MapGet

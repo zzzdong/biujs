@@ -263,6 +263,14 @@ exec.rs 最后 1 处 call_prototype_method 兜底与两张名字表，static_pur
 全量 17936-10655-407，护栏 0/0/3，墙钟 81.6s（更新基线复测 81.9s），
 7 条 failed→passed、0 回退 / 逐 test ID 无回退 / 未完成项：C3–C7、§6.1。
 
+C3（第一批，2026-12-10）：CollectionOp 增加 call/is_pure，集合宿主
+对 get/has/set/delete/clear/add 等纯方法按枚举直连具体实现，不再走
+map_method/set_method/weakmap_method/weakset_method 的名字分支；
+VM 方法仍由原宿主处理。依赖计数保持 73（本批消除按名字选实现的分支，
+但未减少 crate::builtins 路径数）/ 三级 lib 275、features 682（1 ignored）、
+guards 8、golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3，墙钟 82.3s /
+逐 test ID 无回退 / 未完成项：四个 *_method 仍保留纯分支待删、C4–C7、§6.1。
+
 ## 每批验收
 
 ```powershell
