@@ -128,11 +128,7 @@ impl VM {
         if !matches!(proto, Value::Object(_) | Value::Null) {
             return Ok(Value::Undefined);
         }
-        crate::builtins::call_static_method(
-            "Object.setPrototypeOf",
-            &[target.clone(), proto],
-            &mut self.heap,
-        )?;
+        crate::builtins::object::object_set_prototype_of(&[target.clone(), proto])?;
         Ok(Value::Undefined)
     }
 
@@ -1631,11 +1627,7 @@ impl VM {
                 if matches!(&args[1], Value::String(s) if s.as_str() == "length") {
                     self.normalize_array_length_value(&args[0], &descriptor, module)?;
                 }
-                return crate::builtins::call_static_method(
-                    name,
-                    &[args[0].clone(), args[1].clone(), descriptor],
-                    &mut self.heap,
-                );
+                return pure(&mut self.heap, &[args[0].clone(), args[1].clone(), descriptor]);
             }
             DescKind::DefineProperties if args.len() >= 2 => {
                 let props = self.to_property_descriptors(&args[1], module)?;
@@ -1659,19 +1651,11 @@ impl VM {
                         self.normalize_array_length_value(&args[0], &descriptor, module)?;
                     }
                 }
-                return crate::builtins::call_static_method(
-                    name,
-                    &[args[0].clone(), props],
-                    &mut self.heap,
-                );
+                return pure(&mut self.heap, &[args[0].clone(), props]);
             }
             DescKind::Create if args.len() >= 2 && !args[1].is_undefined() => {
                 let props = self.to_property_descriptors(&args[1], module)?;
-                return crate::builtins::call_static_method(
-                    name,
-                    &[args[0].clone(), props],
-                    &mut self.heap,
-                );
+                return pure(&mut self.heap, &[args[0].clone(), props]);
             }
             DescKind::None
             | DescKind::DefineProperty

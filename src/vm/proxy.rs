@@ -394,11 +394,12 @@ impl VM {
                 // target that is itself a proxy still gets its own trap called.
                 let target = self.proxy_parts(&receiver, trap_name)?.0;
                 if trap_name == "getOwnPropertyDescriptor" {
-                    return Ok(Some(crate::builtins::call_static_method(
-                        "Object.getOwnPropertyDescriptor",
-                        &[target, args.get(1).cloned().unwrap_or(Value::Undefined)],
-                        &mut self.heap,
-                    )?));
+                    return Ok(Some(
+                        crate::builtins::object::object_get_own_property_descriptor(
+                            &mut self.heap,
+                            &[target, args.get(1).cloned().unwrap_or(Value::Undefined)],
+                        )?,
+                    ));
                 }
                 if !Self::is_proxy(&target) {
                     return Ok(None);

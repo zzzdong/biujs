@@ -11,7 +11,7 @@ mod json;
 mod map;
 mod math;
 mod number;
-mod object;
+pub(crate) mod object;
 mod set;
 mod string;
 mod weak;

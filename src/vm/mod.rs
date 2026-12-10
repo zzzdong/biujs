@@ -1260,10 +1260,9 @@ impl VM {
                 // A refused definition answers `false` instead of throwing, which
                 // is the point of the `Reflect` form (ES 28.1.4) — so the throw
                 // `Object.defineProperty` raises on refusal becomes `false` here.
-                let defined = crate::builtins::call_static_method(
-                    "Object.defineProperty",
-                    &[args[0].clone(), args[1].clone(), descriptor],
+                let defined = crate::builtins::object::object_define_property(
                     &mut self.heap,
+                    &[args[0].clone(), args[1].clone(), descriptor],
                 );
                 Ok(Some(Value::Bool(defined.is_ok())))
             }

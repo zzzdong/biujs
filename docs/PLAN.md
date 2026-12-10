@@ -223,6 +223,13 @@ call_static_method/call_prototype_method 仍有 14 处直接调用，C2 未完 /
 全量 17929-10655-414，护栏 0/0/3，墙钟 83.8s / 逐 test ID 无回退 /
 未完成项：其余 14 处按名分派、C3–C7、§6.1。
 
+C2-续2（2026-12-10）：把 7 处字面量名字的静态调用改成直调具体
+builtins 函数，object_static_vm 的三处动态名字改为已注册函数指针；
+builtins::object 开放为 pub(crate)。名字表调用 14→7，依赖计数 83→80 /
+三级 lib 275、features 680（1 ignored）、guards 8、golden 1，全绿 /
+全量 17929-10655-414，护栏 0/0/3，墙钟 81.3s / 逐 test ID 无回退 /
+未完成项：7 处 call_prototype_method 动态名字调用、C3–C7、§6.1。
+
 ## 每批验收
 
 ```powershell
