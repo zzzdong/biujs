@@ -1247,12 +1247,12 @@ impl VmSlot {
             VmSlot::TypedArrayValues => |vm, this, _args, _module| {
                 vm.typed_array_iterator_host("values", this)
             },
-            VmSlot::MapEntries => |vm, this, args, module| vm.map_method(this, "entries", args, module),
-            VmSlot::MapKeys => |vm, this, args, module| vm.map_method(this, "keys", args, module),
-            VmSlot::MapValues => |vm, this, args, module| vm.map_method(this, "values", args, module),
-            VmSlot::SetEntries => |vm, this, args, module| vm.set_method(this, "entries", args, module),
-            VmSlot::SetKeys => |vm, this, args, module| vm.set_method(this, "keys", args, module),
-            VmSlot::SetValues => |vm, this, args, module| vm.set_method(this, "values", args, module),
+            VmSlot::MapEntries => |vm, this, _args, module| vm.map_iterator(this, "entries", module),
+            VmSlot::MapKeys => |vm, this, _args, module| vm.map_iterator(this, "keys", module),
+            VmSlot::MapValues => |vm, this, _args, module| vm.map_iterator(this, "values", module),
+            VmSlot::SetEntries => |vm, this, _args, module| vm.set_iterator(this, "entries", module),
+            VmSlot::SetKeys => |vm, this, _args, module| vm.set_iterator(this, "keys", module),
+            VmSlot::SetValues => |vm, this, _args, module| vm.set_iterator(this, "values", module),
             VmSlot::ArrayProto(_)
             | VmSlot::StringProto(_)
             | VmSlot::Special(_)

@@ -271,6 +271,14 @@ VM 方法仍由原宿主处理。依赖计数保持 73（本批消除按名字�
 guards 8、golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3，墙钟 82.3s /
 逐 test ID 无回退 / 未完成项：四个 *_method 仍保留纯分支待删、C4–C7、§6.1。
 
+C3（收尾，2026-12-10，C3 完成）：map_method / set_method / weakmap_method
+改为按 CollectionOp 穷举分派并删除纯分支，weakset_method 删除；迭代器
+改走 map_iterator / set_iterator 并在宿主内补回 brand check（曾因此出现
+19 条 Map/Set 回退，已按根因修正）。依赖计数 73→57 / 三级 lib 275、
+features 682（1 ignored）、guards 8、golden 1，全绿 / 全量
+17936-10655-407，护栏 0/0/3，墙钟 82.3s / 逐 test ID 无回退 /
+未完成项：C4–C7、§6.1。
+
 ## 每批验收
 
 ```powershell

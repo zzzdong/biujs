@@ -1496,30 +1496,36 @@ impl VM {
     fn map_method(
         &mut self,
         this: &Value,
-        method: &str,
+        op: crate::vm::native::CollectionOp,
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::CollectionOp as C;
         let is_map = matches!(this, Value::Object(o) if o.borrow().kind() == ObjectKind::Map);
         if !is_map {
             return Err(RuntimeError::TypeError(format!(
-                "Map.prototype.{method} called on an incompatible receiver"
+                "Map.prototype.{} called on an incompatible receiver",
+                op.as_str()
             )));
         }
-        match method {
-            // The pure methods reuse the builtin layer's implementations; they
-            // re-check the receiver, which is harmless.
-            "get" => crate::builtins::map_get(this, args),
-            "has" => crate::builtins::map_has(this, args),
-            "set" => crate::builtins::map_set(this, args),
-            "delete" => crate::builtins::map_delete(this, args),
-            "clear" => crate::builtins::map_clear(this, args),
-            "forEach" => self.map_for_each(this, args, module),
-            // `upsert` (ES2026 proposal, already in the pinned test262):
-            // "return the value for key, inserting one if it is missing".
-            "getOrInsert" => self.map_get_or_insert(this, args),
-            "getOrInsertComputed" => self.map_get_or_insert_computed(this, args, module),
-            _ => self.map_iterator(this, method, module),
+        match op {
+            C::MapForEach => self.map_for_each(this, args, module),
+            C::MapGetOrInsert => self.map_get_or_insert(this, args),
+            C::MapGetOrInsertComputed => self.map_get_or_insert_computed(this, args, module),
+            C::MapGet | C::MapHas | C::MapSet | C::MapDelete | C::MapClear => {
+                Err(RuntimeError::TypeError(format!(
+                    "Map.prototype.{} is a pure method and must not reach the VM host",
+                    op.as_str()
+                )))
+            }
+            C::SetAdd | C::SetHas | C::SetDelete | C::SetClear | C::SetForEach
+            | C::SetUnion | C::SetIntersection | C::SetDifference
+            | C::SetSymmetricDifference | C::SetIsSubsetOf | C::SetIsSupersetOf
+            | C::SetIsDisjointFrom | C::WeakMapSet | C::WeakMapGet | C::WeakMapHas
+            | C::WeakMapDelete | C::WeakMapGetOrInsert | C::WeakMapGetOrInsertComputed
+            | C::WeakSetAdd | C::WeakSetHas | C::WeakSetDelete => {
+                Err(RuntimeError::TypeError("wrong collection family".to_string()))
+            }
         }
     }
 
@@ -1528,29 +1534,37 @@ impl VM {
     fn set_method(
         &mut self,
         this: &Value,
-        method: &str,
+        op: crate::vm::native::CollectionOp,
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::CollectionOp as C;
         let is_set = matches!(this, Value::Object(o) if o.borrow().kind() == ObjectKind::Set);
         if !is_set {
             return Err(RuntimeError::TypeError(format!(
-                "Set.prototype.{method} called on an incompatible receiver"
+                "Set.prototype.{} called on an incompatible receiver",
+                op.as_str()
             )));
         }
-        match method {
-            "add" => crate::builtins::set_add(this, args),
-            "has" => crate::builtins::set_has(this, args),
-            "delete" => crate::builtins::set_delete(this, args),
-            "clear" => crate::builtins::set_clear(this, args),
-            "forEach" => self.set_for_each(this, args, module),
-            // `set-methods` (ES2024 24.2.3.9–15): the seven operators over a
-            // set-like argument (`{ size, has, keys }`).
-            "union" | "intersection" | "difference" | "symmetricDifference" | "isSubsetOf"
-            | "isSupersetOf" | "isDisjointFrom" => {
-                self.set_like_method(this, method, args, module)
+        match op {
+            C::SetForEach => self.set_for_each(this, args, module),
+            C::SetUnion | C::SetIntersection | C::SetDifference | C::SetSymmetricDifference
+            | C::SetIsSubsetOf | C::SetIsSupersetOf | C::SetIsDisjointFrom => {
+                self.set_like_method(this, op.as_str(), args, module)
             }
-            _ => self.set_iterator(this, method, module),
+            C::SetAdd | C::SetHas | C::SetDelete | C::SetClear => {
+                Err(RuntimeError::TypeError(format!(
+                    "Set.prototype.{} is a pure method and must not reach the VM host",
+                    op.as_str()
+                )))
+            }
+            C::MapGet | C::MapHas | C::MapSet | C::MapDelete | C::MapClear
+            | C::MapForEach | C::MapGetOrInsert | C::MapGetOrInsertComputed
+            | C::WeakMapSet | C::WeakMapGet | C::WeakMapHas | C::WeakMapDelete
+            | C::WeakMapGetOrInsert | C::WeakMapGetOrInsertComputed
+            | C::WeakSetAdd | C::WeakSetHas | C::WeakSetDelete => {
+                Err(RuntimeError::TypeError("wrong collection family".to_string()))
+            }
         }
     }
 
@@ -1597,7 +1611,7 @@ impl VM {
 
     /// `Set.prototype.values()` / `keys()` / `entries()` (ES 23.2.3.4–8). The
     /// result is live: it holds the set, not a snapshot.
-    fn set_iterator(
+    pub(crate) fn set_iterator(
         &mut self,
         set_val: &Value,
         method: &str,
@@ -1613,6 +1627,11 @@ impl VM {
                 "Set.prototype.{method} called on a non-object"
             )));
         };
+        if obj_ref.borrow().kind() != ObjectKind::Set {
+            return Err(RuntimeError::TypeError(format!(
+                "Set.prototype.{method} called on an incompatible receiver"
+            )));
+        }
         let id = self.next_iterator_id;
         self.next_iterator_id += 1;
         let iter_obj = NativeIteratorObject::new(
@@ -1921,18 +1940,13 @@ impl VM {
     fn weakmap_method(
         &mut self,
         this: &Value,
-        method: &str,
+        op: crate::vm::native::CollectionOp,
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        // The receiver check happens inside each builtin (they share `as_weak_map`).
-        match method {
-            "set" => crate::builtins::weakmap_set(this, args),
-            "get" => crate::builtins::weakmap_get(this, args),
-            "has" => crate::builtins::weakmap_has(this, args),
-            "delete" => crate::builtins::weakmap_delete(this, args),
-            // `upsert` (ES2026): same shape as `Map`'s, on a weak key.
-            "getOrInsert" => {
+        use crate::vm::native::CollectionOp as C;
+        match op {
+            C::WeakMapGetOrInsert => {
                 let key = args.first().cloned().unwrap_or(Value::Undefined);
                 let value = args.get(1).cloned().unwrap_or(Value::Undefined);
                 if !crate::vm::convert::can_be_held_weakly(&key) {
@@ -1952,8 +1966,7 @@ impl VM {
                     ));
                 }
                 let mut borrowed = obj_ref.borrow_mut();
-                let map = borrowed.as_weak_map_mut()
-                    .expect("kind checked above");
+                let map = borrowed.as_weak_map_mut().expect("kind checked above");
                 match map.get(&key) {
                     Some(existing) => Ok(existing),
                     None => {
@@ -1962,7 +1975,7 @@ impl VM {
                     }
                 }
             }
-            "getOrInsertComputed" => {
+            C::WeakMapGetOrInsertComputed => {
                 let key = args.first().cloned().unwrap_or(Value::Undefined);
                 let callback = args.get(1).cloned().unwrap_or(Value::Undefined);
                 if !crate::vm::convert::can_be_held_weakly(&key) {
@@ -1988,47 +2001,20 @@ impl VM {
                             .to_string(),
                     ));
                 }
-                let existing = obj_ref
-                    .borrow().as_weak_map()
-                    .and_then(|map| map.get(&key));
+                let existing = obj_ref.borrow().as_weak_map().and_then(|map| map.get(&key));
                 if let Some(existing) = existing {
                     return Ok(existing);
                 }
-                let value = self.invoke(
-                    &callback,
-                    Value::Undefined,
-                    std::slice::from_ref(&key),
-                    module,
-                )?;
+                let value = self.invoke(&callback, Value::Undefined, std::slice::from_ref(&key), module)?;
                 let mut borrowed = obj_ref.borrow_mut();
-                borrowed.as_weak_map_mut()
-                    .expect("kind checked above")
-                    .set(key, value.clone());
+                borrowed.as_weak_map_mut().expect("kind checked above").set(key, value.clone());
                 Ok(value)
             }
-            _ => Err(RuntimeError::TypeError(format!(
-                "WeakMap.prototype.{method} is not implemented"
-            ))),
+            _ => Err(RuntimeError::TypeError("wrong collection family".to_string())),
         }
     }
 
     /// `WeakSet.prototype` methods (ES 23.4.3).
-    fn weakset_method(
-        &mut self,
-        this: &Value,
-        method: &str,
-        args: &[Value],
-    ) -> Result<Value, RuntimeError> {
-        match method {
-            "add" => crate::builtins::weakset_add(this, args),
-            "has" => crate::builtins::weakset_has(this, args),
-            "delete" => crate::builtins::weakset_delete(this, args),
-            _ => Err(RuntimeError::TypeError(format!(
-                "WeakSet.prototype.{method} is not implemented"
-            ))),
-        }
-    }
-
     /// `new WeakMap([iterable])` (ES 23.3.1.1): same shape as `map_construct`,
     /// with the object-key rule enforced by the adder.
     fn weakmap_construct(
@@ -2733,7 +2719,7 @@ impl VM {
     /// `Map.prototype.entries()` / `keys()` / `values()` (ES 23.1.3.4–7).
     ///
     /// The result is *live*: it keeps the map, not a snapshot.
-    fn map_iterator(
+    pub(crate) fn map_iterator(
         &mut self,
         map_val: &Value,
         method: &str,
@@ -2750,6 +2736,11 @@ impl VM {
                 "Map.prototype.{method} called on a non-object"
             )));
         };
+        if obj_ref.borrow().kind() != ObjectKind::Map {
+            return Err(RuntimeError::TypeError(format!(
+                "Map.prototype.{method} called on an incompatible receiver"
+            )));
+        }
         let id = self.next_iterator_id;
         self.next_iterator_id += 1;
         let iter_obj = NativeIteratorObject::new(

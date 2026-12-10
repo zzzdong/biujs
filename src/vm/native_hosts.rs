@@ -489,37 +489,39 @@ impl VM {
         if op.is_pure() {
             return op.call(&mut self.heap, this, args);
         }
-        let method = op.as_str();
         match op {
-            C::MapGet
-            | C::MapHas
-            | C::MapSet
-            | C::MapDelete
-            | C::MapClear
-            | C::MapForEach
-            | C::MapGetOrInsert
-            | C::MapGetOrInsertComputed => self.map_method(this, method, args, module),
-            C::SetAdd
-            | C::SetHas
-            | C::SetDelete
-            | C::SetClear
-            | C::SetForEach
+            C::MapForEach | C::MapGetOrInsert | C::MapGetOrInsertComputed => {
+                self.map_method(this, op, args, module)
+            }
+            C::SetForEach
             | C::SetUnion
             | C::SetIntersection
             | C::SetDifference
             | C::SetSymmetricDifference
             | C::SetIsSubsetOf
             | C::SetIsSupersetOf
-            | C::SetIsDisjointFrom => self.set_method(this, method, args, module),
-            C::WeakMapSet
+            | C::SetIsDisjointFrom => self.set_method(this, op, args, module),
+            C::WeakMapGetOrInsert | C::WeakMapGetOrInsertComputed => {
+                self.weakmap_method(this, op, args, module)
+            }
+            C::MapGet
+            | C::MapHas
+            | C::MapSet
+            | C::MapDelete
+            | C::MapClear
+            | C::SetAdd
+            | C::SetHas
+            | C::SetDelete
+            | C::SetClear
+            | C::WeakMapSet
             | C::WeakMapGet
             | C::WeakMapHas
             | C::WeakMapDelete
-            | C::WeakMapGetOrInsert
-            | C::WeakMapGetOrInsertComputed => self.weakmap_method(this, method, args, module),
-            C::WeakSetAdd | C::WeakSetHas | C::WeakSetDelete => {
-                self.weakset_method(this, method, args)
-            }
+            | C::WeakSetAdd
+            | C::WeakSetHas
+            | C::WeakSetDelete => Err(RuntimeError::TypeError(
+                "pure collection method must not reach the VM host".to_string(),
+            )),
         }
     }
 
