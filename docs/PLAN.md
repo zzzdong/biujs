@@ -287,6 +287,14 @@ lib 275、features 682（1 ignored）、guards 8、golden 1，全绿 / 全量
 未完成项：typedarray/arraybuffer/dataview construct 与 internal method
 待移入 vm/exotic，C5–C7、§6.1。
 
+C4（第二批，2026-12-10）：TypedArray/ArrayBuffer/DataView 的常量、构造与
+internal method 整体纯移动到 src/vm/exotic/typedarray.rs，builtins 侧仅保留
+注册并通过重导出复用；vm/mod.rs 与 native_hosts.rs 改走本层调用。
+依赖计数 55→40 / 三级 lib 275、features 682（1 ignored）、guards 8、
+golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3，墙钟 81.4s /
+逐 test ID 无回退 / 未完成项：C5 算法、C6 Realm 收编 Builtins、C7 护栏、
+§6.1。
+
 ## 每批验收
 
 ```powershell

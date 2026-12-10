@@ -435,7 +435,7 @@ impl VM {
         module: &Module,
     ) -> Result<Value, RuntimeError> {
         let method = op.as_str();
-        if !crate::builtins::typedarray::is_typedarray_receiver(this) {
+        if !crate::vm::exotic::typedarray::is_typedarray_receiver(this) {
             return Err(RuntimeError::TypeError(format!(
                 "%TypedArray%.prototype.{method} called on a receiver that is not a TypedArray"
             )));
@@ -552,17 +552,17 @@ impl VM {
             Op::SymbolDescription => crate::vm::symbols::symbol_description(this),
             Op::MapSize => crate::builtins::map_size(this),
             Op::SetSize => crate::builtins::set_size(this),
-            Op::TaLength => crate::builtins::typedarray::ta_length(this),
-            Op::TaByteLength => crate::builtins::typedarray::ta_byte_length(this),
-            Op::TaByteOffset => crate::builtins::typedarray::ta_byte_offset(this),
-            Op::TaBuffer => crate::builtins::typedarray::ta_buffer(this),
-            Op::AbByteLength => crate::builtins::typedarray::ab_byte_length(this),
-            Op::DvBuffer => crate::builtins::typedarray::dv_buffer(this),
-            Op::DvByteLength => crate::builtins::typedarray::dv_byte_length(this),
-            Op::DvByteOffset => crate::builtins::typedarray::dv_byte_offset(this),
+            Op::TaLength => crate::vm::exotic::typedarray::ta_length(this),
+            Op::TaByteLength => crate::vm::exotic::typedarray::ta_byte_length(this),
+            Op::TaByteOffset => crate::vm::exotic::typedarray::ta_byte_offset(this),
+            Op::TaBuffer => crate::vm::exotic::typedarray::ta_buffer(this),
+            Op::AbByteLength => crate::vm::exotic::typedarray::ab_byte_length(this),
+            Op::DvBuffer => crate::vm::exotic::typedarray::dv_buffer(this),
+            Op::DvByteLength => crate::vm::exotic::typedarray::dv_byte_length(this),
+            Op::DvByteOffset => crate::vm::exotic::typedarray::dv_byte_offset(this),
             Op::Species => Ok(this.clone()),
             Op::ArrayIteratorFactory => self.make_iterator(this.clone(), module),
-            Op::TaToStringTag => crate::builtins::typedarray::ta_to_string_tag(this),
+            Op::TaToStringTag => crate::vm::exotic::typedarray::ta_to_string_tag(this),
             Op::StringCtor => {
                 let Some(value) = args.first() else {
                     return Ok(Value::string(""));
@@ -1902,7 +1902,7 @@ impl VM {
         if !TA_CALLBACK_METHODS.contains(&method) {
             return Ok(None);
         }
-        if !crate::builtins::typedarray::is_typedarray_receiver(receiver) {
+        if !crate::vm::exotic::typedarray::is_typedarray_receiver(receiver) {
             return Ok(None);
         }
         // 先把元素读成一份本地快照。视图元素恒为数字，但回调可以返回任意值。

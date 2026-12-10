@@ -4,6 +4,7 @@ pub(crate) mod exec;
 pub(crate) mod gc;
 pub(crate) mod runtime_ops;
 pub(crate) mod convert;
+pub(crate) mod exotic;
 pub(crate) mod native;
 pub(crate) mod symbols;
 pub mod atom;
@@ -6505,11 +6506,11 @@ pub(crate) fn promise_static_any(
         // one, and the prototype comes from `newTarget` — so both need the VM.
         if matches!(construct, NativeConstruct::ArrayBuffer) {
             let proto = self.prototype_from_constructor(constructor_val, new_target);
-            return crate::builtins::typedarray::arraybuffer_construct(&mut self.heap, args, proto);
+            return crate::vm::exotic::typedarray::arraybuffer_construct(&mut self.heap, args, proto);
         }
         if matches!(construct, NativeConstruct::DataView) {
             let proto = self.prototype_from_constructor(constructor_val, new_target);
-            return crate::builtins::typedarray::dataview_construct(&mut self.heap, args, proto);
+            return crate::vm::exotic::typedarray::dataview_construct(&mut self.heap, args, proto);
         }
         if let NativeConstruct::TypedArray(kind) = construct {
             let proto = self.prototype_from_constructor(constructor_val, new_target);
@@ -6550,7 +6551,7 @@ pub(crate) fn promise_static_any(
                             module,
                         )?;
                         if plain_array && factory.strict_eq(&default_factory) {
-                            return crate::builtins::typedarray::typedarray_construct(
+                            return crate::vm::exotic::typedarray::typedarray_construct(
                                 &mut self.heap, kind, args, proto,
                             );
                         }
@@ -6587,7 +6588,7 @@ pub(crate) fn promise_static_any(
                     }
                 }
             }
-            return crate::builtins::typedarray::typedarray_construct(
+            return crate::vm::exotic::typedarray::typedarray_construct(
                 &mut self.heap, kind, &dispatch_args, proto,
             );
         }
