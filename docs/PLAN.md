@@ -213,6 +213,16 @@ NativeEntry::LegacyProto/LegacyStatic 变体；注册点改为在 builtins::disp
 17929-10655-414，护栏 0/0/3，墙钟 83.0s / 逐 test ID 无回退 / 未完成项：
 C2 剩余按名分派表（14 处）、C3–C7、§6.1 双表示删除。
 
+C2-续（2026-12-10）：回退了在 vm 侧新增 crate::builtins 路径的错误做法
+（计数曾 84→105）；改为注册期构造 ObjectStaticData，以 &'static 指针存进
+VmSlot/NativeEntry，vm 侧只消费；object_static_vm 不再按名字查纯实现表；
+Object.getOwnPropertySymbols 的非对象参数语义移入 VM 入口。
+依赖计数 84→83（按文件：vm/native_hosts 与 vm/mod 等仍调用名字表），但
+call_static_method/call_prototype_method 仍有 14 处直接调用，C2 未完 /
+三级 lib 275、features 680（1 ignored）、guards 8、golden 1，全绿 /
+全量 17929-10655-414，护栏 0/0/3，墙钟 83.8s / 逐 test ID 无回退 /
+未完成项：其余 14 处按名分派、C3–C7、§6.1。
+
 ## 每批验收
 
 ```powershell
