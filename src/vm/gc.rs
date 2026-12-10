@@ -124,11 +124,14 @@ fn tag_pointer(ptr: NonNull<Slot>, _generation: u16) -> NonNull<Slot> { ptr }
 fn untag_pointer(tagged: NonNull<Slot>) -> (NonNull<Slot>, u16) { (tagged, 0) }
 
 impl<T> Gc<T> {
-    /// 身份比较：两个句柄是否指向同一槽（忽略 generation）。（取代 `Rc::ptr_eq`。）
+    /// 身份比较：两个句柄必须指向**同一槽且同一代次**。（取代 `Rc::ptr_eq`。）
+    ///
+    /// 只比裸地址会让槽复用后的旧句柄与新对象"相等"；generation 一起比才能
+    /// 区分跨代别名。`Value::Object` 的 `PartialEq` 自动受益。
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
-        let (a_ptr, _) = untag_pointer(a.ptr);
-        let (b_ptr, _) = untag_pointer(b.ptr);
-        a_ptr.as_ptr() == b_ptr.as_ptr()
+        let (a_ptr, a_gen) = untag_pointer(a.ptr);
+        let (b_ptr, b_gen) = untag_pointer(b.ptr);
+        a_ptr.as_ptr() == b_ptr.as_ptr() && a_gen == b_gen
     }
 
     /// 取槽，并挡住**已释放**槽上的对象访问。
@@ -142,16 +145,15 @@ impl<T> Gc<T> {
         let (ptr, handle_generation) = untag_pointer(self.ptr);
         // SAFETY: 句柄由 `Heap::alloc` 发出，槽地址在堆存活期内恒定。
         let slot = unsafe { &*ptr.as_ptr() };
-        assert!(
+        // release 是 `panic = "abort"`：这里绝不能 panic，否则一条用例的 rooting
+        // gap 会把整个分片进程带走（AGENTS §5.1/§5.2）。诊断断言只在 debug 档生效；
+        // 生产路径上需要判定句柄状态的调用方走 `try_live_slot`。
+        debug_assert!(
             slot.state.get() != SlotState::Free,
             "use after free: this Gc points at a slot the collector already reclaimed \
              (a rooting gap let the object die while a handle to it was still reachable)"
         );
-        // 代次校验：槽复用后旧句柄必须失败（生产 fail-fast，不留静默别名）。
-        // GC stress 暴露的 ~39 条失败已定位为单一根因：弱容器 ephemeron 阶段把
-        // 陈旧句柄 push 进 mark_queue；mark 循环与 ephemeron 排空现在都会跳过
-        // generation 不匹配的句柄（见 mark / mark_ephemerons）。
-        assert_eq!(
+        debug_assert_eq!(
             handle_generation,
             slot.generation.get(),
             "stale Gc: handle gen={handle_generation}, slot gen={}, state={:?}; \
@@ -161,6 +163,22 @@ impl<T> Gc<T> {
             slot.state.get()
         );
         slot
+    }
+
+    /// 受控句柄探测：槽已释放或代次不匹配时返回 `None`，**不 panic**。
+    ///
+    /// 弱容器、`WeakRef` 一类可能碰到陈旧句柄的路径用它把问题变成 `Err` /
+    /// `undefined`，而不是在 release 下把整个进程 abort 掉。
+    pub(crate) fn try_live_slot(&self) -> Option<&Slot> {
+        let (ptr, handle_generation) = untag_pointer(self.ptr);
+        // SAFETY: 同 `live_slot`，句柄由 `Heap::alloc` 发出，槽地址恒定。
+        let slot = unsafe { &*ptr.as_ptr() };
+        if slot.state.get() == SlotState::Free
+            || handle_generation != slot.generation.get()
+        {
+            return None;
+        }
+        Some(slot)
     }
 
     /// 句柄携带的 generation（不查槽，用于弱容器跳过陈旧条目）。
@@ -451,10 +469,9 @@ impl Heap {
                     // 代次不匹配 = 句柄指向已复用的槽：把条目视为死亡，跳过并清理，
                     // 否则会把陈旧句柄 push 进 mark_queue（debug 档 generation 断言）。
                     let alive = |v: &Value| match v {
-                        Value::Object(g) => {
-                            g.state() == SlotState::Marked
-                                && g.handle_generation() == g.slot_generation()
-                        }
+                        Value::Object(g) => g
+                            .try_live_slot()
+                            .is_some_and(|slot| slot.state.get() == SlotState::Marked),
                         // ES 要求弱容器的键是对象；非对象不该出现，保活更安全。
                         _ => true,
                     };
@@ -1430,14 +1447,14 @@ mod tests {
     /// 注意覆盖范围：槽一旦被复用，旧句柄就指向新对象，这一档看不出来（要等 `Value`
     /// 缩下来后上句柄代次，见 [`Slot`] 的说明）。
     #[test]
-    #[should_panic(expected = "use after free")]
-    fn accessing_a_reclaimed_slot_panics() {
+    fn reclaimed_slot_is_reported_by_try_live_slot() {
         let mut h = Heap::new();
         let stale = h.alloc(Object::Ordinary(OrdinaryObject::with_class_name("old")));
         // 没有任何根 ⇒ 回收；这里**故意不再分配**，让槽留在 free list 里。
         assert_eq!(h.collect(Vec::new()).expect("本轮没有活跃借用"), 1);
         assert_eq!(stale.state(), SlotState::Free);
-        let _ = stale.borrow(); // 必须 panic
+        // release 不能 panic；需要探测句柄状态的路径走受控检查。
+        assert!(stale.try_live_slot().is_none());
     }
 
     /// 14c. 反过来：**活着的句柄跨收集仍然有效**（检查不能误伤）。

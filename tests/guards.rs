@@ -215,3 +215,21 @@ fn heap_budget_flag_is_cleared_between_runs() {
     let value = run("1 + 1;", VM::new()).expect("next run must succeed");
     assert_eq!(value, Value::Number(2.0));
 }
+
+#[test]
+fn gc_deref_paths_do_not_abort_in_release() {
+    // release 是 panic="abort"：Gc 的 deref/借用路径上任何裸 assert 都会把
+    // 一条用例的 rooting gap 升级成整个分片进程消失（AGENTS §5.1/§5.2）。
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vm/gc.rs");
+    let src = std::fs::read_to_string(&path).expect("src/vm/gc.rs must be readable");
+    // 只扫生产代码；#[cfg(test)] 之后的断言是测试自身的判据，不是 deref 路径。
+    let src = src.split("#[cfg(test)]").next().unwrap_or(&src);
+    let bare = src
+        .lines()
+        .filter(|line| {
+            let t = line.trim_start();
+            t.starts_with("assert!(") || t.starts_with("assert_eq!(")
+        })
+        .count();
+    assert_eq!(bare, 0, "src/vm/gc.rs has {bare} bare assert(s) on the GC path");
+}

@@ -4,16 +4,22 @@
 > 逐步操作、验证和停止条件见 [`IMPLEMENTATION-HANDOFF-2026-12-05.md`](IMPLEMENTATION-HANDOFF-2026-12-05.md)。
 > 本文只维护批次状态，不重复设计细节。旧 `PLAN.md` 已归档为
 > `docs/archive/PLAN-history.md`。
+>
+> **2026-12-10 纠偏**：批次顺序、解环判据与状态以下面的文档为准 ——
+> [`CORRECTION-2026-12-10.md`](CORRECTION-2026-12-10.md)。
+> 解环判据是 `grep -rn "crate::builtins" src/vm/` 归零（唯一例外：`VM::new` 的安装行），
+> 不是调用计数下降；
+> P1/P3 实际为部分完成（见该文档 §1.2）。
 
 ## 批次状态
 
 | 批次 | 主题 | 状态 | 主要验收 |
 |---|---|---|---|
 | P0 | 验收基线可信化 | 已完成（2026-12-05） | 官方 harness、suite manifest、逐 test ID 制品与比较器、R1–R7；全量 17920/10655/423，无逐 ID 回退 |
-| P1 | Realm 与全局环境 | 已完成（2026-12-05） | TLS 原型表删除（Realm 入 Heap）、R6/R7 修复、双 VM 隔离；全量 17921/10655/422，无回退 |
+| P1 | Realm 与全局环境 | 部分完成 | 原型 TLS 已删、Realm 入 Heap、R6/R7 与双 VM 隔离已过；`global`/`global_env`/`intrinsics` 未迁入 Realm，`Builtins` 与 Realm 双份所有权（C6 补齐） |
 | P2 | Strict frontend 与 Binding | 已完成（2026-12-06） | 逐函数 strict、块级 cell、BindingId、for 每轮 environment、声明/赋值分离；R2/R3 解除 ignore |
-| P3 | 函数身份、FunctionCode、GC | 已完成（2026-12-07） | 局部 pc、verifier、R1 函数身份、Frame 寄存器窗口、指针高位 generation、完整 RootScope；全量无回退 |
-| P4 | 数组、RuntimeOps、NativeSpec | 待开始 | 单一元素模型、唯一规范操作、无 legacy 分派 |
+| P3 | 函数身份、FunctionCode、GC | 部分完成 | 局部 pc、verifier、R1 行为、Frame 寄存器窗口、指针高位 generation、完整 RootScope 已落地；**§4.4 第 3 项未做**：`Value::Function`/`func_objs`/双表示特判仍在（C 批 §6.1 补齐） |
+| P4 | 数组、RuntimeOps、NativeSpec | 进行中 | 单一元素模型、NativeSpec/元数据已完成；ToPropertyKey 未单入口、名字分派未删、exotic 与算法未下移、vm⇄builtins 环未断（C1–C7） |
 | P5 | EH/SSA、帧几何、字节码验证 | 待开始 | 逐边 phi、verifier、frame-owned continuation |
 | P6 | Host 与编译器决策 | 待开始 | 嵌入边界、console/$262 迁出、AST 直出评估 |
 
@@ -21,20 +27,24 @@
 
 1. P3 的 3.1–3.4 完成：FunctionCode 局部 pc、Module verifier、R1 函数身份、
    Frame 持有自己的寄存器窗口（`Rv` 在退帧时交给调用方，生成器快照按帧保存）。
-2. 关键教训：函数声明/类仍走 memo 裸引用以保证 `C.prototype.constructor === C`
-   与 `new.target` 身份一致；`MakeFuncObj` 建新对象时同步刷新 memo 表，
-   从而同时满足"函数表达式每次新建"和"声明身份稳定"。遇到 962 条回退时
-   没有回退方向，而是定位到修复点选错（`get_value(Symbol)` 而非 MakeFuncObj）。
+2. 函数身份现状与正确结论：`MakeFuncObj` 每次求值建新对象，同时把该对象覆盖进
+   `func_objs` memo —— 这是**临时补丁**，不是设计。memo 之所以"必需"，是因为函数
+   被编码成常量操作数（`src/compiler/codegen.rs:937`）；正确修法是消灭这个编码，
+   然后删除 `Value::Function` 与 memo（主计划 §4.4 第 3 条，见纠偏文档 §6.1）。
+   原 962 条回退的教训仍然成立：修复点在 `MakeFuncObj`，不在 `get_value(Symbol)`。
 3. 全量 17925/10655/418（97.72%），逐 test ID 逐位一致；GC stress 通过。
 4. 2026-12-07：1A（Value::String→Atom）作为 generation 前置的假设被证伪（Atom 不缩
    Value，扇出 254 处）；详见 docs/GC-DESIGN.md §9。generation 改走指针高位编码：
    `Gc` 仍 8 B、`Value` 仍 16 B，槽复用后旧句柄在 debug 档被检测。
 5. GC stress 下 generation 暴露的约 39 条 stale 已定位为单一根因（弱容器 ephemeron
-   把陈旧句柄 push 进 mark_queue），修复后校验提升为 assert（生产 fail-fast）。
-6. **P3 全部完成（2026-12-07）**：§3.6 删除 `invoke_boundaries` 的 GC 闸门。根因是
+   把陈旧句柄 push 进 mark_queue）。**2026-12-10 纠正**：release 下的
+   `assert` 会把漏根从"一条失败"升级为整个分片 abort，按纠偏文档 C0 改
+   `debug_assert` + 受控错误。
+6. **P3 第 6 项完成（2026-12-07；注意 §4.4 第 3 项仍未完成，见纠偏文档 §6.1）**：§3.6 删除 `invoke_boundaries` 的 GC 闸门。根因是
    job 从被 Trace 的队列 `pop_front` 后只活在 Rust 局部量里——出队时整份入根；
    另补 `invoke_construct` / `invoke_native` / `defineProperties` 的跨安全点局部值入根。
-   GC stress 677 全绿、generation 生产 assert 生效、全量 17925/10655/418 逐位一致。
+   GC stress 677 全绿、generation 校验生效、全量 17925/10655/418 逐位一致。
+   （release 下的 assert 问题与改法见纠偏文档 C0。）
 7. 每批继续以 `docs/test262-baseline.jsonl` 为逐 test ID 基线，`compare-test262.py` 判回退。
 8. **P4 第 1 批（2026-12-07）**：新增 `src/vm/runtime_ops.rs` 作为可重入规范转换的
    唯一入口（`to_primitive` / `to_string` / `to_number`）；`Array.prototype.join`
@@ -164,7 +174,26 @@
     调用从 115 降到 95。单次全量 17929/10655/414，逐 test ID 与逐套件
     无回退，护栏 timeout 0 / step 0 / memory 3，墙钟 81.1s，编译警告
     81 条（较基线少 1 条）。剩余 95 处调用仍为按名分派表与少数内建后端，
-    需要 RuntimeOps 端口注入才能彻底解环。
+    需要 RuntimeOps 端口注入才能彻底解环。**该判断已被 2026-12-10 审计修正：
+    不再继续 4e/4f，改按纠偏文档 C1–C7 施工。**
+
+24. **2026-12-10 方向修正**：审计发现 4a–4d 只降低了调用计数，环并未断开
+    （`convert.rs:660` 回头调 builtins，builtins 又重导出 convert）。后续按
+    [`CORRECTION-2026-12-10.md`](CORRECTION-2026-12-10.md) 执行：
+    C0 release GC 断言降级 → C1 ToPropertyKey 单入口 → C2 删名字分派 →
+    C3 集合族拆解 → §6.1 补完 P3 双表示 → C4 exotic 下移 → C5 算法/
+    Intrinsics → C6 Realm 收编 Builtins → C7 架构护栏。
+    解环完成判据：`grep -rn "crate::builtins" src/vm/` 仅剩 1 处（`VM::new` 安装行），
+    其余为 0。
+
+C0（2026-12-10）：`Gc::live_slot` 的 release `assert`/`assert_eq` 降为
+`debug_assert`，新增 `try_live_slot` 受控探测并用于 ephemeron 存活判定；
+`ptr_eq` 改为槽地址+generation 双比；旧 should_panic 单测改为断言受控
+返回值，guards 增源码扫描禁止生产路径裸 assert / 依赖计数 95→95（本批
+不改依赖方向，`crate::builtins` 按文件分布不变） / 三级 lib 275、
+features 679（1 ignored）、guards 8、golden 1，全绿；`BIUJS_GC_STRESS=1`
+features 679 全绿 / 全量：本批按施工单只跑三级 + GC stress，未跑 / 逐
+test ID：本批未跑 / 未完成项：C1–C7、§6.1 双表示删除。
 
 ## 每批验收
 
