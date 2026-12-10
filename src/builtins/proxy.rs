@@ -12,9 +12,8 @@
 //! traps that must (`get` / `set` / `has` / `deleteProperty` / `apply` /
 //! `construct`) are dispatched by the VM before control ever reaches them.
 
-use crate::RuntimeError;
 use crate::vm::gc::{Heap, Object};
-use crate::vm::object::{NativeFunctionObject, ProxyObject};
+use crate::vm::object::NativeFunctionObject;
 use crate::vm::value::Value;
 
 /// The thirteen traps (ES 10.5), so that the VM's dispatch and this file agree
@@ -41,29 +40,7 @@ pub const TRAPS: [&str; 13] = [
 /// Both arguments must be objects and neither is coerced — that is the whole of
 /// the constructor's own logic; the object it answers is inert until something
 /// operates on it, and every such operation is a trap lookup.
-pub fn proxy_construct(
-    heap: &mut Heap,
-    target: Value,
-    handler: Value,
-) -> Result<Value, RuntimeError> {
-    if !target.is_object() {
-        return Err(RuntimeError::TypeError(
-            "Cannot create proxy with a non-object as target".to_string(),
-        ));
-    }
-    if !handler.is_object() {
-        return Err(RuntimeError::TypeError(
-            "Cannot create proxy with a non-object as handler".to_string(),
-        ));
-    }
-    // A proxy has no `[[Prototype]]` of its own: `Object.getPrototypeOf(p)`
-    // answers the *target's* (ES 10.5.20). The base therefore only matters once
-    // the proxy is revoked — and then every operation throws anyway.
-    let proto = crate::builtins::wrapper_prototype(heap, "Object");
-    Ok(Value::Object(heap.alloc(Object::Proxy(ProxyObject::new(
-        target, handler, proto,
-    )))))
-}
+
 
 /// The `Proxy` constructor object (ES 28.2.2): `length` 2, and **no**
 /// `prototype` property — instances inherit from their target, so there is

@@ -6619,7 +6619,7 @@ pub(crate) fn promise_static_any(
             // object — but `is_object` cannot see that, so it is boxed first.
             let target = self.as_object_value(&args.first().cloned().unwrap_or(Value::Undefined));
             let handler = self.as_object_value(&args.get(1).cloned().unwrap_or(Value::Undefined));
-            return crate::builtins::proxy::proxy_construct(&mut self.heap, target, handler);
+            return Self::proxy_construct(&mut self.heap, target, handler);
         }
 
         // ES 9.1.14 `GetPrototypeFromConstructor`: `newTarget.prototype` when

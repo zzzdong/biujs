@@ -1631,7 +1631,7 @@ impl VM {
     ) -> Result<Value, RuntimeError> {
         let target = self.as_object_value(&args.first().cloned().unwrap_or(Value::Undefined));
         let handler = self.as_object_value(&args.get(1).cloned().unwrap_or(Value::Undefined));
-        let proxy = crate::builtins::proxy::proxy_construct(&mut self.heap, target, handler)?;
+        let proxy = Self::proxy_construct(&mut self.heap, target, handler)?;
         let revoke = self.make_revoke(proxy.clone());
         let mut result = crate::vm::object::OrdinaryObject::new();
         result.set_prototype(Some(self.builtins.object_prototype));

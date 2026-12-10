@@ -19,8 +19,8 @@
 use std::rc::Rc;
 
 use crate::bytecode::Module;
-use crate::vm::gc::{Gc, Object};
-use crate::vm::object::JSObject;
+use crate::vm::gc::{Gc, Heap, Object};
+use crate::vm::object::{JSObject, ProxyObject};
 use crate::vm::{ObjectKind, PropertyDescriptor, PropertyKey, REVOKE_PREFIX, RuntimeError, Value, VM};
 
 impl VM {
@@ -317,6 +317,30 @@ impl VM {
             &[target, this.clone(), list],
             module,
         )?))
+    }
+
+    pub(crate) fn proxy_construct(
+    heap: &mut Heap,
+    target: Value,
+    handler: Value,
+) -> Result<Value, RuntimeError> {
+    if !target.is_object() {
+        return Err(RuntimeError::TypeError(
+            "Cannot create proxy with a non-object as target".to_string(),
+        ));
+    }
+    if !handler.is_object() {
+        return Err(RuntimeError::TypeError(
+            "Cannot create proxy with a non-object as handler".to_string(),
+        ));
+    }
+    // A proxy has no `[[Prototype]]` of its own: `Object.getPrototypeOf(p)`
+    // answers the *target's* (ES 10.5.20). The base therefore only matters once
+    // the proxy is revoked — and then every operation throws anyway.
+    let proto = heap.realm().prototype("Object");
+    Ok(Value::Object(heap.alloc(Object::Proxy(ProxyObject::new(
+        target, handler, proto,
+    )))))
     }
 
     /// `[[Construct]]` through a proxy (ES 10.5.13). `None` = no `construct`

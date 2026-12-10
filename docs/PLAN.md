@@ -279,6 +279,14 @@ features 682（1 ignored）、guards 8、golden 1，全绿 / 全量
 17936-10655-407，护栏 0/0/3，墙钟 82.3s / 逐 test ID 无回退 /
 未完成项：C4–C7、§6.1。
 
+C4（第一批，2026-12-10）：proxy_construct 从 builtins::proxy 移入
+vm::proxy（作为 VM 关联函数），原型改为从 heap.realm() 取；vm/mod.rs 与
+native_hosts.rs 改走本层调用，清理无用导入。依赖计数 57→55 / 三级
+lib 275、features 682（1 ignored）、guards 8、golden 1，全绿 / 全量
+17936-10655-407，护栏 0/0/3，墙钟 81.4s / 逐 test ID 无回退 /
+未完成项：typedarray/arraybuffer/dataview construct 与 internal method
+待移入 vm/exotic，C5–C7、§6.1。
+
 ## 每批验收
 
 ```powershell
