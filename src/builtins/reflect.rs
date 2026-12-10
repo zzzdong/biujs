@@ -173,21 +173,21 @@ pub fn reflect_prevent_extensions(_heap: &mut Heap, args: &[Value]) -> Result<Va
 /// 其余仍由 `call_static_method` 按名找纯实现（`get`/`set`/`apply`/`construct`
 /// 这类需要 VM 的还没迁完）。
 fn vm_entry_for(name: &str) -> Option<crate::vm::native::NativeEntry> {
-    use crate::vm::native::VmSlot;
+    use crate::vm::native::{DescKind, VmSlot};
     Some(match name {
-        "has" => VmSlot::ReflectHas.entry(),
-        "deleteProperty" => VmSlot::ReflectDeleteProperty.entry(),
-        "getOwnPropertyDescriptor" => VmSlot::ReflectGetOwnPropertyDescriptor.entry(),
-        "defineProperty" => VmSlot::ReflectDefineProperty.entry(),
-        "get" => VmSlot::ReflectGet.entry(),
-        "set" => VmSlot::ReflectSet.entry(),
-        "apply" => VmSlot::ReflectApply.entry(),
-        "construct" => VmSlot::ReflectConstruct.entry(),
-        "ownKeys" => VmSlot::ReflectOwnKeys.entry(),
-        "getPrototypeOf" => VmSlot::ReflectGetPrototypeOf.entry(),
-        "setPrototypeOf" => VmSlot::ReflectSetPrototypeOf.entry(),
-        "isExtensible" => VmSlot::ReflectIsExtensible.entry(),
-        "preventExtensions" => VmSlot::ReflectPreventExtensions.entry(),
+        "has" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.has", coerce: true, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.has").expect("pure static") }))).entry(),
+        "deleteProperty" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.deleteProperty", coerce: true, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.deleteProperty").expect("pure static") }))).entry(),
+        "getOwnPropertyDescriptor" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.getOwnPropertyDescriptor", coerce: true, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.getOwnPropertyDescriptor").expect("pure static") }))).entry(),
+        "defineProperty" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.defineProperty", coerce: true, desc: DescKind::DefineProperty, pure: crate::builtins::dispatch::static_pure_entry("Reflect.defineProperty").expect("pure static") }))).entry(),
+        "get" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.get", coerce: true, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.get").expect("pure static") }))).entry(),
+        "set" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.set", coerce: true, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.set").expect("pure static") }))).entry(),
+        "apply" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.apply", coerce: false, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.apply").expect("pure static") }))).entry(),
+        "construct" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.construct", coerce: false, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.construct").expect("pure static") }))).entry(),
+        "ownKeys" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.ownKeys", coerce: false, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.ownKeys").expect("pure static") }))).entry(),
+        "getPrototypeOf" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.getPrototypeOf", coerce: false, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.getPrototypeOf").expect("pure static") }))).entry(),
+        "setPrototypeOf" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.setPrototypeOf", coerce: false, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.setPrototypeOf").expect("pure static") }))).entry(),
+        "isExtensible" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.isExtensible", coerce: false, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.isExtensible").expect("pure static") }))).entry(),
+        "preventExtensions" => VmSlot::ObjectStatic(Box::leak(Box::new(crate::vm::native::ObjectStaticData { name: "Reflect.preventExtensions", coerce: false, desc: DescKind::None, pure: crate::builtins::dispatch::static_pure_entry("Reflect.preventExtensions").expect("pure static") }))).entry(),
         _ => return None,
     })
 }

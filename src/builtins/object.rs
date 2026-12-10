@@ -1055,7 +1055,17 @@ pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, h
     2, "assign");
     // 下面几个要先在 VM 里做 ToPropertyKey / Proxy trap / 描述符 [[Get]]，
     // 再落到纯 builtin 表 —— 统一由 `VM::object_static_vm` 串起来。
-    use crate::vm::native::VmSlot;
+    use crate::vm::native::{DescKind, VmSlot};
+fn os(name: &'static str, coerce: bool, desc: DescKind) -> VmSlot {
+    let data = Box::leak(Box::new(crate::vm::native::ObjectStaticData {
+        name,
+        coerce,
+        desc,
+        pure: crate::builtins::dispatch::static_pure_entry(name).expect("pure static"),
+    }));
+    VmSlot::ObjectStatic(data)
+}
+
     // `for-in` 的内部键枚举器（不是规范暴露的属性名，仅供编译器 lowering 使用）。
     set_static_method_impl(
         object_fn,
@@ -1082,25 +1092,25 @@ pub fn register_object_statics(object_fn: &Value, _builtins: &super::Builtins, h
         VmSlot::RequireObjectCoercible.entry(),
     0, "__requireObjectCoercible__");
     for (name, length, slot) in [
-        ("defineProperty", 3, VmSlot::ObjectDefineProperty),
-        ("defineProperties", 2, VmSlot::ObjectDefineProperties),
-        ("getOwnPropertyDescriptor", 2, VmSlot::ObjectGetOwnPropertyDescriptor),
-        ("create", 2, VmSlot::ObjectCreate),
-        ("hasOwn", 2, VmSlot::ObjectHasOwn),
+        ("defineProperty", 3, os("Object.defineProperty", true, DescKind::DefineProperty)),
+        ("defineProperties", 2, os("Object.defineProperties", false, DescKind::DefineProperties)),
+        ("getOwnPropertyDescriptor", 2, os("Object.getOwnPropertyDescriptor", true, DescKind::None)),
+        ("create", 2, os("Object.create", false, DescKind::Create)),
+        ("hasOwn", 2, os("Object.hasOwn", true, DescKind::None)),
         ("seal", 1, VmSlot::ObjectSeal),
         ("freeze", 1, VmSlot::ObjectFreeze),
         ("keys", 1, VmSlot::ObjectKeys),
         ("values", 1, VmSlot::ObjectValues),
         ("entries", 1, VmSlot::ObjectEntries),
-        ("getOwnPropertyNames", 1, VmSlot::ObjectGetOwnPropertyNames),
-        ("getOwnPropertySymbols", 1, VmSlot::ObjectGetOwnPropertySymbols),
+        ("getOwnPropertyNames", 1, os("Object.getOwnPropertyNames", false, DescKind::None)),
+        ("getOwnPropertySymbols", 1, os("Object.getOwnPropertySymbols", false, DescKind::None)),
         ("getOwnPropertyDescriptors", 0, VmSlot::ObjectGetOwnPropertyDescriptors),
         ("isSealed", 1, VmSlot::ObjectIsSealed),
         ("isFrozen", 1, VmSlot::ObjectIsFrozen),
-        ("getPrototypeOf", 1, VmSlot::ObjectGetPrototypeOf),
-        ("setPrototypeOf", 2, VmSlot::ObjectSetPrototypeOf),
-        ("isExtensible", 1, VmSlot::ObjectIsExtensible),
-        ("preventExtensions", 1, VmSlot::ObjectPreventExtensions),
+        ("getPrototypeOf", 1, os("Object.getPrototypeOf", false, DescKind::None)),
+        ("setPrototypeOf", 2, os("Object.setPrototypeOf", false, DescKind::None)),
+        ("isExtensible", 1, os("Object.isExtensible", false, DescKind::None)),
+        ("preventExtensions", 1, os("Object.preventExtensions", false, DescKind::None)),
     ] {
         set_static_method_impl(object_fn, name, heap, slot.entry(), length, name);
     }

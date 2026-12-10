@@ -209,6 +209,8 @@ impl TypedArrayProtoOp {
 /// 一个原生内建的实现。
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum NativeEntry {
+    /// 纯静态方法：注册期固定名字、策略与实现指针。
+    ObjectStatic(&'static ObjectStaticData),
     /// 纯算法实现（见 [`HeapImpl`]）。
     Heap(HeapImpl),
     /// 全局内建函数：身份由 `GlobalBuiltin` 固定。
@@ -362,6 +364,9 @@ impl NativeEntry {
             NativeEntry::VmString(op) => vm.string_proto_host(op, this, args, module),
             NativeEntry::VmSpecial(op) => vm.special_host(op, this, args, module),
             NativeEntry::VmCollection(op) => vm.collection_host(op, this, args, module),
+            NativeEntry::ObjectStatic(data) => {
+                vm.object_static_vm(data.name, data.pure, data.coerce, data.desc, args, module)
+            }
             NativeEntry::VmTypedArray(op) => vm.typed_array_proto_host(op.as_str(), this, args, module),
             NativeEntry::ErrorCtor(kind) => vm.error_ctor_host(kind, args, module),
             NativeEntry::State(state) => vm.call_state(state, this, args, module),
@@ -369,9 +374,24 @@ impl NativeEntry {
     }
 }
 
+/// 纯静态实现函数指针：注册期由 builtins 填入，vm 侧只调用。
+pub(crate) type PureStatic = fn(&mut Heap, &[Value]) -> Result<Value, RuntimeError>;
+
+/// 纯静态方法的注册期数据。只以 `&'static` 指针形式放进枚举，避免把
+/// `NativeEntry` / `Object` 撑大（Object 有 256 B 硬预算）。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ObjectStaticData {
+    pub(crate) name: &'static str,
+    pub(crate) coerce: bool,
+    pub(crate) desc: DescKind,
+    pub(crate) pure: PureStatic,
+}
+
 /// builtins 侧登记的 VM 内建符号（不含任何 `VM` 类型，保持分层）。
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum VmSlot {
+    /// 纯静态方法：名字、策略与实现指针都在注册期固定。
+    ObjectStatic(&'static ObjectStaticData),
     PromiseResolve,
     PromiseReject,
     PromiseAll,
@@ -816,7 +836,7 @@ pub(crate) enum StringProtocolOp {
 }
 
 /// `Object.*` / `Reflect.*` 静态方法里「描述符参数要跑用户代码」的那几种。
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum DescKind {
     None,
     /// 第三个参数是属性描述符，`[[Get]]` 字段要走 VM。
@@ -825,6 +845,10 @@ pub(crate) enum DescKind {
     DefineProperties,
     /// `Object.create` 的第二个参数同 `DefineProperties`。
     Create,
+}
+
+fn missing_pure(_heap: &mut Heap, _args: &[Value]) -> Result<Value, RuntimeError> {
+    Err(RuntimeError::TypeError("pure static implementation missing".to_string()))
 }
 
 impl VmSlot {
@@ -1000,22 +1024,21 @@ impl VmSlot {
             VmSlot::StringFromCodePoint => |vm, _this, args, module| {
                 vm.string_from_code_point_vm(args, module)
             },
+            VmSlot::ObjectStatic(data) => return NativeEntry::ObjectStatic(data),
             VmSlot::ObjectGetOwnPropertyDescriptor => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Object.getOwnPropertyDescriptor",
-                    true,
+                    "Object.getOwnPropertyDescriptor", missing_pure, true,
                     DescKind::None,
                     args,
                     module,
                 )
             },
             VmSlot::ObjectHasOwn => |vm, _this, args, module| {
-                vm.object_static_vm("Object.hasOwn", true, DescKind::None, args, module)
+                vm.object_static_vm("Object.hasOwn", missing_pure, true, DescKind::None, args, module)
             },
             VmSlot::ObjectDefineProperty => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Object.defineProperty",
-                    true,
+                    "Object.defineProperty", missing_pure, true,
                     DescKind::DefineProperty,
                     args,
                     module,
@@ -1023,23 +1046,21 @@ impl VmSlot {
             },
             VmSlot::ObjectDefineProperties => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Object.defineProperties",
-                    false,
+                    "Object.defineProperties", missing_pure, false,
                     DescKind::DefineProperties,
                     args,
                     module,
                 )
             },
             VmSlot::ObjectCreate => |vm, _this, args, module| {
-                vm.object_static_vm("Object.create", false, DescKind::Create, args, module)
+                vm.object_static_vm("Object.create", missing_pure, false, DescKind::Create, args, module)
             },
             VmSlot::ReflectHas => |vm, _this, args, module| {
-                vm.object_static_vm("Reflect.has", true, DescKind::None, args, module)
+                vm.object_static_vm("Reflect.has", missing_pure, true, DescKind::None, args, module)
             },
             VmSlot::ReflectDeleteProperty => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Reflect.deleteProperty",
-                    true,
+                    "Reflect.deleteProperty", missing_pure, true,
                     DescKind::None,
                     args,
                     module,
@@ -1047,8 +1068,7 @@ impl VmSlot {
             },
             VmSlot::ReflectGetOwnPropertyDescriptor => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Reflect.getOwnPropertyDescriptor",
-                    true,
+                    "Reflect.getOwnPropertyDescriptor", missing_pure, true,
                     DescKind::None,
                     args,
                     module,
@@ -1056,8 +1076,7 @@ impl VmSlot {
             },
             VmSlot::ReflectDefineProperty => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Reflect.defineProperty",
-                    true,
+                    "Reflect.defineProperty", missing_pure, true,
                     DescKind::DefineProperty,
                     args,
                     module,
@@ -1092,8 +1111,7 @@ impl VmSlot {
             },
             VmSlot::ObjectGetOwnPropertyNames => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Object.getOwnPropertyNames",
-                    false,
+                    "Object.getOwnPropertyNames", missing_pure, false,
                     DescKind::None,
                     args,
                     module,
@@ -1106,8 +1124,7 @@ impl VmSlot {
                     None | Some(crate::vm::Value::Undefined | crate::vm::Value::Null)
                 ) {
                     return vm.object_static_vm(
-                        "Object.getOwnPropertySymbols",
-                        false,
+                        "Object.getOwnPropertySymbols", missing_pure, false,
                         DescKind::None,
                         args,
                         module,
@@ -1124,8 +1141,7 @@ impl VmSlot {
                     )));
                 }
                 vm.object_static_vm(
-                    "Object.getOwnPropertySymbols",
-                    false,
+                    "Object.getOwnPropertySymbols", missing_pure, false,
                     DescKind::None,
                     args,
                     module,
@@ -1133,8 +1149,7 @@ impl VmSlot {
             },
             VmSlot::ObjectGetPrototypeOf => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Object.getPrototypeOf",
-                    false,
+                    "Object.getPrototypeOf", missing_pure, false,
                     DescKind::None,
                     args,
                     module,
@@ -1142,8 +1157,7 @@ impl VmSlot {
             },
             VmSlot::ObjectSetPrototypeOf => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Object.setPrototypeOf",
-                    false,
+                    "Object.setPrototypeOf", missing_pure, false,
                     DescKind::None,
                     args,
                     module,
@@ -1151,8 +1165,7 @@ impl VmSlot {
             },
             VmSlot::ObjectIsExtensible => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Object.isExtensible",
-                    false,
+                    "Object.isExtensible", missing_pure, false,
                     DescKind::None,
                     args,
                     module,
@@ -1160,8 +1173,7 @@ impl VmSlot {
             },
             VmSlot::ObjectPreventExtensions => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Object.preventExtensions",
-                    false,
+                    "Object.preventExtensions", missing_pure, false,
                     DescKind::None,
                     args,
                     module,
@@ -1169,24 +1181,23 @@ impl VmSlot {
             },
             VmSlot::ProxyRevocable => |vm, _this, args, _module| vm.proxy_revocable_host(args),
             VmSlot::ReflectGet => |vm, _this, args, module| {
-                vm.object_static_vm("Reflect.get", true, DescKind::None, args, module)
+                vm.object_static_vm("Reflect.get", missing_pure, true, DescKind::None, args, module)
             },
             VmSlot::ReflectSet => |vm, _this, args, module| {
-                vm.object_static_vm("Reflect.set", true, DescKind::None, args, module)
+                vm.object_static_vm("Reflect.set", missing_pure, true, DescKind::None, args, module)
             },
             VmSlot::ReflectApply => |vm, _this, args, module| {
-                vm.object_static_vm("Reflect.apply", false, DescKind::None, args, module)
+                vm.object_static_vm("Reflect.apply", missing_pure, false, DescKind::None, args, module)
             },
             VmSlot::ReflectConstruct => |vm, _this, args, module| {
-                vm.object_static_vm("Reflect.construct", false, DescKind::None, args, module)
+                vm.object_static_vm("Reflect.construct", missing_pure, false, DescKind::None, args, module)
             },
             VmSlot::ReflectOwnKeys => |vm, _this, args, module| {
-                vm.object_static_vm("Reflect.ownKeys", false, DescKind::None, args, module)
+                vm.object_static_vm("Reflect.ownKeys", missing_pure, false, DescKind::None, args, module)
             },
             VmSlot::ReflectGetPrototypeOf => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Reflect.getPrototypeOf",
-                    false,
+                    "Reflect.getPrototypeOf", missing_pure, false,
                     DescKind::None,
                     args,
                     module,
@@ -1194,8 +1205,7 @@ impl VmSlot {
             },
             VmSlot::ReflectSetPrototypeOf => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Reflect.setPrototypeOf",
-                    false,
+                    "Reflect.setPrototypeOf", missing_pure, false,
                     DescKind::None,
                     args,
                     module,
@@ -1203,8 +1213,7 @@ impl VmSlot {
             },
             VmSlot::ReflectIsExtensible => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Reflect.isExtensible",
-                    false,
+                    "Reflect.isExtensible", missing_pure, false,
                     DescKind::None,
                     args,
                     module,
@@ -1212,8 +1221,7 @@ impl VmSlot {
             },
             VmSlot::ReflectPreventExtensions => |vm, _this, args, module| {
                 vm.object_static_vm(
-                    "Reflect.preventExtensions",
-                    false,
+                    "Reflect.preventExtensions", missing_pure, false,
                     DescKind::None,
                     args,
                     module,

@@ -1577,6 +1577,7 @@ impl VM {
     pub(crate) fn object_static_vm(
         &mut self,
         name: &'static str,
+        pure: crate::vm::native::PureStatic,
         coerce_key: bool,
         desc: crate::vm::native::DescKind,
         args: &[Value],
@@ -1593,6 +1594,19 @@ impl VM {
         };
         if let Some(result) = self.proxy_static_trap(name, args, module)? {
             return Ok(result);
+        }
+        // ES 19.1.2.7：非对象参数得到空数组，不做 ToObject。
+        if name == "Object.getOwnPropertySymbols"
+            && matches!(
+                args.first(),
+                Some(Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Symbol(_))
+            )
+        {
+            return Ok(Value::Object(self.heap.alloc(
+                crate::vm::gc::Object::Array(
+                    crate::vm::object::ArrayObject::from_vec(Vec::new()),
+                ),
+            )));
         }
         // `Reflect.has` 的 `[[HasProperty]]` 要走原型链，每一跳都可能是 Proxy。
         if name == "Reflect.has" {
@@ -1667,7 +1681,7 @@ impl VM {
         if let Some(result) = self.reflect_static(name, args, module)? {
             return Ok(result);
         }
-        crate::builtins::call_static_method(name, args, &mut self.heap)
+        pure(&mut self.heap, args)
     }
 
     /// `Proxy.revocable(t, h)`：`revoke` 必须记住撤销的是哪个 proxy，内建函数
