@@ -467,13 +467,13 @@ impl VM {
                 )?))
             }
             "has" => {
-                let trap_key = crate::builtins::reflect::to_key(&mut self.heap, &key);
+                let trap_key = crate::vm::runtime_ops::RuntimeOps::new(self, module).to_property_key(&key)?;
                 Ok(Some(Value::Bool(
                     self.proxy_has(&receiver, &trap_key, module)?.unwrap_or(false),
                 )))
             }
             "deleteProperty" => {
-                let trap_key = crate::builtins::reflect::to_key(&mut self.heap, &key);
+                let trap_key = crate::vm::runtime_ops::RuntimeOps::new(self, module).to_property_key(&key)?;
                 Ok(Some(Value::Bool(
                     self.proxy_delete(&receiver, &trap_key, module)?.unwrap_or(true),
                 )))
@@ -522,7 +522,7 @@ impl VM {
             "getOwnPropertyDescriptor" => {
                 let result = self.invoke(&trap, handler, &[target.clone(), key.clone()], module)?;
                 let target_desc =
-                    Self::proxy_target_descriptor(&target, &crate::builtins::reflect::to_key(&mut self.heap, &key));
+                    Self::proxy_target_descriptor(&target, &crate::vm::runtime_ops::RuntimeOps::new(self, module).to_property_key(&key)?);
                 let extensible = match &target {
                     Value::Object(obj_ref) => obj_ref.borrow().is_extensible(),
                     _ => false,
@@ -686,7 +686,7 @@ impl VM {
                 // 后，事后再读会把它刚写的 non-configurable 当成违规。
                 let target_desc = Self::proxy_target_descriptor(
                     &target,
-                    &crate::builtins::reflect::to_key(&mut self.heap, &key),
+                    &crate::vm::runtime_ops::RuntimeOps::new(self, module).to_property_key(&key)?,
                 );
                 let extensible = match &target {
                     Value::Object(obj_ref) => obj_ref.borrow().is_extensible(),

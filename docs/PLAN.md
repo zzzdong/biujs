@@ -195,6 +195,14 @@ features 679（1 ignored）、guards 8、golden 1，全绿；`BIUJS_GC_STRESS=1`
 features 679 全绿 / 全量：本批按施工单只跑三级 + GC stress，未跑 / 逐
 test ID：本批未跑 / 未完成项：C1–C7、§6.1 双表示删除。
 
+C1（2026-12-10）：RuntimeOps 增加 to_property_key（可重入 ToPrimitive +
+Symbol/String 分流），vm 侧 9 处 reflect::to_key 全部改走它；reflect.rs
+公开 to_key 改名私有 key_from_value，reflect::to_key 引用归零；新增 3 条
+对象键/符号键回归 / 依赖计数：crate::builtins 在 vm 仍 95 处，本批减少
+reflect::to_key 9 处 / 三级：lib/guards 待合批，features 新增 C1 回归 1
+条通过 / 全量：按用户合批验证授权，留待 C2 批末统一跑 / 逐 test ID：待
+合批 / 未完成项：object.rs 的 8 处键转换（C2 后）、C2–C7、§6.1。
+
 ## 每批验收
 
 ```powershell

@@ -1371,7 +1371,7 @@ impl VM {
             };
             let items = self.array_like_elements(&keys_value).unwrap_or_default();
             for key_value in items {
-                let key = crate::builtins::reflect::to_key(&mut self.heap, &key_value);
+                let key = crate::vm::runtime_ops::RuntimeOps::new(self, module).to_property_key(&key_value)?;
                 let enumerable = if let Some(desc) = self.proxy_static_trap(
                     "Reflect.getOwnPropertyDescriptor",
                     &[source.clone(), key_value],

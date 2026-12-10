@@ -224,3 +224,26 @@ fn two_vms_have_independent_realms() {
     drop(c);
     drop(a);
 }
+
+/// C1 — ToPropertyKey 必须可重入：对象键走 `toString`，Symbol 键原样保留。
+#[test]
+fn c1_property_keys_use_to_primitive() {
+    assert_eq!(
+        eval_bool(
+            "var k = {toString(){return 'k'}}; var o = {}; o[k] = 1; o.k === 1"
+        ),
+        true
+    );
+    assert_eq!(
+        eval_bool(
+            "var o2 = {}; Object.defineProperty(o2, {toString(){return 'k'}}, {value: 2}); o2.k === 2"
+        ),
+        true
+    );
+    assert_eq!(
+        eval_bool(
+            "var s = Symbol(); var o3 = {}; o3[s] = 3; Object.getOwnPropertySymbols(o3).length === 1"
+        ),
+        true
+    );
+}

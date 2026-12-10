@@ -6,6 +6,7 @@
 //! 会把带自定义 `toString` 的对象静默变成 `"[object Object]"`。
 
 use crate::bytecode::Module;
+use crate::vm::property::PropertyKey;
 use crate::vm::{RuntimeError, Value, VM};
 
 pub(crate) struct RuntimeOps<'vm, 'm> {
@@ -37,6 +38,23 @@ impl<'vm, 'm> RuntimeOps<'vm, 'm> {
             ));
         }
         Ok(primitive.to_js_string())
+    }
+
+    /// ES 7.1.14 ToPropertyKey：Symbol 直接成为符号键；其余走可重入的
+    /// ToPrimitive("string") 再驻留。**禁止**对对象调用 `to_js_string()`：
+    /// 那会把带自定义 `toString` 的对象静默变成 `"[object Object]"`。
+    pub(crate) fn to_property_key(&mut self, value: &Value) -> Result<PropertyKey, RuntimeError> {
+        let primitive = match value {
+            Value::Symbol(sym) => return Ok(PropertyKey::Symbol(sym.id)),
+            other => self.to_primitive(other, "string")?,
+        };
+        match primitive {
+            Value::Symbol(sym) => Ok(PropertyKey::Symbol(sym.id)),
+            other => Ok(PropertyKey::intern(
+                &mut self.vm.heap,
+                &other.to_js_string(),
+            )),
+        }
     }
 
     /// ES 7.1.3 ToNumber：对象走可重入的 ToPrimitive("number")；

@@ -51,7 +51,7 @@ pub fn target_of(args: &[Value], method: &str) -> Result<Gc<Object>, RuntimeErro
 }
 
 /// `ToPropertyKey`: a symbol stays a symbol, everything else becomes a string.
-pub fn to_key(heap: &mut Heap, value: &Value) -> PropertyKey {
+fn key_from_value(heap: &mut Heap, value: &Value) -> PropertyKey {
     match value {
         Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
         other => PropertyKey::intern(heap, &other.to_js_string()),
@@ -61,7 +61,7 @@ pub fn to_key(heap: &mut Heap, value: &Value) -> PropertyKey {
 /// `Reflect.has(target, key)` (ES 28.1.10) — the `in` operator.
 pub fn reflect_has(heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
     let target = target_of(args, "has")?;
-    let key = to_key(heap, args.get(1).unwrap_or(&Value::Undefined));
+    let key = key_from_value(heap, args.get(1).unwrap_or(&Value::Undefined));
     let has = crate::vm::prototype::internal_has_property(target, &key)
         .map_err(RuntimeError::TypeError)?;
     Ok(Value::Bool(has))
@@ -71,7 +71,7 @@ pub fn reflect_has(heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeErro
 /// `false` instead of throwing in strict mode.
 pub fn reflect_delete_property(heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
     let target = target_of(args, "deleteProperty")?;
-    let key = to_key(heap, args.get(1).unwrap_or(&Value::Undefined));
+    let key = key_from_value(heap, args.get(1).unwrap_or(&Value::Undefined));
     // `[[Delete]]` answers `true` for an absent property — the rule lives in
     // `internal_delete`, shared with the `delete` operator, which had answered
     // `false` there too.
@@ -109,7 +109,7 @@ pub fn reflect_own_keys(heap: &mut Heap, args: &[Value]) -> Result<Value, Runtim
 /// as `Object.getOwnPropertyDescriptor`, without the `ToObject` on the target.
 pub fn reflect_get_own_property_descriptor(heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
     let target = target_of(args, "getOwnPropertyDescriptor")?;
-    let key = to_key(heap, args.get(1).unwrap_or(&Value::Undefined));
+    let key = key_from_value(heap, args.get(1).unwrap_or(&Value::Undefined));
     let descriptor = target.borrow().property_get(&key);
     Ok(super::object::descriptor_to_value(heap, descriptor))
 }

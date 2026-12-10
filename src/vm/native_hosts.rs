@@ -1603,10 +1603,8 @@ impl VM {
                     target.type_of()
                 )));
             };
-            let key = crate::builtins::reflect::to_key(
-                &mut self.heap,
-                args.get(1).unwrap_or(&Value::Undefined),
-            );
+            let key = RuntimeOps::new(self, module)
+                .to_property_key(args.get(1).unwrap_or(&Value::Undefined))?;
             return Ok(Value::Bool(
                 self.object_has_property(obj_ref, &key, module)?,
             ));
@@ -3404,7 +3402,7 @@ impl VM {
 
         let key_arg = args.first().cloned().unwrap_or(Value::Undefined);
         let key_value = self.to_property_key_value(&key_arg, module)?;
-        let key = crate::builtins::reflect::to_key(&mut self.heap, &key_value);
+        let key = RuntimeOps::new(self, module).to_property_key(&key_value)?;
 
         if defining {
             let accessor = args.get(1).cloned().unwrap_or(Value::Undefined);

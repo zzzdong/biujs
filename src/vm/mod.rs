@@ -1174,7 +1174,7 @@ impl VM {
             "Reflect.get" => {
                 target_of(args, "get")?;
                 let target = args[0].clone();
-                let key = crate::builtins::reflect::to_key(&mut self.heap, args.get(1).unwrap_or(&Value::Undefined));
+                let key = RuntimeOps::new(self, module).to_property_key(args.get(1).unwrap_or(&Value::Undefined))?;
                 // The third argument is the *receiver*: the `this` an accessor
                 // is invoked with (ES 28.1.9 / 10.1.8). Absent, it is the target.
                 let receiver = if args.len() > 2 {
@@ -1189,7 +1189,7 @@ impl VM {
             "Reflect.set" => {
                 target_of(args, "set")?;
                 let target = args[0].clone();
-                let key = crate::builtins::reflect::to_key(&mut self.heap, args.get(1).unwrap_or(&Value::Undefined));
+                let key = RuntimeOps::new(self, module).to_property_key(args.get(1).unwrap_or(&Value::Undefined))?;
                 let value = args.get(2).cloned().unwrap_or(Value::Undefined);
                 // Same receiver rule, and `[[Set]]` *answers* instead of
                 // throwing: a non-writable property, a setter-less accessor or
