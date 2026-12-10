@@ -56,28 +56,6 @@ fn number_to_string_proto(obj: &Value) -> Result<Value, RuntimeError> {
     Ok(Value::string(&number_to_string(super::require_number(obj)?)))
 }
 
-/// `Number.prototype.toString([radix])`.
-///
-/// `radix` defaults to 10; outside `[2, 36]` a `RangeError` is raised, as the
-/// spec requires (`toString` on a number is the only numeric conversion that
-/// honours a radix).
-pub fn number_to_string_with_radix(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
-    let n = super::require_number(obj)?;
-    let radix = match args.first() {
-        None | Some(Value::Undefined) => 10,
-        Some(v) => {
-            let r = v.to_number();
-            if r != 10.0 && (r < 2.0 || r > 36.0 || r.is_nan()) {
-                return Err(RuntimeError::RangeError(
-                    "toString() radix argument must be between 2 and 36".to_string(),
-                ));
-            }
-            r as u32
-        }
-    };
-    Ok(Value::string(&number_to_string_radix(n, radix)))
-}
-
 // ─────────────────────────────────────────────────────────
 // Number constructor
 // ─────────────────────────────────────────────────────────

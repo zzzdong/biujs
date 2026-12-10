@@ -186,6 +186,14 @@
     解环完成判据：`grep -rn "crate::builtins" src/vm/` 仅剩 1 处（`VM::new` 安装行），
     其余为 0。
 
+25. **C2-续5 待做（诊断已完成，2026-12-10）**：`exec.rs` 最后 1 处名字兜底不是必需的，
+    9 条 features 回退对应三个真 bug：① `descriptor_to_value` / `object_from_entries`
+    产出的普通对象没有 `Object.prototype`；② 原始值接收者查属性前没做 `ToObject`
+    （`(5).toString()`、`Symbol().toString()`）；③ 一条测试写死了非规范行为
+    （`new Object(42).concat` 应为 TypeError）。已验证修法与实测数字见
+    `docs/CORRECTION-2026-12-10.md` §5「C2-续5」；顺带要删 `exec.rs` 重复的
+    `StringOp` 块、把 `builtins/dispatch.rs::static_pure_entry` 改成真正直绑函数。
+
 C0（2026-12-10）：`Gc::live_slot` 的 release `assert`/`assert_eq` 降为
 `debug_assert`，新增 `try_live_slot` 受控探测并用于 ephemeron 存活判定；
 `ptr_eq` 改为槽地址+generation 双比；旧 should_panic 单测改为断言受控
@@ -244,6 +252,16 @@ array_proto_host、typed_array_proto_host 与两个 species/index 宿主改走
 名字表调用 5→1，依赖计数 78→74 / 三级 lib 275、features 680（1 ignored）、
 guards 8、golden 1，全绿 / 全量 17929-10655-414，护栏 0/0/3，墙钟 82.1s /
 逐 test ID 无回退 / 未完成项：exec.rs 1 处通用兜底、C3–C7、§6.1。
+
+C2-续5（2026-12-10，C2 完成）：按评审诊断修三个真 bug —— 普通对象
+补 Object.prototype（descriptor_to_value / Object.fromEntries）、原语接收者
+属性查找先 ToObject（this 仍保留原语值）、非规范 concat 用例改正；删掉
+exec.rs 最后 1 处 call_prototype_method 兜底与两张名字表，static_pure_entry
+改为直接函数引用，清理 12 个死函数，删重复 StringOp 分支；新增 2 条原型链
+回归。依赖计数 74→73，全仓 call_static_method/call_prototype_method = 0 /
+三级 lib 275、features 682（1 ignored）、guards 8、golden 1，全绿 /
+全量 17936-10655-407，护栏 0/0/3，墙钟 81.6s（更新基线复测 81.9s），
+7 条 failed→passed、0 回退 / 逐 test ID 无回退 / 未完成项：C3–C7、§6.1。
 
 ## 每批验收
 

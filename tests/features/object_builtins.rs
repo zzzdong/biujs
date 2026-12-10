@@ -865,3 +865,19 @@ fn lookup_accessor_metadata_and_to_object() {
         "true"
     );
 }
+
+#[test]
+fn descriptor_objects_inherit_object_prototype() {
+    assert_eq!(
+        eval_bool(
+            "var d = Object.getOwnPropertyDescriptor({a:1}, 'a');
+             Object.getPrototypeOf(d) === Object.prototype"
+        ),
+        true
+    );
+}
+
+#[test]
+fn from_entries_result_inherits_object_prototype() {
+    assert_eq!(eval_bool("Object.fromEntries([]) instanceof Object"), true);
+}

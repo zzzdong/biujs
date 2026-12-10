@@ -425,7 +425,12 @@ pub fn descriptor_to_value(
                 Value::Bool(desc.configurable),
             )
             .ok();
-        return Value::Object(heap.alloc(Object::Ordinary(desc_obj)));
+        let proto = heap.realm().prototype("Object");
+        let gc = heap.alloc(Object::Ordinary(desc_obj));
+        if let Some(p) = proto {
+            gc.borrow_mut().set_prototype(Some(p));
+        }
+        return Value::Object(gc);
     }
 }
 

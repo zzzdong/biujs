@@ -198,35 +198,38 @@ pub(crate) fn legacy_proto_entry(name: &str) -> Option<VmEntry> {
     })
 }
 
-/// 注册期把纯静态方法名钉成函数指针；vm 侧只消费指针，不再查名字表。
+fn vm_only_static(_heap: &mut crate::vm::gc::Heap, _args: &[Value]) -> Result<Value, RuntimeError> {
+    Err(RuntimeError::TypeError(
+        "this static method must be handled by the VM".to_string(),
+    ))
+}
+
+/// 注册期把纯静态方法名钉成函数指针；运行期不再查名字表。
 pub(crate) fn static_pure_entry(
     name: &'static str,
 ) -> Option<crate::vm::native::PureStatic> {
     Some(match name {
-        "Object.getOwnPropertyDescriptor" => |h, a| super::call_static_method("Object.getOwnPropertyDescriptor", a, h),
-        "Object.hasOwn" => |h, a| super::call_static_method("Object.hasOwn", a, h),
-        "Object.defineProperty" => |h, a| super::call_static_method("Object.defineProperty", a, h),
-        "Object.defineProperties" => |h, a| super::call_static_method("Object.defineProperties", a, h),
-        "Object.create" => |h, a| super::call_static_method("Object.create", a, h),
-        "Object.getOwnPropertyNames" => |h, a| super::call_static_method("Object.getOwnPropertyNames", a, h),
-        "Object.getOwnPropertySymbols" => |h, a| super::call_static_method("Object.getOwnPropertySymbols", a, h),
-        "Object.getPrototypeOf" => |h, a| super::call_static_method("Object.getPrototypeOf", a, h),
-        "Object.setPrototypeOf" => |h, a| super::call_static_method("Object.setPrototypeOf", a, h),
-        "Object.isExtensible" => |h, a| super::call_static_method("Object.isExtensible", a, h),
-        "Object.preventExtensions" => |h, a| super::call_static_method("Object.preventExtensions", a, h),
-        "Reflect.has" => |h, a| super::call_static_method("Reflect.has", a, h),
-        "Reflect.deleteProperty" => |h, a| super::call_static_method("Reflect.deleteProperty", a, h),
-        "Reflect.getOwnPropertyDescriptor" => |h, a| super::call_static_method("Reflect.getOwnPropertyDescriptor", a, h),
-        "Reflect.defineProperty" => |h, a| super::call_static_method("Reflect.defineProperty", a, h),
-        "Reflect.get" => |h, a| super::call_static_method("Reflect.get", a, h),
-        "Reflect.set" => |h, a| super::call_static_method("Reflect.set", a, h),
-        "Reflect.apply" => |h, a| super::call_static_method("Reflect.apply", a, h),
-        "Reflect.construct" => |h, a| super::call_static_method("Reflect.construct", a, h),
-        "Reflect.ownKeys" => |h, a| super::call_static_method("Reflect.ownKeys", a, h),
-        "Reflect.getPrototypeOf" => |h, a| super::call_static_method("Reflect.getPrototypeOf", a, h),
-        "Reflect.setPrototypeOf" => |h, a| super::call_static_method("Reflect.setPrototypeOf", a, h),
-        "Reflect.isExtensible" => |h, a| super::call_static_method("Reflect.isExtensible", a, h),
-        "Reflect.preventExtensions" => |h, a| super::call_static_method("Reflect.preventExtensions", a, h),
+        "Object.getOwnPropertyDescriptor" => super::object::object_get_own_property_descriptor,
+        "Object.hasOwn" => super::object::object_has_own,
+        "Object.defineProperty" => super::object::object_define_property,
+        "Object.defineProperties" => super::object::object_define_properties,
+        "Object.create" => super::object::object_create,
+        "Object.getOwnPropertyNames" => super::object::object_get_own_property_names,
+        "Object.getOwnPropertySymbols" => super::object::object_get_own_property_symbols,
+        "Object.getPrototypeOf" => super::object::object_get_prototype_of,
+        "Object.setPrototypeOf" => |_h, a| super::object::object_set_prototype_of(a),
+        "Object.isExtensible" => |_h, a| super::object::object_is_extensible(a),
+        "Object.preventExtensions" => |_h, a| super::object::object_prevent_extensions(a),
+        "Reflect.has" => super::reflect::reflect_has,
+        "Reflect.deleteProperty" => super::reflect::reflect_delete_property,
+        "Reflect.getOwnPropertyDescriptor" => super::reflect::reflect_get_own_property_descriptor,
+        "Reflect.getPrototypeOf" => super::reflect::reflect_get_prototype_of,
+        "Reflect.setPrototypeOf" => super::reflect::reflect_set_prototype_of,
+        "Reflect.isExtensible" => super::reflect::reflect_is_extensible,
+        "Reflect.preventExtensions" => super::reflect::reflect_prevent_extensions,
+        "Reflect.ownKeys" => super::reflect::reflect_own_keys,
+        "Reflect.defineProperty" | "Reflect.get" | "Reflect.set" | "Reflect.apply"
+        | "Reflect.construct" => vm_only_static,
         _ => return None,
     })
 }

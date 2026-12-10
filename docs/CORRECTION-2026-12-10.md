@@ -245,6 +245,118 @@ C1 留下的 `object.rs` 8 处键转换改走 `RuntimeOps::to_property_key`，�
 `Object.fromEntries([[Symbol(),1]])` 恰有 1 个 symbol 键；
 三级 + 全量逐 ID 无回退。
 
+### C2-续5. 最后 1 处兜底：诊断完成，照这个修（2026-12-10 补）
+
+C2-续4 试图删 `exec.rs` 的通用兜底，features 回退 9 条后把兜底恢复了。
+**恢复是错的**：那 9 条不是"兜底必需"，是三个真 bug 被兜底遮住。按下面修完，
+兜底可以直接删，features 一条不回退。
+
+#### 先看兜底到底接了谁（可复现）
+
+在兜底分支（`exec.rs` 里 `else { crate::builtins::call_prototype_method(...) }`）前面加一行
+
+```rust
+eprintln!("TRUE-FALLBACK {:?}.{method_name}", /* 接收者种类 */);
+```
+
+跑 `cargo test --release --test features -- --nocapture`，真实命中只有 25 次：
+
+```text
+8  Ordinary.hasOwnProperty      7  number.toString        6  symbol.toString
+1  string.__lookupGetter__      1  Ordinary.missing       1  Number.concat
+1  Ordinary.hasOwnPropertyok
+```
+
+（`Ordinary.missing` / `Number.concat` 是负向用例，本来就该落到下面的
+`TypeError` 路径，不需要兜底。）
+
+#### 三个根因
+
+1. **引擎造出来的普通对象没有 `[[Prototype]]`。**
+   `Heap::with_realm_prototype`（`src/vm/gc.rs:381-393`）只给 `Array` / `Function`
+   挂原型，`Object::Ordinary` 原样返回。而
+   `descriptor_to_value`（`src/vm/convert.rs:428`）和
+   `Object.fromEntries`（`src/builtins/object.rs:156`）都是
+   `heap.alloc(Object::Ordinary(...))` 之后不设原型。实测：
+   `Object.getPrototypeOf(Object.getOwnPropertyDescriptor({a:1},'a')) === Object.prototype`
+   为 false，`d instanceof Object` 为 false。`d.hasOwnProperty(...)` 全靠兜底。
+2. **原始值接收者不做 ToObject。**
+   `lookup_property_on_object`（`src/vm/mod.rs:4628`）只处理 `Value::Object` 和
+   `String.length`，其余返回 `undefined`。于是 `(5).toString()`、
+   `Symbol().toString()`、`'ab'.__lookupGetter__` 都落到兜底。
+3. **一条测试写的是非规范行为。**
+   `tests/features/array_read_methods.rs:178` 期望
+   `new Object(42).concat(false, true) === "42falsetrue"`。按规范
+   `Number.prototype` / `Object.prototype` 都没有 `concat`，应当 `TypeError`
+   （node 同样抛错）。这条期望来自旧的"按接收者形状猜族"逻辑，必须改掉。
+
+#### 已验证的修法（4 个文件；features 680 全绿）
+
+1. `exec.rs`：查属性用 ToObject 后的对象，`this` 仍用原值（否则严格模式
+   `this` 会从原始值变成包装对象）：
+
+   ```rust
+   let receiver = self.as_object_value(&obj_val);
+   let lookup_receiver = match &receiver {
+       Value::Object(_) => receiver.clone(),
+       _ => crate::vm::convert::to_object(&mut self.heap, &receiver)?,
+   };
+   let method_val =
+       self.lookup_property_on_object(&lookup_receiver, &method_name, module)?;
+   ```
+
+   兜底分支改成与下面缺方法路径同一语义：
+
+   ```rust
+   } else {
+       Err(RuntimeError::TypeError(format!("{method_name} is not a function")))
+   };
+   ```
+
+   然后删除 `crate::builtins::call_prototype_method` 与它的名字表。
+2. `descriptor_to_value`（`src/vm/convert.rs`）：alloc 后补原型
+
+   ```rust
+   let proto = heap.realm().prototype("Object");
+   let gc = heap.alloc(Object::Ordinary(desc_obj));
+   if let Some(p) = proto { gc.borrow_mut().set_prototype(Some(p)); }
+   return Value::Object(gc);
+   ```
+3. `object_from_entries`（`src/builtins/object.rs:156`）：同样补 `Object.prototype`。
+4. 测试：把 `new Object(42).concat(false, true)` 换成 `'ab'.concat('c', 4)`，
+   期望串改为 `"bc|true|c|bc|abc4"`；另加两条回归：
+   `Object.getPrototypeOf(Object.getOwnPropertyDescriptor({a:1},'a')) === Object.prototype`
+   与 `Object.fromEntries([]) instanceof Object`。
+
+实测结果（2026-12-10，工作区干净后逐项验证）：
+
+```text
+lib 275 / features 680（1 ignored）/ guards 8 / golden 1   全绿
+built-ins/Object  3225-152-34   （基线 3223-152-36，+2、0 回退）
+built-ins/Symbol    57-33-8     （不变）
+新增通过：getOwnPropertyDescriptor/15.2.3.3-4-247.js
+          Object/prototype/S15.2.4_A1_T2.js
+```
+
+#### 不要做
+
+- **不要**把 `Object::Ordinary` 一律塞进 `with_realm_prototype`：`Object.create(null)`
+  在 alloc **之前**就 `set_prototype(None)`，alloc 时无法区分"显式 null"与"没设过"，
+  会把它变成非 null（我试过，`Object.getPrototypeOf(Object.create(null))` 立刻变坏）。
+  要集中修，先给 `[[Prototype]]` 加"已初始化"标记 —— 那是 C6 的事。
+- 不要再因为回退就恢复兜底。兜底是三个 bug 的遮羞布。
+- 删完兜底后，`grep -rn "call_prototype_method\|call_static_method" src/` 必须是 0
+  （不是只看 `src/vm/`）。
+
+#### 顺带两个必须处理
+
+- `exec.rs` 里 `StringOp::from_name` 的 `if let` 块**重复了一遍**（第二个永远不可达），
+  删掉第二个；这是机械改动的残留。
+- `src/builtins/dispatch.rs::static_pure_entry` 是假的"注册期直绑"：它把名字映射到
+  闭包，闭包里又调 `call_static_method("Object.keys", …)` —— 运行期仍在查名字表，
+  只是搬到了 builtins 侧，`grep src/vm` 数不到。改成直接引用
+  `super::object::object_keys` 等（签名一致），再删 `call_static_method`。
+
 ### C3. 拆掉集合族名字分派
 
 现状：`vm/mod.rs:1491 map_method`、`1523 set_method`、`1916 weakmap_method`、`2011 weakset_method`

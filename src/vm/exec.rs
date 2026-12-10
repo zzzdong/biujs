@@ -3496,7 +3496,14 @@ impl VM {
                 // * 没有（原语接收者、真的缺方法）⇒ 保持原来的按名分派，
                 //   内建原型方法只有这条路能到。
                 let receiver = self.as_object_value(&obj_val);
-                let method_val = self.lookup_property_on_object(&receiver, &method_name, module)?;
+                // 属性查找要像 `[[Get]]` 一样先 `ToObject`；`this` 仍保留原语值，
+                // 否则严格模式下 `this` 会被换成包装对象。
+                let lookup_receiver = match &receiver {
+                    Value::Object(_) => receiver.clone(),
+                    _ => crate::vm::convert::to_object(&mut self.heap, &receiver)?,
+                };
+                let method_val =
+                    self.lookup_property_on_object(&lookup_receiver, &method_name, module)?;
                 // 原语接收者走不到真正的 `[[Get]]`（`lookup_property_on_object`
                 // 只读对象），所以 `String.prototype` 这条需要 VM 的路径在这里
                 // 单独接一次：接收者的 `ToString` 与参数的 `ToPrimitive` 都要
@@ -3529,18 +3536,6 @@ impl VM {
                             self.state.jump_offset(1);
                             return Ok(true);
                         }
-                        if let Some(op) = crate::vm::native::StringOp::from_name(&method_name) {
-                            match self.string_prototype_method(&obj_val, op, &args, module) {
-                                Ok(result) => {
-                                    self.state.set_register(Register::Rv, result)?;
-                                    self.state.jump_offset(1);
-                                    return Ok(true);
-                                }
-                                // 没有这个方法：照旧回落到用户方法 / TypeError。
-                                Err(err) if crate::vm::convert::is_unknown_builtin(&err) => {}
-                                Err(err) => return Err(err),
-                            }
-                        }
                     }
                 }
                 // 用户（或 Proxy/访问器）提供的可调用值：内建分派无权插手。
@@ -3571,12 +3566,9 @@ impl VM {
                     let dispatched = if is_native {
                         self.invoke_native(&method_val, receiver.clone(), dispatch_args, module)
                     } else {
-                        crate::builtins::call_prototype_method(
-                            &mut self.heap,
-                            &receiver,
-                            &method_name,
-                            dispatch_args,
-                        )
+                        Err(RuntimeError::TypeError(format!(
+                            "{method_name} is not a function"
+                        )))
                     };
                     match dispatched {
                         Ok(result) => {
@@ -3584,7 +3576,6 @@ impl VM {
                             self.state.jump_offset(1);
                             return Ok(true);
                         }
-                        Err(err) if crate::vm::convert::is_unknown_builtin(&err) => {}
                         Err(err) => return Err(err),
                     }
                 }

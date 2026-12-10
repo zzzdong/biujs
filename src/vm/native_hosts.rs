@@ -663,48 +663,7 @@ impl VM {
         op.call(&mut self.heap, &Value::string(&text), dispatch_args)
     }
 
-    pub(crate) fn string_prototype_method(
-        &mut self,
-        this: &Value,
-        op: crate::vm::native::StringOp,
-        args: &[Value],
-        module: &Module,
-    ) -> Result<Value, RuntimeError> {
-        let method = op.as_str();
-        // `split` 的步骤顺序和别的方法不一样：`@@split` 协议在
-        // `ToString(this)` **之前**，`ToUint32(limit)` 在 `ToString(separator)`
-        // 之前 —— 三步都可能跑用户代码，只能在这里做。
-        if method == "split" {
-            return self.string_prototype_split(this, args, module);
-        }
-        // `RequireObjectCoercible(this)`：`String.prototype.trim.call(null)`
-        // 是 TypeError，不能因为 `ToString(null)` 恰好是 "null" 就放过去。
-        crate::vm::convert::require_object_coercible(this)?;
-        // `toString` / `valueOf` 例外：它们要求接收者**本身**是字符串
-        // （21.1.3.26 / 21.1.3.27），不能把 `123` 悄悄转成 `"123"`。
-        let text = if matches!(method, "toString" | "valueOf") {
-            crate::vm::convert::require_string(this)?
-        } else {
-            let primitive = match this {
-                Value::Object(_) | Value::Function(_) => {
-                    self.to_primitive(this, "string", module)?
-                }
-                other => other.clone(),
-            };
-            crate::vm::convert::to_string_throwing(&primitive)?
-        };
-        // 参数也要按规范逐个转换：`ToString(searchString)` /
-        // `ToIntegerOrInfinity(position)` 对**对象**参数会跑用户的
-        // `toString` / `valueOf` / `@@toPrimitive`，内建层没有 `module`。
-        let coerced = self.coerce_string_method_args(method, args, module)?;
-        let dispatch_args: &[Value] = match &coerced {
-            Some(values) => values,
-            None => args,
-        };
-        op.call(&mut self.heap, &Value::string(&text), dispatch_args)
-    }
-
-    /// `Array.prototype` / `%TypedArray%.prototype` 的**索引类**参数转换
+/// `Array.prototype` / `%TypedArray%.prototype` 的**索引类**参数转换
     /// （ES 23.1.3.x / 23.2.3.x 的 `ToIntegerOrInfinity` / `ToNumber`）。
     ///
     /// 对象参数要跑 `valueOf` / `toString` / `@@toPrimitive` —— 可以抛（

@@ -180,10 +180,10 @@ fn string_methods_win_for_string_receivers() {
         eval_string(
             r#"
             ['abc'.slice(1), 'abc'.includes('b'), 'abc'.at(-1),
-             new String('abc').slice(1), new Object(42).concat(false, true)].join('|')
+             new String('abc').slice(1), 'ab'.concat('c', 4)].join('|')
             "#
         ),
-        "bc|true|c|bc|42falsetrue"
+        "bc|true|c|bc|abc4"
     );
 }
 

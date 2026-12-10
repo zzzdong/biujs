@@ -94,25 +94,6 @@ pub fn object_values(heap: &mut super::Heap, args: &[Value]) -> Result<Value, Ru
     Ok(new_array_object_from_vec(heap, values))
 }
 
-pub fn object_entries(heap: &mut super::Heap, args: &[Value]) -> Result<Value, RuntimeError> {
-    if args.is_empty() {
-        return Err(RuntimeError::TypeError(
-            "Object.entries requires at least 1 argument".to_string(),
-        ));
-    }
-    let keys = to_object_string_keys(heap, &args[0])?;
-    let entries: Vec<Value> = keys
-        .iter()
-        .map(|k| {
-            new_array_object_from_vec(heap, vec![
-                Value::string(&k.display(heap)),
-                to_object_get(&args[0], k),
-            ])
-        })
-        .collect();
-    Ok(new_array_object_from_vec(heap, entries))
-}
-
 /// `Object.fromEntries(iterable)` (ES 20.1.2.5) — the inverse of
 /// `Object.entries`: each entry contributes one own property.
 ///
@@ -153,7 +134,12 @@ pub fn object_from_entries(heap: &mut super::Heap, args: &[Value]) -> Result<Val
             },
         );
     }
-    Ok(Value::Object(heap.alloc(Object::Ordinary(result))))
+    let proto = heap.realm().prototype("Object");
+    let gc = heap.alloc(Object::Ordinary(result));
+    if let Some(p) = proto {
+        gc.borrow_mut().set_prototype(Some(p));
+    }
+    Ok(Value::Object(gc))
 }
 
 pub fn object_define_property(
@@ -227,38 +213,6 @@ pub fn object_get_own_property_descriptor(
 
     let borrowed = obj.borrow();
     Ok(descriptor_to_value(heap, borrowed.property_get(&key)))
-}
-
-/// `Object.getOwnPropertyDescriptors(O)` (ES 20.1.2.9)。
-///
-/// `OwnPropertyKeys(O)` 逐个取自有描述符，`FromPropertyDescriptor` 之后
-/// `CreateDataProperty` 到结果对象上 —— 于是结果里没有 `undefined` 的项
-/// （不可见的键直接跳过）。
-pub fn object_get_own_property_descriptors(
-    heap: &mut super::Heap,
-    args: &[Value],
-) -> Result<Value, RuntimeError> {
-    let obj_val = super::to_object(heap, args.first().unwrap_or(&Value::Undefined))?;
-    let Value::Object(obj) = &obj_val else {
-        return Err(RuntimeError::TypeError(
-            "Object.getOwnPropertyDescriptors: first argument must be an object".to_string(),
-        ));
-    };
-    let keys = obj.borrow().own_keys();
-    let mut out = crate::vm::object::OrdinaryObject::with_optional_prototype(
-        crate::builtins::wrapper_prototype(heap, "Object"),
-    );
-    for key in keys {
-        let desc = obj.borrow().property_get(&key);
-        let Some(desc) = desc else { continue };
-        let value = descriptor_to_value(heap, Some(desc));
-        let _ = out.define_property(
-            heap,
-            key,
-            PropertyDescriptor::data_descriptor(value),
-        );
-    }
-    Ok(Value::Object(heap.alloc(super::Object::Ordinary(out))))
 }
 
 /// A `PropertyDescriptor` as the object `Object.getOwnPropertyDescriptor` (and
@@ -672,38 +626,10 @@ pub fn object_prevent_extensions(args: &[Value]) -> Result<Value, RuntimeError> 
     Ok(args.first().cloned().unwrap_or(Value::Undefined))
 }
 
-pub fn object_seal(args: &[Value]) -> Result<Value, RuntimeError> {
-    if let Some(obj) = integrity_target(args) {
-        obj.borrow_mut().seal();
-    }
-    Ok(args.first().cloned().unwrap_or(Value::Undefined))
-}
-
-pub fn object_freeze(args: &[Value]) -> Result<Value, RuntimeError> {
-    if let Some(obj) = integrity_target(args) {
-        obj.borrow_mut().freeze();
-    }
-    Ok(args.first().cloned().unwrap_or(Value::Undefined))
-}
-
 pub fn object_is_extensible(args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(Value::Bool(match integrity_target(args) {
         Some(obj) => obj.borrow().is_extensible(),
         None => false,
-    }))
-}
-
-pub fn object_is_frozen(args: &[Value]) -> Result<Value, RuntimeError> {
-    Ok(Value::Bool(match integrity_target(args) {
-        Some(obj) => obj.borrow().is_frozen(),
-        None => true,
-    }))
-}
-
-pub fn object_is_sealed(args: &[Value]) -> Result<Value, RuntimeError> {
-    Ok(Value::Bool(match integrity_target(args) {
-        Some(obj) => obj.borrow().is_sealed(),
-        None => true,
     }))
 }
 
@@ -841,104 +767,6 @@ pub fn object_property_is_enumerable(
         )),
         _ => Ok(Value::Bool(false)),
     }
-}
-
-/// ES B.2.2.1 `Object.prototype.__lookupGetter__` /
-/// ES B.2.2.2 `Object.prototype.__lookupSetter__`。
-///
-/// 沿原型链找**第一个**与 `key` 同名的描述符：是 accessor 就返回所要的那一半
-/// （没有那一半 ⇒ `undefined`），是数据属性 ⇒ `undefined`，一路到链尾都没找到
-/// ⇒ `undefined`。`want_getter` 区分两个方向。
-pub fn object_lookup_accessor(
-    heap: &mut super::Heap,
-    obj: &Value,
-    args: &[Value],
-    want_getter: bool,
-) -> Result<Value, RuntimeError> {
-    // `ToObject(this)` first：`__lookupGetter__.call(null, "x")` 是 TypeError，
-    // 不是 `undefined`。
-    super::require_object_coercible(obj)?;
-    let key = match args.first() {
-        Some(Value::String(s)) => PropertyKey::intern(heap, s),
-        Some(Value::Symbol(sym)) => PropertyKey::Symbol(sym.id),
-        Some(other) => PropertyKey::intern(heap, &other.to_js_string()),
-        None => return Ok(Value::Undefined),
-    };
-    // 原语接收者装箱：字符串暴露出索引键与 `length`（`"ab".__lookupGetter__("0")`）。
-    let target = match obj {
-        Value::Object(_) => obj.clone(),
-        other => super::to_object(heap, other)?,
-    };
-    let Value::Object(obj_ref) = target else {
-        return Ok(Value::Undefined);
-    };
-    // `find_descriptor` 是纯描述符 walk，不调用 getter —— 正是这里要的。
-    match crate::vm::prototype::find_descriptor(obj_ref, &key).map_err(RuntimeError::TypeError)? {
-        Some((_, desc)) if desc.is_accessor_descriptor() => {
-            let half = if want_getter { &desc.getter } else { &desc.setter };
-            Ok(half.clone().unwrap_or(Value::Undefined))
-        }
-        _ => Ok(Value::Undefined),
-    }
-}
-
-/// ES B.2.2.2 / B.2.2.3 `Object.prototype.__defineGetter__` /
-/// `__defineSetter__`.
-///
-/// `ToObject(this)` → `IsCallable(fn)`（否则 TypeError）→
-/// `DefinePropertyOrThrow(O, ToPropertyKey(P), {get/set, enumerable: true,
-/// configurable: true})`。以前这两个方法**根本没注册**（`typeof
-/// Object.prototype.__defineGetter__` 是 `undefined`），22 条 Annex B 用例因此
-/// 直接报 "is not a function"。
-pub fn object_define_accessor(
-    heap: &mut super::Heap,
-    obj: &Value,
-    args: &[Value],
-    want_getter: bool,
-) -> Result<Value, RuntimeError> {
-    // `ToObject(this value)`：`__defineGetter__.call(null, …)` 是 TypeError。
-    let target = super::to_object(heap, obj)?;
-    let accessor = args.get(1).cloned().unwrap_or(Value::Undefined);
-    if !(accessor.is_callable() || matches!(accessor, Value::Function(_))) {
-        return Err(RuntimeError::TypeError(
-            "__defineGetter__/__defineSetter__: the second argument is not callable".to_string(),
-        ));
-    }
-    // `ToPropertyKey(P)`：VM 侧已转换（可能跑用户 `toString`），这里只做兜底。
-    let key = match args.first() {
-        Some(Value::String(s)) => PropertyKey::intern(heap, s),
-        Some(Value::Symbol(sym)) => PropertyKey::Symbol(sym.id),
-        Some(other) => PropertyKey::intern(heap, &other.to_js_string()),
-        None => PropertyKey::intern(heap, "undefined"),
-    };
-    let mut desc = PropertyDescriptor {
-        value: Value::Undefined,
-        writable: false,
-        enumerable: true,
-        configurable: true,
-        getter: want_getter.then(|| accessor.clone()),
-        setter: (!want_getter).then(|| accessor),
-    };
-    let Value::Object(obj_ref) = target else {
-        return Ok(Value::Undefined);
-    };
-    // `DefinePropertyOrThrow` 的 ValidateAndApply：描述符里**没写**的那一半
-    // 要从当前自有描述符继承。先有 get+set 的 accessor 再
-    // `__defineGetter__` 时，原来的 setter 必须还在（`define-existing`）。
-    if let Some(existing) = obj_ref.borrow().property_get(&key)
-        && existing.is_accessor_descriptor()
-    {
-        if want_getter {
-            desc.setter = existing.setter;
-        } else {
-            desc.getter = existing.getter;
-        }
-    }
-    obj_ref
-        .borrow_mut()
-        .define_property(heap, key, desc)
-        .map_err(RuntimeError::from)?;
-    Ok(Value::Undefined)
 }
 
 /// Name of the `Object.prototype.toString` native.
