@@ -203,6 +203,16 @@ reflect::to_key 9 处 / 三级：lib/guards 待合批，features 新增 C1 回�
 条通过 / 全量：按用户合批验证授权，留待 C2 批末统一跑 / 逐 test ID：待
 合批 / 未完成项：object.rs 的 8 处键转换（C2 后）、C2–C7、§6.1。
 
+C2（部分，2026-12-10）：删除 LegacyProtoOp/StaticOp 名字枚举与
+NativeEntry::LegacyProto/LegacyStatic 变体；注册点改为在 builtins::dispatch
+直接绑定函数指针（新增 VM::heap_mut 访问器）；Symbol.prototype.toString
+注册误绑 RegExp 导致 2 条回退，已按 thisSymbolValue 解包根因修正。
+依赖计数 95→84（`crate::builtins` 按文件：native_hosts/mod/proxy/native
+仍有调用；call_static_method/call_prototype_method 等按名分派表未删） /
+三级 lib 275、features 680（1 ignored）、guards 8、golden 1，全绿 / 全量
+17929-10655-414，护栏 0/0/3，墙钟 83.0s / 逐 test ID 无回退 / 未完成项：
+C2 剩余按名分派表（14 处）、C3–C7、§6.1 双表示删除。
+
 ## 每批验收
 
 ```powershell

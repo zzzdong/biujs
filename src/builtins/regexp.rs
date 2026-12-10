@@ -377,9 +377,9 @@ pub fn regexp_to_string(this: &Value) -> Result<Value, RuntimeError> {
 }
 
 pub fn register_regexp_prototype(proto: &Gc<Object>, heap: &mut Heap) {
-    super::set_prototype_method_impl(proto, heap, "test", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("test").expect("legacy proto op")).entry(), 0, "test");
-    super::set_prototype_method_impl(proto, heap, "exec", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("exec").expect("legacy proto op")).entry(), 0, "exec");
-    super::set_prototype_method_impl(proto, heap, "toString", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("toString").expect("legacy proto op")).entry(), 0, "toString");
+    super::set_prototype_method_impl(proto, heap, "test", crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry("test").expect("legacy proto op")), 0, "test");
+    super::set_prototype_method_impl(proto, heap, "exec", crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry("exec").expect("legacy proto op")), 0, "exec");
+    super::set_prototype_method_impl(proto, heap, "toString", crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry("toString").expect("legacy proto op")), 0, "toString");
     // `RegExp.prototype[Symbol.matchAll]` is the other entry point of the same
     // algorithm (`String.prototype.matchAll` delegates to it). Handled by the
     // VM for the same reason: the result is an iterator.

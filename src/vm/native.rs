@@ -103,138 +103,6 @@ impl GlobalBuiltin {
     }
 }
 
-/// 仍由纯内建表承载的原型方法身份。字符串只在 `as_str()` 这一处出现。
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum LegacyProtoOp {
-    HasOwnProperty,
-    IsPrototypeOf,
-    PropertyIsEnumerable,
-    ToLocaleString,
-    Test,
-    Exec,
-    ToString,
-    Slice,
-    GetInt8,
-    GetUint8,
-    GetInt16,
-    GetUint16,
-    GetInt32,
-    GetUint32,
-    GetFloat32,
-    GetFloat64,
-    SetInt8,
-    SetUint8,
-    SetInt16,
-    SetUint16,
-    SetInt32,
-    SetUint32,
-    SetFloat32,
-    SetFloat64,
-}
-
-impl LegacyProtoOp {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::HasOwnProperty => "hasOwnProperty",
-            Self::IsPrototypeOf => "isPrototypeOf",
-            Self::PropertyIsEnumerable => "propertyIsEnumerable",
-            Self::ToLocaleString => "toLocaleString",
-            Self::Test => "test",
-            Self::Exec => "exec",
-            Self::ToString => "toString",
-            Self::Slice => "slice",
-            Self::GetInt8 => "getInt8",
-            Self::GetUint8 => "getUint8",
-            Self::GetInt16 => "getInt16",
-            Self::GetUint16 => "getUint16",
-            Self::GetInt32 => "getInt32",
-            Self::GetUint32 => "getUint32",
-            Self::GetFloat32 => "getFloat32",
-            Self::GetFloat64 => "getFloat64",
-            Self::SetInt8 => "setInt8",
-            Self::SetUint8 => "setUint8",
-            Self::SetInt16 => "setInt16",
-            Self::SetUint16 => "setUint16",
-            Self::SetInt32 => "setInt32",
-            Self::SetUint32 => "setUint32",
-            Self::SetFloat32 => "setFloat32",
-            Self::SetFloat64 => "setFloat64",
-        }
-    }
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "hasOwnProperty" => Self::HasOwnProperty,
-            "isPrototypeOf" => Self::IsPrototypeOf,
-            "propertyIsEnumerable" => Self::PropertyIsEnumerable,
-            "toLocaleString" => Self::ToLocaleString,
-            "test" => Self::Test,
-            "exec" => Self::Exec,
-            "toString" => Self::ToString,
-            "slice" => Self::Slice,
-            "getInt8" => Self::GetInt8,
-            "getUint8" => Self::GetUint8,
-            "getInt16" => Self::GetInt16,
-            "getUint16" => Self::GetUint16,
-            "getInt32" => Self::GetInt32,
-            "getUint32" => Self::GetUint32,
-            "getFloat32" => Self::GetFloat32,
-            "getFloat64" => Self::GetFloat64,
-            "setInt8" => Self::SetInt8,
-            "setUint8" => Self::SetUint8,
-            "setInt16" => Self::SetInt16,
-            "setUint16" => Self::SetUint16,
-            "setInt32" => Self::SetInt32,
-            "setUint32" => Self::SetUint32,
-            "setFloat32" => Self::SetFloat32,
-            "setFloat64" => Self::SetFloat64,
-            _ => return None,
-        })
-    }
-
-}
-
-/// 仍由纯内建表承载的 `Reflect` 静态方法身份。
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum StaticOp {
-    Has,
-    DeleteProperty,
-    OwnKeys,
-    GetOwnPropertyDescriptor,
-    GetPrototypeOf,
-    SetPrototypeOf,
-    IsExtensible,
-    PreventExtensions,
-}
-
-impl StaticOp {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Has => "has",
-            Self::DeleteProperty => "deleteProperty",
-            Self::OwnKeys => "ownKeys",
-            Self::GetOwnPropertyDescriptor => "getOwnPropertyDescriptor",
-            Self::GetPrototypeOf => "getPrototypeOf",
-            Self::SetPrototypeOf => "setPrototypeOf",
-            Self::IsExtensible => "isExtensible",
-            Self::PreventExtensions => "preventExtensions",
-        }
-    }
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "has" => Self::Has,
-            "deleteProperty" => Self::DeleteProperty,
-            "ownKeys" => Self::OwnKeys,
-            "getOwnPropertyDescriptor" => Self::GetOwnPropertyDescriptor,
-            "getPrototypeOf" => Self::GetPrototypeOf,
-            "setPrototypeOf" => Self::SetPrototypeOf,
-            "isExtensible" => Self::IsExtensible,
-            "preventExtensions" => Self::PreventExtensions,
-            _ => return None,
-        })
-    }
-
-}
-
 /// `%TypedArray%.prototype` 方法身份，取代按名字查表。
 #[derive(Clone, Copy, Debug)]
 #[allow(non_camel_case_types)]
@@ -359,10 +227,6 @@ pub(crate) enum NativeEntry {
     VmTypedArray(TypedArrayProtoOp),
     /// Error 构造器：种类在注册期钉在函数对象上。
     ErrorCtor(crate::vm::convert::ErrorType),
-    /// 尚未迁移的原型方法：名字在注册期固定，调用期直接查纯内建表。
-    LegacyProto(LegacyProtoOp),
-    /// 尚未迁移的纯静态方法：同上，作为显式变体而非 `entry == None` 回退。
-    LegacyStatic(StaticOp),
     /// 捕获状态的内建（`__bound__<id>` / `__revoke__<id>` 等的替代）。
     State(NativeState),
 }
@@ -500,12 +364,6 @@ impl NativeEntry {
             NativeEntry::VmCollection(op) => vm.collection_host(op, this, args, module),
             NativeEntry::VmTypedArray(op) => vm.typed_array_proto_host(op.as_str(), this, args, module),
             NativeEntry::ErrorCtor(kind) => vm.error_ctor_host(kind, args, module),
-            NativeEntry::LegacyProto(op) => {
-                crate::builtins::call_prototype_method(&mut vm.heap, this, op.as_str(), args)
-            }
-            NativeEntry::LegacyStatic(op) => {
-                crate::builtins::call_static_method(op.as_str(), args, &mut vm.heap)
-            }
             NativeEntry::State(state) => vm.call_state(state, this, args, module),
         }
     }
@@ -579,7 +437,6 @@ pub(crate) enum VmSlot {
     Special(SpecialOp),
     Collection(CollectionOp),
     TypedArrayProto(TypedArrayProtoOp),
-    LegacyProto(LegacyProtoOp),
     MatchAll,
     ErrorToString,
     ForInKeys,
@@ -990,9 +847,6 @@ impl VmSlot {
         if let VmSlot::TypedArrayProto(name) = self {
             return NativeEntry::VmTypedArray(name);
         }
-        if let VmSlot::LegacyProto(name) = self {
-            return NativeEntry::LegacyProto(name);
-        }
         if matches!(self, VmSlot::MatchAll) {
             return NativeEntry::Vm(|vm, this, args, module| {
                 vm.try_match_all_method(this, args, module)
@@ -1396,7 +1250,6 @@ impl VmSlot {
             | VmSlot::Special(_)
             | VmSlot::Collection(_)
             | VmSlot::TypedArrayProto(_)
-            | VmSlot::LegacyProto(_)
             | VmSlot::MatchAll
             | VmSlot::ErrorToString
             | VmSlot::ForInKeys

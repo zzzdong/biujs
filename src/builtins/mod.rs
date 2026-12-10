@@ -1,4 +1,5 @@
 mod array;
+mod dispatch;
 mod boolean;
 mod console;
 mod date;

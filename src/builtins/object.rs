@@ -963,9 +963,9 @@ pub fn register_object_prototype(proto: &Gc<Object>, object_fn: &Value, heap: &m
     super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::ObjectProtoValueOf.entry(), 0, "valueOf");
     // 闭包从不被调用（`set_prototype_method` 忽略它，真正走
     // `call_prototype_method` 的按名分派）；实现需要 heap，住在分派里。
-    super::set_prototype_method_impl(proto, heap, "hasOwnProperty", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("hasOwnProperty").expect("legacy proto op")).entry(), 1, "hasOwnProperty");
-    super::set_prototype_method_impl(proto, heap, "isPrototypeOf", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("isPrototypeOf").expect("legacy proto op")).entry(), 1, "isPrototypeOf");
-    super::set_prototype_method_impl(proto, heap, "propertyIsEnumerable", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("propertyIsEnumerable").expect("legacy proto op")).entry(), 1, "propertyIsEnumerable");
+    super::set_prototype_method_impl(proto, heap, "hasOwnProperty", crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry("hasOwnProperty").expect("legacy proto op")), 1, "hasOwnProperty");
+    super::set_prototype_method_impl(proto, heap, "isPrototypeOf", crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry("isPrototypeOf").expect("legacy proto op")), 1, "isPrototypeOf");
+    super::set_prototype_method_impl(proto, heap, "propertyIsEnumerable", crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry("propertyIsEnumerable").expect("legacy proto op")), 1, "propertyIsEnumerable");
     // ES B.2.2.1 / B.2.2.2（web 兼容遗留）：沿原型链找 accessor 的一半。
     // 找不到 ⇒ `undefined`；数据属性 ⇒ `undefined`。实现之前这两条路是靠
     // "方法不存在时静默返回 undefined" 的 bug 顺带跑过的（测试因此假绿），
@@ -986,7 +986,7 @@ pub fn register_object_prototype(proto: &Gc<Object>, object_fn: &Value, heap: &m
             crate::vm::native::NativeEntry::VmSpecial(op),
         name);
     }
-    super::set_prototype_method_impl(proto, heap, "toLocaleString", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("toLocaleString").expect("legacy proto op")).entry(), 0, "toLocaleString");
+    super::set_prototype_method_impl(proto, heap, "toLocaleString", crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry("toLocaleString").expect("legacy proto op")), 0, "toLocaleString");
     let _ = proto.borrow_mut().define_property(
         heap,
         PropertyKey::well_known("constructor").expect("well-known name"),

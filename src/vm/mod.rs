@@ -318,6 +318,12 @@ pub struct VM {
 }
 
 impl VM {
+    /// builtins 侧的 `NativeEntry::Vm(f)` 入口需要直接分配/读取对象；
+    /// 只暴露可变堆句柄，不暴露 VM 的其他内部状态。
+    pub(crate) fn heap_mut(&mut self) -> &mut Heap {
+        &mut self.heap
+    }
+
     /// Control-stack depth outside the innermost Rust-driven call frame, if any.
     fn invoke_boundary(&self) -> Option<usize> {
         self.invoke_boundaries.last().copied()

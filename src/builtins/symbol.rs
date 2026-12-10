@@ -128,7 +128,7 @@ pub const SYMBOL_DESCRIPTION_NATIVE: &str = "__symbol_description__";
 /// the VM's `call_prototype_method` performs the actual conversion.
 pub fn register_symbol_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 
-    super::set_prototype_method_impl(proto, heap, "toString", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("toString").expect("legacy proto op")).entry(), 0, "toString");
+    super::set_prototype_method_impl(proto, heap, "toString", crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::symbol_to_string), 0, "toString");
     super::set_prototype_method_impl(proto, heap, "valueOf", crate::vm::native::VmSlot::SymbolProtoValueOf.entry(), 0, "valueOf");
 
     // ES 20.4.3.3 `Symbol.prototype[@@toPrimitive]`：先 thisSymbolValue

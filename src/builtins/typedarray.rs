@@ -1050,7 +1050,7 @@ pub fn register_arraybuffer_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // 同 TypedArray 的 `subarray` / `slice`：这个闭包**永不被调用**，
     // `ArrayBuffer.prototype.slice` 实际由 `call_prototype_method` 按名字分派到
     // `ab_slice`（它需要 `heap`，而闭包签名拿不到）。
-    super::set_prototype_method_impl(proto, heap, "slice", crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name("slice").expect("legacy proto op")).entry(), 2, "slice");
+    super::set_prototype_method_impl(proto, heap, "slice", crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry("slice").expect("legacy proto op")), 2, "slice");
     let desc = accessor(heap, AB_BYTE_LENGTH_NATIVE, SpecialOp::AbByteLength);
     let _ = proto.borrow_mut().define_property(
         heap,
@@ -1077,7 +1077,7 @@ pub fn register_dataview_prototype(proto: &Gc<Object>, heap: &mut Heap) {
             proto,
             heap,
             name,
-            crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name(name).expect("legacy proto op")).entry(),
+            crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry(name).expect("legacy proto op")),
         length, name);
     }
     let set_types: [(DataViewType, &str, usize); 8] = [
@@ -1095,7 +1095,7 @@ pub fn register_dataview_prototype(proto: &Gc<Object>, heap: &mut Heap) {
             proto,
             heap,
             name,
-            crate::vm::native::VmSlot::LegacyProto(crate::vm::native::LegacyProtoOp::from_name(name).expect("legacy proto op")).entry(),
+            crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry(name).expect("legacy proto op")),
         length, name);
     }
     let desc = accessor(heap, DV_BUFFER_NATIVE, SpecialOp::DvBuffer);
