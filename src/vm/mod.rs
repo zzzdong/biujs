@@ -4757,6 +4757,7 @@ pub(crate) fn promise_static_any(
         }
         let seh_depth = self.state.seh_stack.len();
                         self.state.note_frame(FrameBirth {
+                            geometry: None,
             pc: location,
             func_id,
             func: callee_func,
@@ -5475,8 +5476,6 @@ pub(crate) fn promise_static_any(
         let base = self.state.data_stack.len();
         self.delegate_stack.extend(frame.delegates.iter().cloned());
         self.state.data_stack.extend(frame.data.iter().cloned());
-        self.state.rbp = base + frame.argc;
-        self.state.rsp = self.state.rbp + frame.bp_offset;
         let callee_func = frame.function_val.clone();
         self.state.enter_frame()?;
         // Same boundary rule as `open_frame`: the restored maps belong to this
@@ -5501,6 +5500,7 @@ pub(crate) fn promise_static_any(
             .and_then(|id| module.functions.get(id as usize))
             .map_or(0, |f| f.instructions.len());
         self.state.note_frame(FrameBirth {
+            geometry: Some((base + frame.argc, base + frame.argc + frame.bp_offset)),
             pc: sentinel_pc,
             func_id: func_id.unwrap_or(0),
             func: callee_func,
@@ -6687,6 +6687,8 @@ impl Default for VM {
 /// 字段与 `Frame` 一一对应（少 `closure_depth` / `seh_depth` 之外的东西？不 —— 就是
 /// `Frame` 的全部字段），`note_frame` 把它整体搬进 `Frame`。
 struct FrameBirth {
+    /// 帧自己的栈几何；普通开帧取当前 `rbp/rsp`，生成器恢复取快照里的几何。
+    geometry: Option<(usize, usize)>,
     pc: usize,
     /// 正在执行的函数 id —— 局部 pc 的坐标，独立于 `func`（后者在 construct
     /// 路径上可能是 new.target，P3 §3.1）。
@@ -6891,6 +6893,7 @@ impl State {
         let closure_depth = self.closure_var_stack.len();
         let seh_depth = self.seh_stack.len();
         self.note_frame(FrameBirth {
+            geometry: None,
             pc: 0,
             func_id: 0,
             func: Value::Undefined,
@@ -7091,8 +7094,11 @@ impl State {
     /// 可以互相矛盾的机会（§25 的教训：两份知识必然分叉）。开帧是 `rbp` 唯一的写入
     /// 时机，所以在这里读它就是权威来源。
     fn note_frame(&mut self, birth: FrameBirth) {
-        let base = self.rbp;
-        let rsp = self.rsp;
+        let (base, rsp) = birth.geometry.unwrap_or((self.rbp, self.rsp));
+        // 帧安装是 `rbp/rsp` 唯一的写入点：生成器恢复只需交出几何，不直接改写
+        // VM 的当前窗口（`restore_generator_frame` 不再单独赋值）。
+        self.rbp = base;
+        self.rsp = rsp;
         self.frames.push(Frame {
             pc: birth.pc,
             func_id: birth.func_id,
@@ -7791,6 +7797,7 @@ mod tests {
         // 压一个"被调帧"：它有自己的 pc，**由开帧点显式给**。
         state.enter_frame().expect("enter_frame");
         state.note_frame(FrameBirth {
+            geometry: None,
             pc: 42,
             func_id: 1,
             func: Value::Undefined,

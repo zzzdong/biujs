@@ -966,6 +966,7 @@ impl VM {
         };
         let seh_depth = self.state.seh_stack.len();
         self.state.note_frame(FrameBirth {
+            geometry: None,
             pc: location,
             func_id: func_id,
             func: function_val.clone(),
@@ -2109,6 +2110,7 @@ impl VM {
                         // 调用点自己把**调用方**的 pc 推进一步（以前由 `Ret` 的 jump(return_pc) 做）。
                         self.state.jump_offset(1);
                                                                         self.state.note_frame(FrameBirth {
+                                                                            geometry: None,
                             pc: location,
                             func_id: func_id as u32,
                             func: callee_func,
@@ -3849,6 +3851,7 @@ impl VM {
                         // 调用点自己把**调用方**的 pc 推进一步（以前由 `Ret` 的 jump(return_pc) 做）。
                         self.state.jump_offset(1);
                                                                         self.state.note_frame(FrameBirth {
+                                                                            geometry: None,
                             pc: location,
                             func_id: func_id,
                             func: callee_func,

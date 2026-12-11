@@ -406,6 +406,14 @@ golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，墙钟 82.5s /
 逐 test ID 无回退 / 未完成项：逐边 phi、frame-owned continuation、生成器
 按帧恢复、P6 Host 边界。
 
+P5（第二批，2026-12-11）：FrameBirth 增加 geometry，note_frame 成为 rbp/rsp
+唯一写入点；生成器恢复只把快照几何交给 note_frame，不再直接改写 VM 全局
+rbp/rsp。首次遗漏 note_frame 中的几何安装导致 5 条生成器回退，补齐后清零。
+依赖计数保持 1 / 三级 lib 275、features 683（1 ignored）、guards 9、
+golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟 81.1s
+（制品 target/qa/p5-r2.jsonl）/ 逐 test ID 无回退 / 未完成项：
+IR 逐边 phi、frame-owned EH/completion、P6 Host 边界。
+
 ## 每批验收
 
 ```powershell
