@@ -662,7 +662,7 @@ pub fn error_constructor(heap: &mut Heap, error_type: ErrorType, args: &[Value])
     // `Error(...)` called *without* `new` must still produce an object whose
     // `[[Prototype]]` is the matching error prototype (ES 20.5.1.1 step 3).
     let mut obj = OrdinaryObject::with_class_name("Error");
-    if let Some(proto) = crate::builtins::wrapper_prototype(heap, error_type.name()) {
+    if let Some(proto) = wrapper_prototype(heap, error_type.name()) {
         obj.set_prototype(Some(proto));
     }
     if let Some(msg) = message {

@@ -4,6 +4,7 @@ pub(crate) mod exec;
 pub(crate) mod gc;
 pub(crate) mod runtime_ops;
 pub(crate) mod convert;
+pub(crate) mod algorithms;
 pub(crate) mod exotic;
 pub(crate) mod native;
 pub(crate) mod symbols;

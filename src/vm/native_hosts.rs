@@ -883,7 +883,7 @@ impl VM {
         if separator.is_undefined() {
             return Ok(self.new_array_from_vec(vec![Value::string(&text)]));
         }
-        let parts: Vec<Value> = crate::builtins::split_string(&text, &separator_text, lim)
+        let parts: Vec<Value> = crate::vm::algorithms::string::split_string(&text, &separator_text, lim)
             .into_iter()
             .map(|part| Value::string(&part))
             .collect();
@@ -1773,7 +1773,7 @@ impl VM {
             };
             converted.push(primitive);
         }
-        crate::builtins::string_from_char_code(&converted)
+        crate::vm::algorithms::string::string_from_char_code(&converted)
     }
 
     /// `String.fromCodePoint` 的 VM 版本：与上面同样要先跑真 `ToNumber`。
@@ -1792,7 +1792,7 @@ impl VM {
             };
             converted.push(primitive);
         }
-        crate::builtins::string_from_code_point(&converted)
+        crate::vm::algorithms::string::string_from_code_point(&converted)
     }
 
     /// `String.raw(template, ...substitutions)`（ES 22.1.2.3）。

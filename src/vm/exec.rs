@@ -1657,7 +1657,7 @@ impl VM {
                 crate::vm::convert::quote_json_string(s, &mut out);
                 Ok(Some(out))
             }
-            Value::Number(n) => Ok(Some(crate::builtins::json_number(*n))),
+            Value::Number(n) => Ok(Some(crate::vm::algorithms::json::json_number(*n))),
             // A function is not serializable, even when boxed as an object.
             Value::Object(obj_ref) if obj_ref.borrow().kind() == ObjectKind::Function => Ok(None),
             Value::Object(_) => {
@@ -1802,7 +1802,7 @@ impl VM {
         }
         let primitive = self.to_primitive(&text_value, "string", module)?;
         let text = primitive.to_js_string();
-        let parsed = crate::builtins::json_parse(&mut self.heap, &text)?;
+        let parsed = crate::vm::algorithms::json::json_parse(&mut self.heap, &text)?;
 
         let reviver = args.get(1).cloned().unwrap_or(Value::Undefined);
         if !reviver.is_callable() {

@@ -295,6 +295,17 @@ golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3，墙钟 81.4s /
 逐 test ID 无回退 / 未完成项：C5 算法、C6 Realm 收编 Builtins、C7 护栏、
 §6.1。
 
+C5（第一批，2026-12-11）：新增 vm::algorithms，把 string_from_char_code /
+string_from_code_point / split_string 与 json_number / json_parse（含解析器）
+纯移动到 vm；vm 侧改走本层调用，builtins 重导出保持 API；顺手修掉
+vm::convert 中 error_constructor 回指 builtins::wrapper_prototype 的调用。
+依赖计数 40→34 / 三级 lib 275、features 682（1 ignored）、guards 8、
+golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3；首轮墙钟 646.6s
+超过基线 2 倍，按纪律保留制品复测两次 91.9s / 91.4s
+（target/qa/c5a-r1.jsonl、r2.jsonl），两次均与基线逐 test ID 无回退，
+判定首轮为环境抖动 / 逐 test ID 无回退 / 未完成项：C5 剩余算法、
+C6 Realm 收编 Builtins、C7 护栏、§6.1。
+
 ## 每批验收
 
 ```powershell
