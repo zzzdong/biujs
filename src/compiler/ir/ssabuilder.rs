@@ -439,7 +439,11 @@ impl<'a> SSABuilder<'a> {
             for inst in pred_block.instructions_mut().iter_mut() {
                 match inst {
                     Instruction::Jump { dst, args } if dst.to_block() == target_block_id => {
-                        args.extend(arg_values.iter().copied());
+                        // 同一前驱可能通过多条边指向同一块（precedences 按边记录），
+                        // 只填一次；否则 phi 实参重复，codegen 的 zip 会静默截断。
+                        if args.is_empty() {
+                            args.extend(arg_values.iter().copied());
+                        }
                     }
                     Instruction::BrIf {
                         true_blk,
@@ -447,12 +451,20 @@ impl<'a> SSABuilder<'a> {
                         true_args,
                         false_args,
                         ..
-                    } if true_blk.to_block() == target_block_id
-                        || false_blk.to_block() == target_block_id =>
-                    {
-                        if true_blk.to_block() == target_block_id {
+                    } => {
+                        let to_true = true_blk.to_block() == target_block_id;
+                        let to_false = false_blk.to_block() == target_block_id;
+                        // `precedences` 按**边**记录：同一 BrIf 的两个分支指向同一块时
+                        // 这里会来两次。只填一次，并且两条边都要拿到实参，否则第二遍
+                        // 会把实参重复追加到 true_args（codegen 随后静默 zip 截断）。
+                        if to_true && to_false {
+                            if true_args.is_empty() {
+                                true_args.extend(arg_values.iter().copied());
+                                false_args.extend(arg_values.iter().copied());
+                            }
+                        } else if to_true && true_args.is_empty() {
                             true_args.extend(arg_values.iter().copied());
-                        } else {
+                        } else if to_false && false_args.is_empty() {
                             false_args.extend(arg_values.iter().copied());
                         }
                     }
@@ -1012,6 +1024,64 @@ impl<'a> SSABuilder<'a> {
     }
 
     /// 提取throw_to_handlers映射并消费SSABuilder
+    /// SSA 之后的结构校验：phi 实参个数必须与目标块参数一致，
+    /// 终止指令声明的后继必须与 CFG 边一致。两者不一致会在 codegen 里被
+    /// `zip` 静默截断，或让运行时读到错位的值。
+    pub(crate) fn verify_ssa(&self) -> Result<(), String> {
+        let cfg = &self.cfg;
+        let label = |id: BlockId| format!("block{}", id.as_usize());
+        for block in cfg.blocks() {
+            let Some(term) = block.instructions().iter().rev().find(|i| i.is_terminator()) else {
+                continue;
+            };
+            let successors = cfg.get_successors(block.id());
+            match term {
+                Instruction::Jump { dst, args } => {
+                    let target = dst.to_block();
+                    let expected = cfg
+                        .get_block(target)
+                        .map(|b| b.params().len())
+                        .ok_or_else(|| format!("{}: jump to missing {}", label(block.id()), label(target)))?;
+                    if args.len() != expected {
+                        return Err(format!(
+                            "{}: jump to {} passes {} args for {expected} phi params (args={args:?}, params={:?})",
+                            label(block.id()), label(target), args.len(),
+                            cfg.get_block(target).map(|b| b.params())
+                        ));
+                    }
+                    if !successors.contains(&target) {
+                        return Err(format!("{}: jump to {} missing CFG edge", label(block.id()), label(target)));
+                    }
+                }
+                Instruction::BrIf {
+                    true_blk,
+                    false_blk,
+                    true_args,
+                    false_args,
+                    ..
+                } => {
+                    for (target, args) in [(true_blk.to_block(), true_args), (false_blk.to_block(), false_args)] {
+                        let expected = cfg
+                            .get_block(target)
+                            .map(|b| b.params().len())
+                            .ok_or_else(|| format!("{}: branch to missing {}", label(block.id()), label(target)))?;
+                        if args.len() != expected {
+                            return Err(format!(
+                                "{}: branch to {} passes {} args for {expected} phi params",
+                                label(block.id()), label(target), args.len()
+                            ));
+                        }
+                        if !successors.contains(&target) {
+                            return Err(format!("{}: branch to {} missing CFG edge", label(block.id()), label(target)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn into_throw_to_handlers(self) -> HashMap<BlockId, Vec<BlockId>> {
         self.throw_to_handlers
     }

@@ -414,6 +414,14 @@ golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟 81.1s
 （制品 target/qa/p5-r2.jsonl）/ 逐 test ID 无回退 / 未完成项：
 IR 逐边 phi、frame-owned EH/completion、P6 Host 边界。
 
+P5（第三批，2026-12-11）：SSABuilder 增加 SSA 结构校验（跳转/分支实参与
+目标块 phi 参数个数一致、终止指令与 CFG 后继一致），编译期强制；校验立刻
+抓到真实静默截断：同一前驱的 Jump/BrIf 经多条边指向同一块时 phi 实参被
+重复追加，已按根因修复。依赖计数保持 1 / 三级 lib 275、features 683
+（1 ignored）、guards 9、golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，
+runner 墙钟 82.8s（制品 target/qa/p5-r3.jsonl）/ 逐 test ID 无回退 /
+未完成项：逐边 Edge{arguments}、frame-owned EH/completion、P6 Host 边界。
+
 ## 每批验收
 
 ```powershell

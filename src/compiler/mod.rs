@@ -150,6 +150,7 @@ impl Compiler {
                 })?;
                 let mut ssa = SSABuilder::new(&mut func.control_flow_graph);
                 ssa.convert_to_ssa();
+                ssa.verify_ssa().map_err(CompileError::internal)?;
                 ssa.into_throw_to_handlers()
             };
 
