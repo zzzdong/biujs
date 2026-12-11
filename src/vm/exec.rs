@@ -573,7 +573,7 @@ impl VM {
 
     /// Reject a class constructor that is being called without `new`.
     pub(crate) fn check_class_ctor(&self, callee: &Value) -> Result<(), RuntimeError> {
-        let flag = PropertyKey::well_known(crate::builtins::CLASS_CTOR_FLAG)
+        let flag = PropertyKey::well_known(crate::vm::algorithms::CLASS_CTOR_FLAG)
             .expect("class ctor flag is a well-known name");
         if let Value::Object(obj_ref) = callee {
             let borrowed = obj_ref.borrow();
@@ -2348,7 +2348,7 @@ impl VM {
                     Constant::String(v) => v.to_string(),
                 };
                 let proto = Some(Value::Object(self.builtins.regexp_prototype));
-                let value = crate::builtins::regexp_construct_value(
+                let value = crate::vm::exotic::regexp::regexp_construct_value(
                     &mut self.heap,
                     &[Value::string(&source), Value::string(&flags)],
                     proto,

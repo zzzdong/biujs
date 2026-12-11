@@ -1422,7 +1422,7 @@ impl VM {
     /// the TypedArray slice fixed; both stem from an unbounded `len` reaching a
     /// `Vec` materialization.
     fn array_species_ordinary(&self, len: usize) -> Result<Option<Value>, RuntimeError> {
-        if len > crate::builtins::MAX_MATERIALIZED_LEN {
+        if len > crate::vm::algorithms::MAX_MATERIALIZED_LEN {
             return Err(RuntimeError::RangeError(
                 "Invalid array length".to_string(),
             ));
@@ -6674,7 +6674,7 @@ pub(crate) fn promise_static_any(
                 crate::vm::convert::error_constructor(&mut self.heap, kind, args)
             }
             NativeConstruct::RegExp => {
-                crate::builtins::regexp_construct_value(&mut self.heap, args, None)
+                crate::vm::exotic::regexp::regexp_construct_value(&mut self.heap, args, None)
             }
             _ => Err(RuntimeError::TypeError("not a constructor".to_string())),
         }?;

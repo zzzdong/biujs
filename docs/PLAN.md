@@ -306,6 +306,16 @@ golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3；首轮墙钟 646.6s
 判定首轮为环境抖动 / 逐 test ID 无回退 / 未完成项：C5 剩余算法、
 C6 Realm 收编 Builtins、C7 护栏、§6.1。
 
+C5（第二批，2026-12-11）：parseInt / parseFloat / decodeURI 及其 URIError
+路径移入 vm::algorithms::global；RegExp 构造与 normalise_flags 移入
+vm::exotic::regexp；MAX_MATERIALIZED_LEN 与 CLASS_CTOR_FLAG 移入 vm::algorithms，
+builtins 重导出保持 API。依赖计数 34→24 / 三级 lib 275、features 682
+（1 ignored）、guards 8、golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3；
+脚本墙钟 343.4s（>2× 基线），保留制品复测两次 82.5s / 81.3s
+（target/qa/c5b-r{1,2}.jsonl），两次与基线逐 test ID 无回退 /
+逐 test ID 无回退 / 未完成项：date 构造、C6 Realm 收编 Builtins、
+C7 护栏、§6.1。
+
 ## 每批验收
 
 ```powershell

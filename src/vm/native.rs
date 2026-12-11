@@ -72,7 +72,7 @@ impl GlobalBuiltin {
             Self::Function => crate::vm::convert::function_constructor(heap, args),
             Self::Symbol => crate::builtins::symbol_constructor(heap, args),
             Self::Date => crate::builtins::date_as_function(heap, args),
-            Self::RegExp => crate::builtins::regexp_construct_value(heap, args, None),
+            Self::RegExp => crate::vm::exotic::regexp::regexp_construct_value(heap, args, None),
             Self::Promise => Err(RuntimeError::TypeError(
                 "Constructor Promise requires 'new'".to_string(),
             )),
@@ -85,12 +85,12 @@ impl GlobalBuiltin {
             Self::WeakMap | Self::WeakSet => Err(RuntimeError::TypeError(
                 "Constructor requires 'new'".to_string(),
             )),
-            Self::ParseInt => crate::builtins::global_parse_int(args),
-            Self::ParseFloat => crate::builtins::global_parse_float(args),
+            Self::ParseInt => crate::vm::algorithms::global::global_parse_int(args),
+            Self::ParseFloat => crate::vm::algorithms::global::global_parse_float(args),
             Self::EncodeURI => crate::vm::convert::global_encode_uri(args, true),
             Self::EncodeURIComponent => crate::vm::convert::global_encode_uri(args, false),
-            Self::DecodeURI => crate::builtins::global_decode_uri(heap, args, true),
-            Self::DecodeURIComponent => crate::builtins::global_decode_uri(heap, args, false),
+            Self::DecodeURI => crate::vm::algorithms::global::global_decode_uri(heap, args, true),
+            Self::DecodeURIComponent => crate::vm::algorithms::global::global_decode_uri(heap, args, false),
             Self::IsNaN => Ok(Value::Bool(
                 args.first().map(|v| v.to_number().is_nan()).unwrap_or(true),
             )),

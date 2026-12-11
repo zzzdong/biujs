@@ -29,7 +29,9 @@ use crate::vm::value::Value;
 use crate::vm::native::{GlobalBuiltin, NativeConstruct, NativeEntry};
 
 pub use crate::vm::ObjectKind;
+pub use crate::vm::algorithms::{CLASS_CTOR_FLAG, MAX_MATERIALIZED_LEN};
 pub use crate::vm::convert::{global_encode_uri};
+pub use crate::vm::algorithms::global::{global_decode_uri, global_parse_float, global_parse_int};
 pub use crate::vm::convert::{is_unknown_builtin, number_to_string, number_to_string_radix};
 pub use crate::vm::convert::{
     wrapper_prototype, to_object, to_integer_or_infinity, to_uint16, to_uint32_number, next_char_boundary, require_object_coercible, to_string_throwing, to_number_throwing, string_receiver, require_string, to_integer_or_infinity_throwing, to_length_throwing, method_descriptor, require_number, is_native_function, native_function_name,
@@ -37,7 +39,7 @@ pub use crate::vm::convert::{
 
 
 pub use array::{
-    ARRAY_SPECIES_NATIVE, MAX_MATERIALIZED_LEN, array_constructor, validate_array_length,
+    ARRAY_SPECIES_NATIVE, array_constructor, validate_array_length,
 };
 pub use date::{date_as_function, date_construct_value};
 pub use regexp::match_all_matches;
@@ -195,127 +197,9 @@ pub fn register_wrapper_prototype(heap: &mut Heap, name: &'static str, proto: Gc
 /// `encodeURI` / `encodeURIComponent` (ES 19.2.6.?) — percent-encoding of the
 /// UTF-8 bytes, keeping the unescaped set the spec lists for each function.
 
-/// `decodeURI` / `decodeURIComponent` — the inverse. A malformed escape is a
-/// URIError per the spec; the engine has no `URIError` variant of
-/// `RuntimeError`, so the error object is built and thrown as a value.
-pub(crate) fn global_decode_uri(
-    heap: &mut Heap,
-    args: &[Value],
-    _whole_uri: bool,
-) -> Result<Value, RuntimeError> {
-    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    let bytes = s.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return uri_error(heap, "URI malformed");
-            }
-            let hi = (bytes[i + 1] as char).to_digit(16);
-            let lo = (bytes[i + 2] as char).to_digit(16);
-            match (hi, lo) {
-                (Some(h), Some(l)) => out.push((h * 16 + l) as u8),
-                _ => return uri_error(heap, "URI malformed"),
-            }
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    match String::from_utf8(out) {
-        Ok(text) => Ok(Value::string(&text)),
-        Err(_) => uri_error(heap, "URI malformed"),
-    }
-}
 
-fn uri_error(heap: &mut Heap, message: &str) -> Result<Value, RuntimeError> {
-    let err = error::error_constructor(
-        heap,
-        error::ErrorType::URIError,
-        &[Value::string(message)],
-    )?;
-    Err(RuntimeError::Thrown(err))
-}
 
-pub fn global_parse_int(args: &[Value]) -> Result<Value, RuntimeError> {
-    let Some(input) = args.first() else {
-        return Ok(Value::Number(f64::NAN));
-    };
-    let text = input.to_js_string();
-    let trimmed = text.trim_start();
-    let radix = args.get(1).map(|v| v.to_number()).unwrap_or(0.0);
-    let (sign, digits) = match trimmed.strip_prefix('-') {
-        Some(rest) => (-1.0, rest),
-        None => (1.0, trimmed.strip_prefix('+').unwrap_or(trimmed)),
-    };
-    let radix = if radix == 0.0 {
-        if digits.starts_with("0x") || digits.starts_with("0X") {
-            16
-        } else {
-            10
-        }
-    } else if (2.0..=36.0).contains(&radix) {
-        radix.trunc() as u32
-    } else {
-        return Ok(Value::Number(f64::NAN));
-    };
-    let body = if radix == 16 {
-        digits
-            .strip_prefix("0x")
-            .or_else(|| digits.strip_prefix("0X"))
-            .unwrap_or(digits)
-    } else {
-        digits
-    };
-    let end = body
-        .find(|c: char| c.to_digit(radix).is_none())
-        .unwrap_or(body.len());
-    if end == 0 {
-        return Ok(Value::Number(f64::NAN));
-    }
-    match i64::from_str_radix(&body[..end], radix) {
-        Ok(n) => Ok(Value::Number(sign * n as f64)),
-        Err(_) => {
-            // Longer than i64: fall back to a floating-point accumulation.
-            let mut acc = 0.0f64;
-            for c in body[..end].chars() {
-                acc = acc * radix as f64 + c.to_digit(radix).unwrap_or(0) as f64;
-            }
-            Ok(Value::Number(sign * acc))
-        }
-    }
-}
 
-/// `parseFloat(string)` — parses a leading decimal number.
-pub fn global_parse_float(args: &[Value]) -> Result<Value, RuntimeError> {
-    let Some(input) = args.first() else {
-        return Ok(Value::Number(f64::NAN));
-    };
-    let text = input.to_js_string();
-    let trimmed = text.trim_start();
-    // Longest prefix that still parses as a number.
-    let mut best = f64::NAN;
-    let candidate = if let Some(rest) = trimmed.strip_prefix("Infinity") {
-        let _ = rest;
-        return Ok(Value::Number(f64::INFINITY));
-    } else if trimmed.starts_with("-Infinity") {
-        return Ok(Value::Number(f64::NEG_INFINITY));
-    } else {
-        trimmed
-    };
-    for end in (1..=candidate.len()).rev() {
-        if !candidate.is_char_boundary(end) {
-            continue;
-        }
-        if let Ok(n) = candidate[..end].parse::<f64>() {
-            best = n;
-            break;
-        }
-    }
-    Ok(Value::Number(best))
-}
 pub use string::{
     split_string, string_constructor, string_from_char_code, string_from_code_point,
 };
@@ -1382,8 +1266,6 @@ pub(crate) fn set_static_method_arity_impl(
 /// The VM strips it and dispatches to `call_prototype_method`, passing the
 /// receiver as the first argument.
 /// Property used to mark a class constructor (calling it without `new` throws).
-pub const CLASS_CTOR_FLAG: &str = "__isClassCtor__";
-
 pub const PROTO_METHOD_PREFIX: &str = "__proto_method__";
 
 /// Prefixes for the `Map.prototype` / `Set.prototype` methods the VM

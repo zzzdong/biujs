@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::RuntimeError;
+use crate::vm::algorithms::MAX_MATERIALIZED_LEN;
 use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::object::ArrayObject;
 use crate::vm::property::ObjectKind;
@@ -121,7 +122,6 @@ fn register_species_accessor(array_fn: &Value, heap: &mut Heap) {
 
 /// Largest length `Array(len)` will actually materialize. Anything above this
 /// raises `RangeError` instead of trying to allocate gigabytes up front.
-pub const MAX_MATERIALIZED_LEN: usize = 1 << 20;
 
 
 

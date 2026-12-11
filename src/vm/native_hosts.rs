@@ -949,7 +949,7 @@ impl VM {
                 search.clone()
             };
             let created =
-                crate::builtins::regexp_construct_value(&mut self.heap, &[pattern], None)?;
+                crate::vm::exotic::regexp::regexp_construct_value(&mut self.heap, &[pattern], None)?;
             let protocol = self.get_member(&created, &symbol_key, module)?;
             let mut call_args = vec![this.clone()];
             call_args.extend(args.iter().skip(1).cloned());
