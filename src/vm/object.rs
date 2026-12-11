@@ -2135,7 +2135,7 @@ delegate_js_object!(FunctionObject, base, ObjectKind::Function, "Function", "fun
 /// A normal function owns `length`, `name` and `prototype` own properties, in
 /// that order (ES 9.2.3 / 9.2.4 / 10.2.5). Its `prototype` object's
 /// `[[Prototype]]` is `Object.prototype` and it links back through
-/// `constructor`. The back-reference is stored as a bare `Value::Function(id)`
+/// `constructor`. The back-reference is stored as a function object
 /// rather than as the boxed function object, so that no `Rc` cycle is created
 /// (the value compares equal to the boxed form and is boxed on demand by
 /// property access).

@@ -27,8 +27,7 @@ use crate::vm::value::Value;
 /// registered in the global registry (`Symbol.for` keys are permanent, so they
 /// are not held weakly).
 ///
-/// A bare `Value::Function(id)` counts as an object: the VM boxes such values
-/// before dispatch.
+/// Function objects are `Value::Object`, so they are already covered here.
 
 
 /// Kept as a short alias for the call sites below.

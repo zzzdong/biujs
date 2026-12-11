@@ -9,7 +9,7 @@
 > [`CORRECTION-2026-12-10.md`](CORRECTION-2026-12-10.md)。
 > 解环判据是 `grep -rn "crate::builtins" src/vm/` 归零（唯一例外：`VM::new` 的安装行），
 > 不是调用计数下降；
-> P1/P3 实际为部分完成（见该文档 §1.2）。
+> P1 已收口；P3 双表示已按纠偏文档 §6.1 删除（见本页 P3 批次）。
 
 ## 批次状态
 
@@ -18,7 +18,7 @@
 | P0 | 验收基线可信化 | 已完成（2026-12-05） | 官方 harness、suite manifest、逐 test ID 制品与比较器、R1–R7；全量 17920/10655/423，无逐 ID 回退 |
 | P1 | Realm 与全局环境 | 部分完成 | 原型 TLS 已删、Realm 入 Heap、R6/R7 与双 VM 隔离已过；`global`/`global_env`/`intrinsics` 未迁入 Realm，`Builtins` 与 Realm 双份所有权（C6 补齐） |
 | P2 | Strict frontend 与 Binding | 已完成（2026-12-06） | 逐函数 strict、块级 cell、BindingId、for 每轮 environment、声明/赋值分离；R2/R3 解除 ignore |
-| P3 | 函数身份、FunctionCode、GC | 部分完成 | 局部 pc、verifier、R1 行为、Frame 寄存器窗口、指针高位 generation、完整 RootScope 已落地；**§4.4 第 3 项未做**：`Value::Function`/`func_objs`/双表示特判仍在（C 批 §6.1 补齐） |
+| P3 | 函数身份、FunctionCode、GC | 完成 | 局部 pc、verifier、R1 行为、Frame 寄存器窗口、指针高位 generation、RootScope 已落地；§6.1 双表示已删除：`Value::Function`/`func_objs`/`materialize_function`/`function_object_id`/`as_object_value` 均为 0 |
 | P4 | 数组、RuntimeOps、NativeSpec | 进行中 | 单一元素模型、NativeSpec/元数据已完成；ToPropertyKey 未单入口、名字分派未删、exotic 与算法未下移、vm⇄builtins 环未断（C1–C7） |
 | P5 | EH/SSA、帧几何、字节码验证 | 待开始 | 逐边 phi、verifier、frame-owned continuation |
 | P6 | Host 与编译器决策 | 待开始 | 嵌入边界、console/$262 迁出、AST 直出评估 |
@@ -382,6 +382,17 @@ golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟 84.0s
 （制品 target/qa/p3-r2.jsonl），2 条 failed→passed、0 回退 / 逐 test ID 无回退 /
 未完成项：删除 func_objs / materialize_function / function_object_id /
 as_object_value 与相关特判；基线快照待 P3 完成后统一刷新。
+
+P3（第二批，2026-12-11，P3 完成）：删除 func_objs memo 与
+materialize_function，内部按函数 id 的调用改为 make_capturing_function_object；
+as_object_value 退化为身份读取后删除全部调用点；function_object_id 改为直接
+读 FunctionObject.func_id；编译器 IR 的 Value::Function 更名 FuncRef，
+运行期 `Value::Function`/func_objs/materialize_function/function_object_id/
+as_object_value 全仓归零；新增 6 条 R1/身份/new.target 探针。
+判据：grep Value::Function / func_objs src/ = 0；crate::builtins in vm = 1 /
+三级 lib 275、features 683（1 ignored）、guards 9、golden 1，全绿 / 全量
+17938-10655-405（97.79%），护栏 0/0/3，墙钟 85.4s；基线快照与文档数字
+已刷新（2 条 failed→passed，0 回退）/ 逐 test ID 无回退 / 未完成项：无。
 
 ## 每批验收
 

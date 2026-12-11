@@ -221,7 +221,7 @@ pub trait InstBuilder {
         let result = self.alloc();
 
         self.emit(Instruction::Call {
-            func: Value::Function(func),
+            func: Value::FuncRef(func),
             args,
             result,
         });

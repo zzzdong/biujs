@@ -1425,11 +1425,11 @@ impl VM {
                 "invoke_native: callee is not a native".to_string(),
             ));
         };
-        // 与 `call_native_by_name` 同样的装箱：裸 `Value::Function(id)` 要先成为
+        // 与 `call_native_by_name` 同样按对象形态传参：
         // 函数对象，`Object.keys(fn)` / `Object.getOwnPropertyDescriptor(fn, …)`
         // 才看得到它（`ToObject` 对裸函数引用是原样透传的）。
-        let boxed_args: Vec<Value> = args.iter().map(|a| self.as_object_value(a)).collect();
-        let this = self.as_object_value(&this);
+        let boxed_args: Vec<Value> = args.iter().map(|a| a.clone()).collect();
+        let this = this.clone();
         entry.call(self, &this, &boxed_args, module)
     }
 }

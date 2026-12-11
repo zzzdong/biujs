@@ -934,7 +934,7 @@ impl Codegen {
         match value {
             Value::Primitive(v) => Operand::new_primitive(v),
             Value::Constant(id) => Operand::new_immd(id.as_usize() as isize),
-            Value::Function(id) => Operand::new_symbol(id.as_usize() as u32),
+            Value::FuncRef(id) => Operand::new_symbol(id.as_usize() as u32),
             Value::Block(id) => Operand::new_immd(id.as_usize() as isize),
             // Memory-resident: every variable lives in a fixed stack slot, so a
             // value can never be lost by register reuse. Registers are only

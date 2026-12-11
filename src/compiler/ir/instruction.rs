@@ -71,7 +71,7 @@ pub enum Value {
     /// A constant
     Constant(ConstantId),
     /// A function
-    Function(FunctionId),
+    FuncRef(FunctionId),
     /// A block
     Block(BlockId),
 }
@@ -125,7 +125,7 @@ impl Value {
     pub fn to_operand(self) -> Operand {
         match self {
             Value::Constant(id) => Operand::new_immd(id.as_isize()),
-            Value::Function(id) => Operand::new_immd(id.as_isize()),
+            Value::FuncRef(id) => Operand::new_immd(id.as_isize()),
             Value::Primitive(prim) => Operand::new_primitive(prim),
             _ => panic!("Value::to_operand() called on non-value({self:?})"),
         }
@@ -140,7 +140,7 @@ impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Value::Variable(id) => write!(f, "v{}", id.as_usize()),
-            Value::Function(id) => write!(f, "function{}", id.as_usize()),
+            Value::FuncRef(id) => write!(f, "function{}", id.as_usize()),
             Value::Block(id) => write!(f, "block{}", id.as_usize()),
             Value::Primitive(prim) => write!(f, "{prim}"),
             Value::Constant(id) => write!(f, "const{}", id.as_usize()),
@@ -168,7 +168,7 @@ impl From<Variable> for Value {
 
 impl From<FunctionId> for Value {
     fn from(id: FunctionId) -> Self {
-        Value::Function(id)
+        Value::FuncRef(id)
     }
 }
 

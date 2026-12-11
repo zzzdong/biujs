@@ -810,7 +810,7 @@ impl<'a> JSASTLower<'a> {
     /// `Function.prototype.toString` 要返回 `get f() {}` / `f() {}` 这样的
     /// 完整语法，而 Function 表达式自身的 span 只覆盖参数与函数体。
     fn set_function_source(&mut self, value: &Value, span: oxc_span::Span) {
-        let Value::Function(id) = value else {
+        let Value::FuncRef(id) = value else {
             return;
         };
         let raw = self.source_slice(span.start, span.end);
@@ -1254,7 +1254,7 @@ impl<'a> JSASTLower<'a> {
         self.hoist_lexical_bindings(&program.body, true);
 
         // Now assign hoisted functions (we have a current block).
-        // A declaration keeps the memoized `Value::Function` identity: both the
+        // A declaration keeps the memoized `Value::FuncRef` identity: both the
         // register and the global binding carry the same bare reference, which
         // the VM resolves to one stable FunctionObject. Function *expressions*
         // still go through `MakeFuncObj` and get a fresh object per evaluation
@@ -1605,7 +1605,7 @@ impl<'a> JSASTLower<'a> {
                 .builder
                 .seal_block(func_lower.builder.current_block());
             self.builder.module_mut().define_function(func_id, func);
-            Value::Function(func_id)
+            Value::FuncRef(func_id)
         });
 
         // 5. Wrap the constructor in a FunctionObject and run MakeConstructor.
@@ -1836,7 +1836,7 @@ impl<'a> JSASTLower<'a> {
     /// time instead of re-deriving it from the receiver.
     fn attach_super_proto(&mut self, func_val: Value, super_proto: Value) -> Value {
         let boxed = match func_val {
-            Value::Function(_) => self.builder.make_func_obj(func_val),
+            Value::FuncRef(_) => self.builder.make_func_obj(func_val),
             other => other,
         };
         let desc = self.data_descriptor(super_proto, true, false, true);
@@ -4886,7 +4886,7 @@ impl<'a> JSASTLower<'a> {
             self.builder.switch_to_block(block);
         }
 
-        Value::Function(func_id)
+        Value::FuncRef(func_id)
     }
 
     // ──────────────────────── Helpers ────────────────────────

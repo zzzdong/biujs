@@ -54,14 +54,6 @@ pub enum Value {
 }
 
 /// Bytecode function id behind a boxed `FunctionObject`, if it is one.
-pub(crate) fn function_object_id(obj: &Gc<Object>) -> Option<u32> {
-    if let Object::Function(f) = &*obj.borrow() {
-        Some(f.func_id)
-    } else {
-        None
-    }
-}
-
 // Manual PartialEq — `Object` compares by slot identity
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {

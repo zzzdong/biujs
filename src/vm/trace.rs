@@ -133,7 +133,6 @@ impl Trace for VM {
         self.generator_send.trace(out);
         self.generator_yielded.trace(out);
         self.delegate_stack.trace(out);
-        self.func_objs.trace(out);
         self.bound_functions.trace(out);
         self.revocable_proxies.trace(out);
         // 宿主侧入根的 `Value`：原生内建握在 Rust 局部变量里、跨一次"回调进 JS"

@@ -326,15 +326,6 @@ impl VM {
         hint: &str,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        // 裸 `Value::Function(id)` 在 JS 里是对象：先装箱，否则 `"" + fn`
-        // 会绕过 Function.prototype.toString，直接得到内建占位串。
-        let boxed;
-        let val = if false {
-            boxed = self.as_object_value(val);
-            &boxed
-        } else {
-            val
-        };
         if !val.is_object() {
             return Ok(val.clone());
         }
@@ -610,8 +601,7 @@ impl VM {
     /// 1. runs native built-ins directly (no bytecode frame), and
     /// 2. for bytecode functions pushes a fresh frame, drives a nested execution
     ///    loop until the callee returns, then restores the caller's context.
-    /// The bytecode function behind a callee, in either spelling
-    /// (`Value::Function(id)` or the boxed `FunctionObject`).
+    /// The bytecode function id behind a callable `FunctionObject`.
     ///
     /// Call paths that build the callee frame themselves need this to ask
     /// "is this a generator?" the same way `invoke` does.
@@ -692,8 +682,7 @@ impl VM {
             self.set_value(target, result)?;
             return Ok(Control::Done);
         }
-        // 3. 字节码函数。两种拼写（`Value::Function` / 装箱后的 `FunctionObject`）
-        //    的差别只有 `this` 怎么定 —— 装箱的那份可能捕获了 `this`。
+        // 3. 字节码函数：装箱对象可能捕获了 `this`。
         match callee {
             Value::Object(obj_ref) => {
                 // 类构造器不能被直接调用。
@@ -2094,7 +2083,7 @@ impl VM {
                 // An `async` function answers a promise. Route it through
                 // `invoke`, which drives the body and wraps its outcome, instead
                 // of entering the frame directly.
-                let callee = self.materialize_function(func_id as u32);
+                let callee = self.make_capturing_function_object(func_id as u32, Vec::new());
                 if self.async_of(&callee, module).is_some()
                     || self.generator_of(&callee, module).is_some()
                 {
@@ -2114,7 +2103,7 @@ impl VM {
                 match module.entry_pc(func_id as u32) {
                     Some(location) => {
                         self.state.enter_frame()?;
-                        let callee_func = self.materialize_function(func_id as u32);
+                        let callee_func = self.make_capturing_function_object(func_id as u32, Vec::new());
                         let closure_depth = self.state.closure_var_stack.len();
                         let seh_depth = self.state.seh_stack.len();
                         // 调用点自己把**调用方**的 pc 推进一步（以前由 `Ret` 的 jump(return_pc) 做）。
@@ -2667,7 +2656,7 @@ impl VM {
             Instr::In { dst, lhs, rhs } => {
                 let key = self.resolve_property_key(lhs, module)?;
                 let obj = self.get_value(rhs)?;
-                let obj = self.as_object_value(&obj);
+                let obj = obj.clone();
                 let result = match obj {
                     // `[[HasProperty]]` 的链式实现：链上每一跳都会检查 Proxy，
                     // 让 `has` trap 能接管（ES 10.5.7）。
@@ -2698,11 +2687,9 @@ impl VM {
         ctor_value: &Value,
         module: &Module,
     ) -> Result<bool, RuntimeError> {
-        // 两侧都可能是裸函数引用（`Value::Function(id)`）：物化之后才有
-        // `[[Prototype]]` 可走。以前只物化了 RHS，于是
-        // `function MyFunct(){}; MyFunct instanceof Function` 得到 false。
-        let obj = self.as_object_value(obj_value);
-        let ctor = self.as_object_value(ctor_value);
+        // 两侧都按对象比较 `[[Prototype]]`（函数现在都是 FunctionObject）。
+        let obj = obj_value.clone();
+        let ctor = ctor_value.clone();
 
         // 12.9.4 step 4：可调用的 `@@hasInstance` 取代整条判断。
         if ctor.is_object() {
@@ -2733,8 +2720,8 @@ impl VM {
         ctor_value: &Value,
         module: &Module,
     ) -> Result<bool, RuntimeError> {
-        let obj = self.as_object_value(obj_value);
-        let ctor = self.as_object_value(ctor_value);
+        let obj = obj_value.clone();
+        let ctor = ctor_value.clone();
 
         // 12.10.4 step 4：不可调用的对象是 TypeError，不回落到原型链。
         if !matches!(&ctor, Value::Object(_)) || !ctor.is_callable() {
@@ -3119,17 +3106,7 @@ impl VM {
               | Instr::PropGet { dst: a0, object: a1, property: a2 } => {
                 let obj = self.get_value(a1)?;
                 let key = self.resolve_property_key(a2, module)?;
-                // Boxing a bare function reference has to be written back so that
-                // later uses of the same slot observe the same prototype object.
-                let obj = self.as_object_value(&obj);
-                // Only writable locations can cache the boxed function object;
-                // an inline `Value::Function` operand (e.g. `(function(){}).x`)
-                // is not addressable.
-                if is_addressable(a1) {
-                    if false {
-                        self.set_value(a1, obj.clone())?;
-                    }
-                }
+                let obj = obj.clone();
                 let value = self.get_member(&obj, &key, module)?;
                 self.set_value(a0, value)?;
             }
@@ -3142,7 +3119,7 @@ impl VM {
                 let obj = self.get_value(a0)?;
                 let key = self.resolve_property_key(a1, module)?;
                 let val = self.get_value(a2)?;
-                let obj = self.as_object_value(&obj);
+                let obj = obj.clone();
                 if let Value::Object(obj_ref) = &obj {
                     obj_ref
                         .borrow_mut()
@@ -3162,7 +3139,7 @@ impl VM {
                 let obj = self.get_value(a0)?;
                 let key = self.resolve_property_key(a1, module)?;
                 let val = self.get_value(a2)?;
-                let obj = self.as_object_value(&obj);
+                let obj = obj.clone();
                 self.set_member(&obj, key, val, module)?;
                 // Persist the boxed function object back into its slot.
                 if is_addressable(a0) {
@@ -3173,7 +3150,7 @@ impl VM {
               | Instr::PropDelete { dst: a0, object: a1, property: a2 } => {
                 let obj = self.get_value(a1)?;
                 let key = self.resolve_property_key(a2, module)?;
-                let obj = self.as_object_value(&obj);
+                let obj = obj.clone();
                 let removed = self.delete_member(&obj, &key, module)?;
                 // ES 12.5.4.1：`[[Delete]]` 答 false 时，**严格模式**抛 TypeError，
                 // sloppy 模式只是求值为 false。以前两种模式都静默返回 false，
@@ -3325,7 +3302,7 @@ impl VM {
                 let mut obj_val = self.get_value(callee)?;
                 // A bare function reference must be boxed before looking up the
                 // method, otherwise `F.method()` silently resolves to undefined.
-                obj_val = self.as_object_value(&obj_val);
+                obj_val = obj_val.clone();
                 if is_addressable(callee)
                     && false
                 {
@@ -3370,12 +3347,10 @@ impl VM {
                     let index = self.state.rsp - i - 1;
                     raw_args.push(self.state.raw_stack_value(index));
                 }
-                // Box bare function references: the builtin layer matches on
-                // `Value::Object`, so `Object.keys(fn)` & friends would
-                // otherwise be handed a `Value::Function(id)` it cannot read.
+                // 函数都是 `Value::Object`，内建层可直接读取。
                 let args: Vec<Value> = raw_args
                     .iter()
-                    .map(|a| self.as_object_value(a))
+                    .map(|a| a.clone())
                     .collect();
 
                 if let Some(key) = symbol_key {
@@ -3454,7 +3429,7 @@ impl VM {
                 // * 拿到**用户函数** ⇒ 跳过内建分派，直接调用。
                 // * 没有（原语接收者、真的缺方法）⇒ 保持原来的按名分派，
                 //   内建原型方法只有这条路能到。
-                let receiver = self.as_object_value(&obj_val);
+                let receiver = obj_val.clone();
                 // 属性查找要像 `[[Get]]` 一样先 `ToObject`；`this` 仍保留原语值，
                 // 否则严格模式下 `this` 会被换成包装对象。
                 let lookup_receiver = match &receiver {
@@ -3736,7 +3711,7 @@ impl VM {
             // ===== Function/Closure =====
             Instr::CreateClosure { dst, func } => {
                 let func_id = immd(&func, "CreateClosure func")?;
-                let func_obj = self.materialize_function(func_id as u32);
+                let func_obj = self.make_capturing_function_object(func_id as u32, Vec::new());
                 self.set_value(dst, func_obj)?;
             }
             Instr::New { callee, argc } => {
@@ -3752,9 +3727,7 @@ impl VM {
                 // 现在切换只在真正开帧之前做（见下方 `enter_frame`），`New` 走原生 /
                 // 代理分支时**完全不切** —— 那些路径不开帧，切换出来的基址不属于任何帧。
 
-                // `new.target` inside the constructor is this constructor. A bare
-                // `Value::Function` is boxed first so the identity is the same
-                // object the callee would see through `F`.
+                // `new.target` inside the constructor is this constructor object.
                 let new_target_value = match &constructor_val {
                             other => other.clone(),
                 };
@@ -3944,7 +3917,6 @@ impl VM {
                 // 自引用等走裸引用的路径解析到**同一个**对象（class/method
                 // 的 `C.prototype.constructor === C` 依赖这一点）。
                 let obj_val = self.make_capturing_function_object(func_id, captured_vars);
-                self.func_objs.insert(func_id, obj_val.clone());
                 self.set_value(dst, obj_val)?;
             }
             Instr::MakeArrowFuncObj { dst, func, captured_this } => {

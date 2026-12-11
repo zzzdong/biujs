@@ -251,7 +251,7 @@ pub struct VM {
     test_hosts: bool,
     /// 本次运行所用模块的**每函数描述**（`FunctionCode` 的副本）。
     ///
-    /// 存在的理由：`materialize_function` / `make_capturing_function_object` 需要
+    /// 存在的理由：`make_capturing_function_object` / 函数源码查询需要
     /// "这个函数叫什么、几个形参"，而它们的调用点会经 `get_member` / `set_member` /
     /// `delete_member` 级联出去 —— 把 `module: &Module` 穿进那条链是一次几十处的扇出。
     /// 所以先留一份**运行期快照**：它的类型与 `Module::functions` 完全一致，
@@ -263,12 +263,6 @@ pub struct VM {
     current_code: Option<Vec<FunctionCode>>,
     /// Memoized `FunctionObject` per bytecode function id.
     ///
-    /// `Value::Function(id)` is a bare function *reference*; whenever it is used
-    /// as a value (property access, `new`, `instanceof`, …) it must be boxed into
-    /// a real object. Boxing must be idempotent: a function's `prototype` object
-    /// is created once and shared, otherwise `F.prototype.x = 1` would be lost the
-    /// next time `F` is materialized.
-    func_objs: HashMap<u32, Value>,
     /// 每个 bytecode 函数的源码（`Function.prototype.toString` 用）。
     /// 单独放 VM 上而不是 FunctionObject 里：Object 有 256 B 硬预算。
     function_sources: HashMap<u32, Rc<str>>,
@@ -481,7 +475,7 @@ pub(crate) enum CallArgs<'a> {
     OnStack(usize),
     /// 同样留在栈上（`argc` 个），但调用方**已经备好一份收集好的副本**给重入分支用。
     ///
-    /// `CallMethod` 需要这个：它把每个参数 `as_object_value` 装箱了（内建层按
+    /// `CallMethod` 需要这个：它把每个参数按对象形态交给内建层（内建层按
     /// `Value::Object` 匹配），而装箱不能发生在"帧原地读"的那条路上。
     OnStackWithCopy { argc: usize, args: &'a [Value] },
     /// 已经收集成切片（`invoke` / 原生回调 / 代理陷阱转发）。`invoke` 侧改道到这里
@@ -542,7 +536,6 @@ impl VM {
             delegate_stack: Vec::new(),
             test_hosts: false,
             current_code: None,
-            func_objs: HashMap::new(),
             function_sources: HashMap::new(),
             step_limit: Some(DEFAULT_STEP_LIMIT),
             steps: 0,
@@ -592,7 +585,6 @@ impl VM {
     pub fn run(&mut self, module: &Module) -> Result<Value, RuntimeError> {
         // 换 realm：整个 `State` 换成新的（堆不换，它归 VM）。
         self.state = State::new(&mut self.heap);
-        self.func_objs.clear();
         self.function_sources.clear();
         self.current_code = Some(module.functions.clone());
         self.bound_functions.clear();
@@ -716,10 +708,6 @@ impl VM {
         );
     }
 
-    /// Box a bare `Value::Function(id)` into a stable `FunctionObject`.
-    ///
-    /// The mapping is memoized for the lifetime of a `run` so that `F.prototype`
-    /// and any properties hung off the function object remain observable.
     /// Drain the cells pushed by `ClosureVar` for the function object being
     /// created, in the order the lowering emitted them.
     ///
@@ -733,8 +721,8 @@ impl VM {
     /// A fresh (never memoized) function object carrying `captured_vars`.
     ///
     /// Only used when a `function` expression actually captures something: the
-    /// memoized object (`materialize_function`) is keyed by `func_id` and stands
-    /// for "the" object of a declaration, which cannot carry per-evaluation
+    /// 声明的规范对象由入口的 `MakeFuncObj` 建立，这里的对象只服务于
+    /// 单次求值，不能承载跨求值的
     /// captures.
     /// 当前帧正在执行的函数 id（局部 pc 的坐标）。
     fn current_func_id(&self) -> u32 {
@@ -787,39 +775,7 @@ impl VM {
         obj
     }
 
-    fn materialize_function(&mut self, id: u32) -> Value {
-        if let Some(v) = self.func_objs.get(&id) {
-            return v.clone();
-        }
-        let (name, arity, source, is_method, is_generator) = self
-            .code(id)
-            .map(|block| {
-                (
-                    block.name.clone(),
-                    block.arity,
-                    block.source.clone(),
-                    block.flags.method,
-                    block.flags.generator,
-                )
-            })
-            .unwrap_or_default();
-        if !source.is_empty() {
-            self.function_sources.insert(id, Rc::from(source));
-        }
-        // `fn.length` / `fn.name` / `fn.prototype` are installed by the
-        // constructor (non-writable, non-enumerable, configurable).
-        let obj = crate::vm::object::new_function_object(&mut self.heap, id, &name, arity, is_method, is_generator);
-        // Attach Function.prototype so `f.call`, `f.bind`, … resolve.
-        if let Value::Object(ref obj_ref) = obj {
-            obj_ref
-                .borrow_mut()
-                .set_prototype(Some(self.builtin_proto("Function")));
-        }
-        self.func_objs.insert(id, obj.clone());
-        obj
-    }
-
-    /// ES `SetFunctionName(fn, name)` — redefine the `name` own property
+/// ES `SetFunctionName(fn, name)` — redefine the `name` own property
     /// `{ writable: false, enumerable: false, configurable: true }`.
     ///
     /// Only functions and classes have a `name` to set, and the lowering emits
@@ -827,7 +783,7 @@ impl VM {
     /// else is left untouched. Redefinition is legal because the spec makes
     /// `name` configurable — that is what lets `SetFunctionName` work at all.
     fn set_function_name(&mut self, func: &Value, name: &str) {
-        let obj_val = self.as_object_value(func);
+        let obj_val = func.clone();
         if let Value::Object(obj_ref) = obj_val {
             let key = PropertyKey::well_known("name").expect("well-known name");
             // ES 19.2.4.2 step 5–6: an own `name` that the object already
@@ -871,13 +827,7 @@ impl VM {
 
     /// Coerce a value that is about to be used as an object into a `Value::Object`
     /// where possible (currently: bare function references).
-    fn as_object_value(&mut self, val: &Value) -> Value {
-        match val {
-            other => other.clone(),
-        }
-    }
-
-    /// Snapshot of an array-like receiver's elements (arrays and strings).
+/// Snapshot of an array-like receiver's elements (arrays and strings).
     fn array_like_elements(&self, val: &Value) -> Option<Vec<Value>> {
         match val {
             Value::Object(obj_ref) => {
@@ -2962,18 +2912,9 @@ pub(crate) fn promise_static_any(
     vm.promise_aggregate(AggregateKind::Any, this, args, module)
 }
 
-    /// 把可调用的参数装箱成回调（裸 `Value::Function(id)` 的 `is_callable()`
-    /// 为假，reaction runner 只认装箱形式）。
+    /// 只保留可调用的回调（函数现在都是对象）。
     fn box_callable(&mut self, value: Option<&Value>) -> Option<Value> {
-        value
-            .filter(|v| v.is_callable())
-            .map(|v| {
-                if false {
-                    self.as_object_value(v)
-                } else {
-                    v.clone()
-                }
-            })
+        value.filter(|v| v.is_callable()).cloned()
     }
 
     /// `Promise.prototype.then`（ES 27.2.5.4）。归属由函数身份决定，接收者
@@ -4983,7 +4924,7 @@ pub(crate) fn promise_static_any(
                     }
                 }
             };
-            let gfunc = self.materialize_function(func_id);
+            let gfunc = self.make_capturing_function_object(func_id, Vec::new());
             self.push_generator_frame(
                 func_id,
                 &gfunc,
@@ -5024,7 +4965,7 @@ pub(crate) fn promise_static_any(
             // instruction itself does not run again, so the destination is read
             // from the bytecode and written here, with the restored `rbp`.
             let gen_func_id = match &frame.function_val {
-                    Value::Object(obj) => crate::vm::value::function_object_id(obj),
+                    Value::Object(obj) => obj.borrow().as_function().map(|f| f.func_id),
                 _ => None,
             };
             let inst = gen_func_id
@@ -5252,7 +5193,7 @@ pub(crate) fn promise_static_any(
     /// The bytecode function this frame belongs to, when it is known.
     ///
     /// The current frame's function object (`FunctionObject`, or a bare
-    /// `Value::Function` reference before materialization).
+    /// 函数对象句柄（用于恢复挂起点）。
     /// 当前帧的函数对象。
     ///
     /// **判定的唯一来源**。以前是 `State::function_val` 外加一条平行的
@@ -5553,7 +5494,7 @@ pub(crate) fn promise_static_any(
         let seh_depth = self.state.seh_stack.len();
         self.state.seh_stack.extend(frame.seh.iter().cloned());
                         let func_id = match &callee_func {
-            Value::Object(obj) => crate::vm::value::function_object_id(obj),
+            Value::Object(obj) => obj.borrow().as_function().map(|f| f.func_id),
             _ => None,
         };
         let sentinel_pc = func_id
@@ -6597,10 +6538,10 @@ pub(crate) fn promise_static_any(
         // layer. There is no `prototype` to resolve: a proxy inherits from its
         // target (ES 28.2.2).
         if matches!(construct, NativeConstruct::Proxy) {
-            // A bare `Value::Function` reference is a *function*, which is an
+            // 函数对象也是对象：
             // object — but `is_object` cannot see that, so it is boxed first.
-            let target = self.as_object_value(&args.first().cloned().unwrap_or(Value::Undefined));
-            let handler = self.as_object_value(&args.get(1).cloned().unwrap_or(Value::Undefined));
+            let target = args.first().cloned().unwrap_or(Value::Undefined);
+            let handler = args.get(1).cloned().unwrap_or(Value::Undefined);
             return Self::proxy_construct(&mut self.heap, target, handler);
         }
 

@@ -206,7 +206,7 @@ impl VM {
                 self.heap.alloc(crate::vm::gc::Object::Array(crate::vm::object::ArrayObject::from_vec(keys))),
             ));
         }
-        let mut current = Some(self.as_object_value(source));
+        let mut current = Some(source.clone());
         while let Some(Value::Object(obj_ref)) = current {
             let (own, next) = {
                 let borrowed = obj_ref.borrow();
@@ -967,7 +967,7 @@ impl VM {
             Err(_) => return Ok(None),
         };
         let replacer = match args.get(1) {
-            // A bare `Value::Function(id)` is callable too; `is_callable()` only
+            // 函数对象也是可调用的；`is_callable()` only
             // answers for the boxed form, and this interception runs before the
             // boxing that `call_native_by_name` does.
             Some(v) if v.is_callable() => v.clone(),
@@ -1629,8 +1629,8 @@ impl VM {
         &mut self,
         args: &[Value],
     ) -> Result<Value, RuntimeError> {
-        let target = self.as_object_value(&args.first().cloned().unwrap_or(Value::Undefined));
-        let handler = self.as_object_value(&args.get(1).cloned().unwrap_or(Value::Undefined));
+        let target = args.first().cloned().unwrap_or(Value::Undefined);
+        let handler = args.get(1).cloned().unwrap_or(Value::Undefined);
         let proxy = Self::proxy_construct(&mut self.heap, target, handler)?;
         let revoke = self.make_revoke(proxy.clone());
         let mut result = crate::vm::object::OrdinaryObject::new();
@@ -2439,7 +2439,7 @@ impl VM {
             &PropertyKey::well_known("constructor").expect("well-known name"),
             module,
         )?;
-        // 构造器在本引擎里是 `Value::Function`，不是 `Value::Object` —— 以前的
+        // 构造器在本引擎里是函数对象 —— 以前的
         // `ctor.is_object()` 把所有真构造器都当"没有 @@species"，于是
         // `map` / `filter` / `slice` 的 species 一整族用例全失败。
         let species = if ctor.is_undefined() || matches!(ctor, Value::Null) {

@@ -247,3 +247,18 @@ fn c1_property_keys_use_to_primitive() {
         true
     );
 }
+
+/// P3 — 删除函数双表示后，身份/new.target/构造器回指仍保持规范语义。
+#[test]
+fn p3_function_identity_probes() {
+    for (source, expected) in [
+        ("function make(){ return function(){} } make() === make()", false),
+        ("function outer(){ function inner(){} return inner } outer() === outer()", false),
+        ("function mkC(){ return class {} } mkC() === mkC()", false),
+        ("var f = function g(){ return g }; f() === f", true),
+        ("function C(){} C.prototype.constructor === C", true),
+        ("function K(){ this.v = new.target } new K().v === K", true),
+    ] {
+        assert_eq!(eval_bool(source), expected, "probe failed: {source}");
+    }
+}
