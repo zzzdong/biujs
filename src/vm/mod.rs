@@ -324,6 +324,11 @@ impl VM {
         &mut self.heap
     }
 
+    /// builtins 安装的唯一入口：VM 的构造与每次 `run` 都经这里。
+    fn install_builtins(heap: &mut Heap, globals: &mut HashMap<PropertyKey, PropertyDescriptor>) {
+        crate::builtins::install(globals, heap);
+    }
+
     /// 内建原型句柄：注册后必然存在；极端情况下退回 global object，避免
     /// 在 release 路径用 `unwrap` 把可恢复问题升级成 abort。
     fn builtin_proto(&self, name: &'static str) -> Gc<Object> {
@@ -512,7 +517,7 @@ impl VM {
         // 堆先建：`state` / `builtins` 的构造都要往里分配对象。
         let mut heap = Heap::new();
         let mut state = State::new(&mut heap);
-        crate::builtins::install(&mut state.globals.borrow_mut(), &mut heap);
+        Self::install_builtins(&mut heap, &mut state.globals.borrow_mut());
         // `globalThis.globalThis === globalThis`, as in every host.
         state
             .globals
@@ -627,7 +632,7 @@ impl VM {
         // test's teardown) must not be blamed on the program about to run.
         clear_memory_pressure();
         // Re-register builtins into the fresh state
-        crate::builtins::install(&mut self.state.globals.borrow_mut(), &mut self.heap);
+        Self::install_builtins(&mut self.heap, &mut self.state.globals.borrow_mut());
         self.state
             .globals
             .borrow_mut()
@@ -7294,9 +7299,9 @@ impl State {
 
     /// Attach the global object's `[[Prototype]]` (`Object.prototype`).
     ///
-    /// `State` is built before `Builtins` (the global object only wraps the
-    /// globals map), so the prototype has to be attached afterwards — and again
-    /// on every `run`, because a run installs a fresh `State`. Without it
+    /// `State` 先于 builtins 安装（全局对象只包住 globals map），所以原型要在
+    /// 安装之后挂上；每次 `run` 还要重挂一次，因为 run 会换一份新的 `State`。
+    /// 没有它
     /// `globalThis` has no `Object.prototype` methods at all: `hasOwnProperty`,
     /// `toString`, and `Object.getPrototypeOf(globalThis)` all failed.
     pub(crate) fn set_global_prototype(&mut self, proto: Gc<Object>) {

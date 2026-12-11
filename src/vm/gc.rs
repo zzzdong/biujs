@@ -1471,7 +1471,7 @@ mod tests {
     }
 
     /// 15. **环能被回收** —— 这是整个 P1/P2 的动机
-    /// （`Builtins::teardown` 那条 23 项手工断环清单就是为了它存在的）。
+    /// （realm 原型与构造器之间的环不应需要手工断链）。
     #[test]
     fn collect_reclaims_a_cycle() {
         let mut h = Heap::new();

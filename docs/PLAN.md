@@ -363,6 +363,15 @@ golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3，runner 墙钟 80.0s
 （制品 target/qa/c6e-r1.jsonl）/ 逐 test ID 无回退 / 未完成项：
 regexp_match/search/split/replace 四处、install 调用点合并、C7、§6.1。
 
+C6（收官）+ C7（2026-12-11）：regexp_match/search/split/replace 与
+matcher_for/expand_replacement 移入 vm::exotic::regexp；两处 install 调用
+合并为 VM::install_builtins 单点；tests/guards.rs 新增源码扫描护栏，
+src/vm 只允许 1 处 crate::builtins（启动安装）。依赖计数 6→1，解环判据达成 /
+三级 lib 275、features 682（1 ignored）、guards 9、golden 1，全绿 / 全量
+17936-10655-407，护栏 0/0/3，runner 墙钟 79.6s
+（制品 target/qa/c7-r1.jsonl）/ 逐 test ID 无回退 / 未完成项：
+§6.1 删除 Value::Function / func_objs 双表示。
+
 ## 每批验收
 
 ```powershell

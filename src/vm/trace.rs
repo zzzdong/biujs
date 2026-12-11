@@ -138,7 +138,7 @@ impl Trace for VM {
         self.revocable_proxies.trace(out);
         // 宿主侧入根的 `Value`：原生内建握在 Rust 局部变量里、跨一次"回调进 JS"
         // 仍然要用的那些。**漏了这一行，入根就等于没做** —— 收集时它们照样会被
-        // 回收（实测：GC stress 下 `Builtins.map_prototype` 被扫成占位对象）。
+        // 回收（实测：GC stress 下 realm 的 `Map.prototype` 被扫成占位对象）。
         self.scope.roots().trace(out);
         // `invoke_boundaries` / `current_code` / 三个护栏字段 / 三个计数器都不是值。
     }
@@ -227,7 +227,7 @@ mod tests {
         assert!(traced_contains(&vm, &g));
     }
 
-    /// 内建的 23 个 prototype 必须是根（`Builtins::trace`）。
+    /// 内建的 prototype 必须由 `heap.realm().trace` 登记为根。
     #[test]
     fn vm_roots_include_the_builtins_prototypes() {
         let vm = VM::new();
@@ -235,7 +235,7 @@ mod tests {
         vm.trace(&mut wl);
         assert!(
             wl.iter().any(|g| Gc::ptr_eq(g, &vm.heap.realm().prototype("Map").expect("installed prototype"))),
-            "Builtins::map_prototype 不在根集里"
+            "Map.prototype 不在根集里"
         );
         assert!(wl.iter().any(|g| Gc::ptr_eq(g, &vm.heap.realm().prototype("Object").expect("installed prototype"))));
     }
@@ -247,7 +247,7 @@ mod tests {
         let vm = VM::new();
         let mut wl = Worklist::new();
         vm.trace(&mut wl);
-        // 第一轮：Builtins 的 prototype
+        // 第一轮：realm 的 prototype
         assert!(wl.iter().any(|g| Gc::ptr_eq(g, &vm.heap.realm().prototype("Map").expect("installed prototype"))));
         // 第二轮：从 map_prototype 传播一层，必须能摸到它的方法
         let mut children = Worklist::new();

@@ -233,3 +233,32 @@ fn gc_deref_paths_do_not_abort_in_release() {
         .count();
     assert_eq!(bare, 0, "src/vm/gc.rs has {bare} bare assert(s) on the GC path");
 }
+
+#[test]
+fn vm_does_not_depend_on_builtins() {
+    // 解环判据是依赖方向，不是调用计数：src/vm 里只允许 VM 启动安装的那一处。
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("src/vm must be readable") {
+            let path = entry.expect("read_dir entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vm");
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    assert!(!files.is_empty(), "no Rust sources found under src/vm");
+    for path in files {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let src = std::fs::read_to_string(&path).expect("source must be readable");
+        let allowed = usize::from(path.ends_with("src/vm/mod.rs"));
+        let count = src.matches("crate::builtins").count();
+        assert_eq!(
+            count, allowed,
+            "{name}: vm→builtins 依赖方向被破坏（唯一允许：VM 启动安装行）"
+        );
+    }
+}

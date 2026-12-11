@@ -1092,17 +1092,17 @@ impl VM {
         let receiver = Value::string(&text);
         match symbol {
             "match" => {
-                crate::builtins::regexp_match(&mut self.heap, &receiver, std::slice::from_ref(this))
+                crate::vm::exotic::regexp::regexp_match(&mut self.heap, &receiver, std::slice::from_ref(this))
             }
             "search" => {
-                crate::builtins::regexp_search(&mut self.heap, &receiver, std::slice::from_ref(this))
+                crate::vm::exotic::regexp::regexp_search(&mut self.heap, &receiver, std::slice::from_ref(this))
             }
             "split" => {
                 let mut call_args = vec![this.clone()];
                 if let Some(limit) = args.get(1) {
                     call_args.push(limit.clone());
                 }
-                crate::builtins::regexp_split(&mut self.heap, &receiver, &call_args)
+                crate::vm::exotic::regexp::regexp_split(&mut self.heap, &receiver, &call_args)
             }
             _ => self.regexp_symbol_replace(this, &text, args.get(1), module),
         }
@@ -1120,7 +1120,7 @@ impl VM {
     ) -> Result<Value, RuntimeError> {
         let replace_value = replace_value.cloned().unwrap_or(Value::Undefined);
         if !(replace_value.is_callable() || matches!(replace_value, Value::Function(_))) {
-            return crate::builtins::regexp_replace(
+            return crate::vm::exotic::regexp::regexp_replace(
                 &mut self.heap,
                 &Value::string(text),
                 &[this.clone(), replace_value],
