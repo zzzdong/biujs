@@ -84,7 +84,7 @@ fn serialize(
     stack: &mut Vec<Value>,
 ) -> Result<Option<String>, RuntimeError> {
     match value {
-        Value::Undefined | Value::Function(_) | Value::Symbol(_) => Ok(None),
+        Value::Undefined | Value::Symbol(_) => Ok(None),
         Value::Null => Ok(Some("null".to_string())),
         Value::Bool(b) => Ok(Some(if *b { "true" } else { "false" }.to_string())),
         Value::Number(n) => Ok(Some(json_number(*n))),

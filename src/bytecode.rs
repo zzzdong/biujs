@@ -498,7 +498,7 @@ pub enum Role {
     Read,
     /// 写：值流的出口。
     Write,
-    /// 先读后写（in/out）：`New.callee` / `CallMethod.callee` 这类 —— 读出来当 `this`，
+    /// 先读后写（in/out）：`CallMethod.callee` 这类 —— 读出来当 `this`，
     /// 再把解析结果写回同一个位置。
     ReadWrite,
     /// **相对**偏移：`pc = pc + off`（`Jump` / `BrIf` / `Try`）。
@@ -953,7 +953,7 @@ define_instrs! {
         Try { catch_offset: jr, finally_offset: jr },
         DelayedJump { target: ja, seh_depth: n } @Jump,
         CreateClosure { dst: w, func: n },
-        New { callee: rw, argc: n } @Call,
+        New { callee: r, argc: n } @Call,
         MakeFuncObj { dst: w, func: n },
         Yield { dst: w, value: r } @Suspend,
         Await { dst: w, src: r } @Suspend,

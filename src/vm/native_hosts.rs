@@ -109,7 +109,7 @@ impl VM {
             return Ok(Value::Number(0.0));
         };
         let primitive = match value {
-            Value::Object(_) | Value::Function(_) => self.to_primitive(value, "number", module)?,
+            Value::Object(_) => self.to_primitive(value, "number", module)?,
             other => other.clone(),
         };
         Ok(Value::Number(crate::vm::convert::to_number_throwing(&primitive)?))
@@ -278,7 +278,7 @@ impl VM {
         module: &Module,
     ) -> Result<Value, RuntimeError> {
         // ES 20.5.3.4：非 Object / null 的 this 直接 TypeError（不是 ToObject）。
-        if !matches!(this, Value::Object(_) | Value::Function(_)) {
+        if !matches!(this, Value::Object(_)) {
             return Err(RuntimeError::TypeError(
                 "Error.prototype.toString called on non-object".to_string(),
             ));
@@ -654,7 +654,7 @@ impl VM {
             crate::vm::convert::require_string(this)?
         } else {
             let primitive = match this {
-                Value::Object(_) | Value::Function(_) => {
+                Value::Object(_) => {
                     self.to_primitive(this, "string", module)?
                 }
                 other => other.clone(),
@@ -727,7 +727,7 @@ impl VM {
             let Some(value) = args.get(index) else { break };
             // `Symbol` 是原语：不做转换，内建层的 `to_number_throwing` /
             // `to_string_throwing` 会按规范抛。
-            if !matches!(value, Value::Object(_) | Value::Function(_)) {
+            if !matches!(value, Value::Object(_)) {
                 continue;
             }
             let hint = if role == 's' { "string" } else { "number" };
@@ -802,11 +802,11 @@ impl VM {
             // 处理，走到这里说明它不是函数），其余情况才是 `ToString`。
             if method == "replace"
                 && index == 1
-                && (value.is_callable() || matches!(value, Value::Function(_)))
+                && (value.is_callable())
             {
                 continue;
             }
-            if !matches!(value, Value::Object(_) | Value::Function(_)) {
+            if !matches!(value, Value::Object(_)) {
                 continue;
             }
             let hint = if role == 's' { "string" } else { "number" };
@@ -846,16 +846,16 @@ impl VM {
         // `cstm-split-on-{string,number,boolean}-primitive` 正是断言这一点 ——
         // 以前对 `","` 也会做 `GetMethod`，把 `String.prototype[Symbol.split]`
         // 上的 getter 触发了一次。
-        if matches!(separator, Value::Object(_) | Value::Function(_)) {
+        if matches!(separator, Value::Object(_)) {
             let splitter =
                 self.get_member(&separator, &crate::vm::symbols::split_symbol_key(), module)?;
-            if splitter.is_callable() || matches!(splitter, Value::Function(_)) {
+            if splitter.is_callable() {
                 let limit = args.get(1).cloned().unwrap_or(Value::Undefined);
                 return self.invoke(&splitter, separator, &[this.clone(), limit], module);
             }
         }
         let text = match this {
-            Value::Object(_) | Value::Function(_) => {
+            Value::Object(_) => {
                 self.to_primitive(this, "string", module)?.to_js_string()
             }
             other => other.to_js_string(),
@@ -864,7 +864,7 @@ impl VM {
             None | Some(Value::Undefined) => u32::MAX,
             Some(value) => {
                 let primitive = match value {
-                    Value::Object(_) | Value::Function(_) => {
+                    Value::Object(_) => {
                         self.to_primitive(value, "number", module)?
                     }
                     other => other.clone(),
@@ -873,7 +873,7 @@ impl VM {
             }
         };
         let separator_text = match &separator {
-            Value::Object(_) | Value::Function(_) => {
+            Value::Object(_) => {
                 self.to_primitive(&separator, "string", module)?.to_js_string()
             }
             other => other.to_js_string(),
@@ -930,9 +930,9 @@ impl VM {
         // "If regexp is not Object, then […]"). A primitive goes straight to
         // `ToString` / `RegExpCreate`, so a `Symbol.match` getter planted on
         // `String.prototype` must not be consulted for `"a,b".match(",")`.
-        if matches!(search, Value::Object(_) | Value::Function(_)) {
+        if matches!(search, Value::Object(_)) {
             let protocol = self.get_member(&search, &symbol_key, module)?;
-            if protocol.is_callable() || matches!(protocol, Value::Function(_)) {
+            if protocol.is_callable() {
                 let mut call_args = vec![this.clone()];
                 call_args.extend(args.iter().skip(1).cloned());
                 return Ok(Some(self.invoke(&protocol, search, &call_args, module)?));
@@ -943,7 +943,7 @@ impl VM {
         if matches!(op, P::Match | P::Search) {
             // RegExpCreate 的 pattern 走 ToString（可跑用户 toString/valueOf），
             // 内建层的 `to_js_string()` 只会给出 "[object Object]"。
-            let pattern = if matches!(search, Value::Object(_) | Value::Function(_)) {
+            let pattern = if matches!(search, Value::Object(_)) {
                 let primitive = self.to_primitive(&search, "string", module)?;
                 Value::string(&crate::vm::convert::to_string_throwing(&primitive)?)
             } else {
@@ -970,11 +970,10 @@ impl VM {
             // A bare `Value::Function(id)` is callable too; `is_callable()` only
             // answers for the boxed form, and this interception runs before the
             // boxing that `call_native_by_name` does.
-            Some(v) if v.is_callable() || matches!(v, Value::Function(_)) => v.clone(),
+            Some(v) if v.is_callable() => v.clone(),
             _ => return Ok(None),
         };
         let replacer = match replacer {
-            Value::Function(_) => self.as_object_value(&replacer),
             other => other,
         };
         let search = args.first().cloned().unwrap_or(Value::Undefined);
@@ -1084,7 +1083,7 @@ impl VM {
         let string_arg = args.first().cloned().unwrap_or(Value::Undefined);
         // `ToString(S)` — a user `toString` runs here.
         let text = match &string_arg {
-            Value::Object(_) | Value::Function(_) => {
+            Value::Object(_) => {
                 self.to_primitive(&string_arg, "string", module)?.to_js_string()
             }
             other => other.to_js_string(),
@@ -1119,7 +1118,7 @@ impl VM {
         module: &Module,
     ) -> Result<Value, RuntimeError> {
         let replace_value = replace_value.cloned().unwrap_or(Value::Undefined);
-        if !(replace_value.is_callable() || matches!(replace_value, Value::Function(_))) {
+        if !(replace_value.is_callable()) {
             return crate::vm::exotic::regexp::regexp_replace(
                 &mut self.heap,
                 &Value::string(text),
@@ -1220,7 +1219,7 @@ impl VM {
     ) -> Result<Value, RuntimeError> {
         let value = args.first().cloned().unwrap_or(Value::Undefined);
         // ES 19.1.2.5/19.1.2.6：isSealed/isFrozen 对非对象直接返回 true。
-        if method != "getOwnPropertyDescriptors" && !matches!(value, Value::Object(_) | Value::Function(_)) {
+        if method != "getOwnPropertyDescriptors" && !matches!(value, Value::Object(_)) {
             return Ok(Value::Bool(true));
         }
         let target = crate::vm::convert::to_object(&mut self.heap, &value)?;
@@ -1676,14 +1675,14 @@ impl VM {
         let method = op.as_str();
         // `ToObject(this value)`：原语接收者先装箱（`indexOf.call('ab','b')`）。
         let receiver = match this {
-            Value::Object(_) | Value::Function(_) => this.clone(),
+            Value::Object(_) => this.clone(),
             other => crate::vm::convert::to_object(&mut self.heap, other)?,
         };
         // `Get(O, "join")` 后调用它，可跑用户代码；否则回 Object.prototype.toString。
         if op == ArrayOp::ToString {
             let join_key = PropertyKey::intern(&mut self.heap, "join");
             let join = self.get_member(&receiver, &join_key, module)?;
-            if join.is_callable() || matches!(join, Value::Function(_)) {
+            if join.is_callable() {
                 return self.invoke(&join, receiver.clone(), &[], module);
             }
             return crate::vm::convert::object_prototype_to_string(&receiver, &[]);
@@ -1728,7 +1727,7 @@ impl VM {
     ) -> Result<Value, RuntimeError> {
         crate::vm::convert::require_object_coercible(this)?;
         let target = match this {
-            Value::Object(_) | Value::Function(_) => this.clone(),
+            Value::Object(_) => this.clone(),
             other => crate::vm::convert::to_object(&mut self.heap, other)?,
         };
         self.make_array_iterator(&target, kind)
@@ -1767,7 +1766,7 @@ impl VM {
         let mut converted = Vec::with_capacity(args.len());
         for arg in args {
             let primitive = match arg {
-                Value::Object(_) | Value::Function(_) => {
+                Value::Object(_) => {
                     self.to_primitive(arg, "number", module)?
                 }
                 other => other.clone(),
@@ -1786,7 +1785,7 @@ impl VM {
         let mut converted = Vec::with_capacity(args.len());
         for arg in args {
             let primitive = match arg {
-                Value::Object(_) | Value::Function(_) => {
+                Value::Object(_) => {
                     self.to_primitive(arg, "number", module)?
                 }
                 other => other.clone(),
@@ -1815,7 +1814,7 @@ impl VM {
         let length_key = PropertyKey::well_known("length").expect("well-known name");
         let length_value = self.get_member(&raw, &length_key, module)?;
         let length_value = match &length_value {
-            Value::Object(_) | Value::Function(_) => {
+            Value::Object(_) => {
                 self.to_primitive(&length_value, "number", module)?
             }
             other => other.clone(),
@@ -2076,7 +2075,7 @@ impl VM {
                     let value = self.get_member(&source, &key, module)?;
                     keep.push(&value);
                     let primitive = match &value {
-                        Value::Object(_) | Value::Function(_) => {
+                        Value::Object(_) => {
                             self.to_primitive(&value, "number", module)?
                         }
                         other => other.clone(),
@@ -2445,7 +2444,7 @@ impl VM {
         // `map` / `filter` / `slice` 的 species 一整族用例全失败。
         let species = if ctor.is_undefined() || matches!(ctor, Value::Null) {
             default_ctor
-        } else if matches!(ctor, Value::Object(_) | Value::Function(_)) {
+        } else if matches!(ctor, Value::Object(_)) {
             let s = self.get_member(&ctor, &crate::vm::symbols::species_symbol_key(), module)?;
             if matches!(s, Value::Undefined | Value::Null) {
                 default_ctor
@@ -2561,7 +2560,7 @@ impl VM {
         if method == crate::vm::native::ArrayOp::Sort {
             if let Some(cmp) = args.first() {
                 if !cmp.is_undefined()
-                    && !(cmp.is_callable() || matches!(cmp, Value::Function(_)))
+                    && !(cmp.is_callable())
                 {
                     return Err(RuntimeError::TypeError(
                         "The comparison function must be either a function or undefined"
@@ -2611,7 +2610,7 @@ impl VM {
             // `ToObject(receiver)`: `indexOf` 与迭代族用同一个接收者口径
             // （基本类型先装箱，索引属性长在包装对象上）。
             let target = match receiver {
-                Value::Object(_) | Value::Function(_) => receiver.clone(),
+                Value::Object(_) => receiver.clone(),
                 other => crate::vm::convert::to_object(&mut self.heap, other)
                     .unwrap_or_else(|_| other.clone()),
             };
@@ -2632,7 +2631,7 @@ impl VM {
                 return Ok(None);
             }
             let target = match receiver {
-                Value::Object(_) | Value::Function(_) => receiver.clone(),
+                Value::Object(_) => receiver.clone(),
                 other => crate::vm::convert::to_object(&mut self.heap, other)?,
             };
             return self
@@ -2713,7 +2712,7 @@ impl VM {
                 return Ok(None);
             }
             let target = match receiver {
-                Value::Object(_) | Value::Function(_) => receiver.clone(),
+                Value::Object(_) => receiver.clone(),
                 other => crate::vm::convert::to_object(&mut self.heap, other)?,
             };
             // 真实长度，**不截到 1<<24**：`obj.length = 4294967296; obj.push(…)`
@@ -2741,7 +2740,7 @@ impl VM {
         // is asserted with `obj instanceof Boolean`, which is only true for the
         // wrapper.
         let callback_receiver = match receiver {
-            Value::Object(_) | Value::Function(_) => receiver.clone(),
+            Value::Object(_) => receiver.clone(),
             other => crate::vm::convert::to_object(&mut self.heap, other)
                 .unwrap_or_else(|_| other.clone()),
         };
@@ -3233,7 +3232,7 @@ impl VM {
             return Ok(default);
         };
         let primitive = match value {
-            Value::Object(_) | Value::Function(_) => self.to_primitive(value, "number", module)?,
+            Value::Object(_) => self.to_primitive(value, "number", module)?,
             other => other.clone(),
         };
         crate::vm::convert::to_integer_or_infinity_throwing(Some(&primitive))
@@ -3327,7 +3326,7 @@ impl VM {
         let get_key = PropertyKey::intern(&mut self.heap, "get");
         let set_key = PropertyKey::intern(&mut self.heap, "set");
         let obj = match this {
-            Value::Object(_) | Value::Function(_) => this.clone(),
+            Value::Object(_) => this.clone(),
             other => crate::vm::convert::to_object(&mut self.heap, other)?,
         };
 
@@ -3336,7 +3335,7 @@ impl VM {
             // 之前 —— 不可调用时连 `key.toString` 都不该跑
             // （`getter-non-callable` 断言 `toStringCount === 0`）。
             let accessor = args.get(1).cloned().unwrap_or(Value::Undefined);
-            if !accessor.is_callable() && !matches!(accessor, Value::Function(_)) {
+            if !accessor.is_callable() {
                 return Err(RuntimeError::TypeError(format!(
                     "{method}: accessor must be callable"
                 )));
@@ -3791,7 +3790,7 @@ impl VM {
                 // `toString` on an object argument (`fromIndex` of `{toString() {
                 // toStringAccessed = true; return 1 }}` must be observed).
                 let primitive = match v {
-                    Value::Object(_) | Value::Function(_) => {
+                    Value::Object(_) => {
                         self.to_primitive(v, "number", module)?
                     }
                     _ => v.clone(),
@@ -3868,7 +3867,7 @@ impl VM {
             // `SortCompare(x, y) < 0` ⇔ y 是 undefined 而 x 不是。
             return Ok(y.is_undefined() && !x.is_undefined());
         }
-        if comparefn.is_callable() || matches!(comparefn, Value::Function(_)) {
+        if comparefn.is_callable() {
             let cmp = self
                 .invoke(
                     comparefn,
@@ -3887,7 +3886,7 @@ impl VM {
     /// `ToString(value)` for the default sort comparator (runs user code).
     fn sort_to_string(&mut self, value: &Value, module: &Module) -> Result<String, RuntimeError> {
         let primitive = match value {
-            Value::Object(_) | Value::Function(_) => self.to_primitive(value, "string", module)?,
+            Value::Object(_) => self.to_primitive(value, "string", module)?,
             other => other.clone(),
         };
         crate::vm::convert::to_string_throwing(&primitive)
@@ -4121,7 +4120,7 @@ impl VM {
         item: &Value,
         module: &Module,
     ) -> Result<bool, RuntimeError> {
-        if !item.is_object() && !matches!(item, Value::Function(_)) {
+        if !item.is_object() {
             return Ok(false);
         }
         // Through `[[Get]]`, so an accessor `@@isConcatSpreadable` runs.

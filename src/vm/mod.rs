@@ -410,7 +410,7 @@ impl VM {
         // element).
         let boxed;
         let target = match val {
-            Value::Object(_) | Value::Function(_) => val,
+            Value::Object(_) => val,
             Value::Undefined | Value::Null => return false,
             other => {
                 boxed = crate::vm::convert::to_object(&mut self.heap, other).ok();
@@ -873,7 +873,6 @@ impl VM {
     /// where possible (currently: bare function references).
     fn as_object_value(&mut self, val: &Value) -> Value {
         match val {
-            Value::Function(id) => self.materialize_function(*id),
             other => other.clone(),
         }
     }
@@ -944,7 +943,7 @@ impl VM {
         // ToObject: a primitive receiver is boxed so its wrapper's prototype
         // supplies `length` and the index properties.
         let boxed = match receiver {
-            Value::Object(_) | Value::Function(_) => None,
+            Value::Object(_) => None,
             _ => Some(crate::vm::convert::to_object(&mut self.heap, receiver)?),
         };
         let target = boxed.as_ref().unwrap_or(receiver);
@@ -1006,7 +1005,7 @@ impl VM {
         module: &Module,
     ) -> Result<usize, RuntimeError> {
         let boxed = match receiver {
-            Value::Object(_) | Value::Function(_) => None,
+            Value::Object(_) => None,
             _ => Some(crate::vm::convert::to_object(&mut self.heap, receiver)?),
         };
         let target = boxed.as_ref().unwrap_or(receiver);
@@ -1036,7 +1035,7 @@ impl VM {
         module: &Module,
     ) -> Result<u64, RuntimeError> {
         let boxed = match receiver {
-            Value::Object(_) | Value::Function(_) => None,
+            Value::Object(_) => None,
             _ => Some(crate::vm::convert::to_object(&mut self.heap, receiver)?),
         };
         let target = boxed.as_ref().unwrap_or(receiver);
@@ -2377,7 +2376,7 @@ impl VM {
         let key = PropertyKey::well_known("length").expect("well-known name");
         let value = self.get_member(source, &key, module)?;
         let primitive = match &value {
-            Value::Object(_) | Value::Function(_) => self.to_primitive(&value, "number", module)?,
+            Value::Object(_) => self.to_primitive(&value, "number", module)?,
             other => other.clone(),
         };
         let len = crate::vm::convert::to_length_throwing(&primitive)?;
@@ -2407,7 +2406,7 @@ impl VM {
         // 第 2 步：`mapfn` 不是 undefined 时必须可调用（Symbol / null 都是
         // TypeError，不是"忽略"）。
         let mapping = !mapfn.is_undefined();
-        if mapping && !(mapfn.is_callable() || matches!(mapfn, Value::Function(_))) {
+        if mapping && !(mapfn.is_callable()) {
             return Err(RuntimeError::TypeError(
                 "Array.from: the map function is not callable".to_string(),
             ));
@@ -2432,7 +2431,7 @@ impl VM {
             Some(source.clone())
         } else {
             let factory = self.get_member(source, &iterator_symbol_key(), module)?;
-            if factory.is_callable() || matches!(factory, Value::Function(_)) {
+            if factory.is_callable() {
                 Some(self.make_iterator_with(source.clone(), factory, module)?)
             } else {
                 None
@@ -2895,7 +2894,7 @@ pub(crate) fn promise_static_resolve(
     // `Promise.resolve` (27.2.4.6) 与 `PromiseResolve` (27.2.4.7):
     // `this` 必须是对象；已经是本构造器的 promise 则原样返回，
     // 其余情况走 capability 的 `[[Resolve]]`。
-    if !matches!(this, Value::Object(_) | Value::Function(_)) {
+    if !matches!(this, Value::Object(_)) {
         return Err(RuntimeError::TypeError(
             "Promise.resolve called on a non-object".to_string(),
         ));
@@ -2967,9 +2966,9 @@ pub(crate) fn promise_static_any(
     /// 为假，reaction runner 只认装箱形式）。
     fn box_callable(&mut self, value: Option<&Value>) -> Option<Value> {
         value
-            .filter(|v| v.is_callable() || matches!(v, Value::Function(_)))
+            .filter(|v| v.is_callable())
             .map(|v| {
-                if matches!(v, Value::Function(_)) {
+                if false {
                     self.as_object_value(v)
                 } else {
                     v.clone()
@@ -3146,7 +3145,7 @@ pub(crate) fn promise_static_any(
         }
         // `ResolvePromise` step 8: an object (or function) with a callable
         // `then` is adopted through a job that calls `thenable.then(...)`.
-        if matches!(value, Value::Object(_) | Value::Function(_)) {
+        if matches!(value, Value::Object(_)) {
             // `Get(x, "then")` 的 abrupt completion **rejects** the promise
             // (27.2.1.3.2 第 8 步 → 第 9 步)。以前 `if let Ok(then)` 把它吞掉，
             // 于是 `resolve({ get then() { throw e } })` 兑现成那个对象。
@@ -3156,7 +3155,7 @@ pub(crate) fn promise_static_any(
                 module,
             ) {
                 Ok(then) => {
-                    if then.is_callable() || matches!(then, Value::Function(_)) {
+                    if then.is_callable() {
                         self.state.promise_jobs.push_back(PromiseJob::Thenable {
                             promise: *promise,
                             thenable: value,
@@ -3207,7 +3206,7 @@ pub(crate) fn promise_static_any(
                 "Promise constructor did not call the capability executor".to_string(),
             )
         })?;
-        let callable = |v: &Value| v.is_callable() || matches!(v, Value::Function(_));
+        let callable = |v: &Value| v.is_callable();
         if !callable(&capability.resolve) || !callable(&capability.reject) {
             return Err(RuntimeError::TypeError(
                 "Promise capability executor did not provide callable resolve/reject".to_string(),
@@ -3255,7 +3254,7 @@ pub(crate) fn promise_static_any(
                 done: false,
             },
         );
-        let callable = |v: &Value| v.is_callable() || matches!(v, Value::Function(_));
+        let callable = |v: &Value| v.is_callable();
         // `GetPromiseResolve(C)` (27.2.4.1.1 step 3): a fake constructor may
         // override `resolve`, and its abrupt completion rejects the result.
         let resolve_key = PropertyKey::intern(&mut self.heap, "resolve");
@@ -3671,7 +3670,7 @@ pub(crate) fn promise_static_any(
         let constructor = self.get_member(&receiver, &constructor_key, module)?;
         let constructor = match &constructor {
             Value::Undefined => return Ok(default),
-            Value::Object(_) | Value::Function(_) => constructor.clone(),
+            Value::Object(_) => constructor.clone(),
             other => {
                 return Err(RuntimeError::TypeError(format!(
                     "Promise then: constructor is not an object ({})",
@@ -4060,7 +4059,7 @@ pub(crate) fn promise_static_any(
                     "cannot load value from immediate operand: {operand}"
                 )))
             }
-            Operand::Symbol(sym) => Ok(Value::Function(sym)),
+            Operand::Symbol(_) => Err(RuntimeError::TypeError("bare function operand".to_string())),
         }
     }
 
@@ -4308,10 +4307,6 @@ pub(crate) fn promise_static_any(
         match obj {
             // The receiver is the object itself for an ordinary read.
             Value::Object(obj_ref) => self.object_get_chain(*obj_ref, key, obj, module),
-            Value::Function(id) => {
-                let boxed = self.materialize_function(*id);
-                self.get_member(&boxed, key, module)
-            }
             Value::String(s) => {
                 if let Some(name) = key.resolve(&self.heap) {
                     if name == "length" {
@@ -4563,10 +4558,6 @@ pub(crate) fn promise_static_any(
                     .map_err(RuntimeError::from)?;
                 Ok(())
             }
-            Value::Function(id) => {
-                let boxed = self.materialize_function(*id);
-                self.set_member(&boxed, key, value, module)
-            }
             // Assigning to a property of a primitive has no receiver to hold
             // the property, which strict mode reports as a TypeError (the
             // sloppy-mode silence is not reachable: cf. G1 in the README).
@@ -4605,10 +4596,6 @@ pub(crate) fn promise_static_any(
             Value::Object(obj_ref) => {
                 crate::vm::prototype::internal_delete(&mut self.heap, *obj_ref, key)
                     .map_err(RuntimeError::TypeError)
-            }
-            Value::Function(id) => {
-                let boxed = self.materialize_function(*id);
-                self.delete_member(&boxed, key, module)
             }
             // `delete "abc"[100]` 先 ToObject 再 [[Delete]]（结果总是 true）；
             // null/undefined 的 ToObject 按规范抛 TypeError。
@@ -4750,7 +4737,6 @@ pub(crate) fn promise_static_any(
         // `GetPrototypeFromConstructor(functionObject, "%GeneratorPrototype%")`,
         // i.e. the constructor's own `prototype` property when it is an object.
         let constructor_obj = match constructor {
-            Value::Function(id) => self.materialize_function(*id),
             other => other.clone(),
         };
         if let Value::Object(func_ref) = &constructor_obj {
@@ -4820,7 +4806,6 @@ pub(crate) fn promise_static_any(
         self.state.rbp = self.state.rsp;
         self.state.enter_frame()?;
         let callee_func = match constructor {
-            Value::Function(id) => self.materialize_function(*id),
             other => other.clone(),
         };
         // Same boundary rule as `open_frame`: the frame's environment starts
@@ -4998,9 +4983,10 @@ pub(crate) fn promise_static_any(
                     }
                 }
             };
+            let gfunc = self.materialize_function(func_id);
             self.push_generator_frame(
                 func_id,
-                &Value::Function(func_id),
+                &gfunc,
                 &this,
                 &args,
                 &captured_vars,
@@ -5038,8 +5024,7 @@ pub(crate) fn promise_static_any(
             // instruction itself does not run again, so the destination is read
             // from the bytecode and written here, with the restored `rbp`.
             let gen_func_id = match &frame.function_val {
-                Value::Function(id) => Some(*id),
-                Value::Object(obj) => crate::vm::value::function_object_id(obj),
+                    Value::Object(obj) => crate::vm::value::function_object_id(obj),
                 _ => None,
             };
             let inst = gen_func_id
@@ -5314,7 +5299,6 @@ pub(crate) fn promise_static_any(
 
     fn current_function_id(&self) -> Option<u32> {
         match &self.current_func() {
-            Value::Function(id) => Some(*id),
             Value::Object(obj_ref) => obj_ref
                 .borrow().as_function()
                 .map(|f| f.func_id),
@@ -5569,7 +5553,6 @@ pub(crate) fn promise_static_any(
         let seh_depth = self.state.seh_stack.len();
         self.state.seh_stack.extend(frame.seh.iter().cloned());
                         let func_id = match &callee_func {
-            Value::Function(id) => Some(*id),
             Value::Object(obj) => crate::vm::value::function_object_id(obj),
             _ => None,
         };
@@ -6222,7 +6205,6 @@ pub(crate) fn promise_static_any(
         }
 
         let (func_id, captured_vars) = match callee {
-            Value::Function(id) => (*id, Vec::new()),
             Value::Object(obj_ref) => {
                 let borrowed = obj_ref.borrow();
                 match borrowed.as_function()
@@ -6241,8 +6223,7 @@ pub(crate) fn promise_static_any(
         let new_target_value = match new_target_override {
             Some(overridden) => overridden.clone(),
             None => match callee {
-                Value::Function(id) => self.materialize_function(*id),
-                other => other.clone(),
+                    other => other.clone(),
             },
         };
         // 帧驱动只有一份实现（P1）：这里只负责算出"这是个构造帧"。
@@ -6316,9 +6297,6 @@ pub(crate) fn promise_static_any(
                 }
             }
             // Generators and `async` functions are callable but not new-able.
-            Value::Function(id) => {
-                !module.is_generator(*id) && !module.is_async(*id)
-            }
             _ => false,
         }
     }
@@ -6368,7 +6346,6 @@ pub(crate) fn promise_static_any(
         // constructor's `prototype` property, create the instance, and run the
         // constructor body via the [[Construct]] frame flag.
         let boxed_ctor = match constructor_val {
-            Value::Function(id) => self.materialize_function(*id),
             other => other.clone(),
         };
         if let Value::Object(obj_ref) = &boxed_ctor {
@@ -6535,9 +6512,9 @@ pub(crate) fn promise_static_any(
                     ),
                     _ => false,
                 };
-                if !is_view_or_buffer && matches!(items, Value::Object(_) | Value::Function(_)) {
+                if !is_view_or_buffer && matches!(items, Value::Object(_)) {
                     let factory = self.get_member(items, &iterator_symbol_key(), module)?;
-                    if factory.is_callable() || matches!(factory, Value::Function(_)) {
+                    if factory.is_callable() {
                         // 普通数组 + 默认 @@iterator：内建层的 array-like 分支
                         // 语义等价（空位 → NaN），省掉一份 10000 元素的临时
                         // Value 清单 —— `copyWithin/coerced-values-*-detached`
@@ -6655,7 +6632,7 @@ pub(crate) fn promise_static_any(
         let converted_args;
         let args: &[Value] = if matches!(construct, NativeConstruct::String | NativeConstruct::Number) && !args.is_empty() {
             let primitive = match &args[0] {
-                Value::Object(_) | Value::Function(_) => {
+                Value::Object(_) => {
                     let hint = if matches!(construct, NativeConstruct::String) { "string" } else { "number" };
                     self.to_primitive(&args[0], hint, module)?
                 }

@@ -329,7 +329,7 @@ impl VM {
         // 裸 `Value::Function(id)` 在 JS 里是对象：先装箱，否则 `"" + fn`
         // 会绕过 Function.prototype.toString，直接得到内建占位串。
         let boxed;
-        let val = if matches!(val, Value::Function(_)) {
+        let val = if false {
             boxed = self.as_object_value(val);
             &boxed
         } else {
@@ -547,7 +547,7 @@ impl VM {
         obj: &Value,
         module: &Module,
     ) -> Result<Vec<Value>, RuntimeError> {
-        if !matches!(obj, Value::Object(_)) && !matches!(obj, Value::Function(_)) {
+        if !matches!(obj, Value::Object(_)) {
             return Err(RuntimeError::TypeError(
                 "CreateListFromArrayLike called on non-object".to_string(),
             ));
@@ -617,7 +617,6 @@ impl VM {
     /// "is this a generator?" the same way `invoke` does.
     pub(crate) fn callable_func_id(&self, callee: &Value) -> Option<u32> {
         match callee {
-            Value::Function(id) => Some(*id),
             Value::Object(obj_ref) => obj_ref
                 .borrow().as_function()
                 .map(|func_obj| func_obj.func_id),
@@ -696,40 +695,6 @@ impl VM {
         // 3. 字节码函数。两种拼写（`Value::Function` / 装箱后的 `FunctionObject`）
         //    的差别只有 `this` 怎么定 —— 装箱的那份可能捕获了 `this`。
         match callee {
-            Value::Function(id) => {
-                if self.generator_of(callee, module).is_some() {
-                    let args = self.call_args_vec(args)?;
-                    let gobj = self.create_generator(
-                        *id, callee, this, args, Vec::new(), module,
-                    )?;
-                    self.set_value(target, gobj)?;
-                    return Ok(Control::Done);
-                }
-                if self.async_of(callee, module).is_some() {
-                    let args = self.call_args_vec(args)?;
-                    let result = self.invoke(callee, this, &args, module)?;
-                    self.set_value(target, result)?;
-                    return Ok(Control::Done);
-                }
-                // 内联开帧：参数**留在栈上**，只记个数。
-                let Some(argc) = Self::call_args_argc(args) else {
-                    return Err(RuntimeError::InternalError(
-                        "enter_call: 内联开帧要求参数仍在栈上".to_string(),
-                    ));
-                };
-                let function_val = self.materialize_function(*id);
-                self.open_frame(
-                    *id,
-                    argc,
-                    this,
-                    function_val,
-                    &[],
-                    false,
-                    Value::Undefined,
-                    module,
-                )?;
-                Ok(Control::Entered)
-            }
             Value::Object(obj_ref) => {
                 // 类构造器不能被直接调用。
                 self.check_class_ctor(&Value::Object(*obj_ref))?;
@@ -876,7 +841,6 @@ impl VM {
         }
 
         let (func_id, effective_this, captured_this_new_target, captured_vars) = match callee {
-            Value::Function(id) => (*id, this.clone(), None, Vec::new()),
             Value::Object(obj_ref) => {
                 let borrowed = obj_ref.borrow();
                 match borrowed.as_function()
@@ -1117,7 +1081,6 @@ impl VM {
                 } => (
                     this_val,
                     match callee {
-                        Value::Function(id) => self.materialize_function(*id),
                         other => other.clone(),
                     },
                     new_target_override
@@ -1212,7 +1175,7 @@ impl VM {
         value: &Value,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        if !matches!(value, Value::Object(_) | Value::Function(_)) {
+        if !matches!(value, Value::Object(_)) {
             return Err(RuntimeError::TypeError(
                 "Property description must be an object".to_string(),
             ));
@@ -1609,7 +1572,7 @@ impl VM {
         let mut value = self.get_member(holder, key, module)?;
 
         // `toJSON` first (a Date or a user object can define one).
-        if value.as_object().is_some() || matches!(value, Value::Function(_)) {
+        if value.as_object().is_some() {
             let to_json = self.get_member(&value, &PropertyKey::well_known("toJSON").expect("well-known name"), module)?;
             if to_json.is_callable() {
                 value = self.invoke(
@@ -2131,17 +2094,13 @@ impl VM {
                 // An `async` function answers a promise. Route it through
                 // `invoke`, which drives the body and wraps its outcome, instead
                 // of entering the frame directly.
-                if self
-                    .async_of(&Value::Function(func_id as u32), module)
-                    .is_some()
-                    || self
-                        .generator_of(&Value::Function(func_id as u32), module)
-                        .is_some()
+                let callee = self.materialize_function(func_id as u32);
+                if self.async_of(&callee, module).is_some()
+                    || self.generator_of(&callee, module).is_some()
                 {
                     // `invoke` 统一处理 async/generator 的返回包装，并复用一个
                     // 构造器对象（生成器实例的原型必须来自它）。
                     let args = self.collect_call_args(arg_count)?;
-                    let callee = self.materialize_function(func_id as u32);
                     let result = self.invoke(
                         &callee,
                         Value::Undefined,
@@ -3167,7 +3126,7 @@ impl VM {
                 // an inline `Value::Function` operand (e.g. `(function(){}).x`)
                 // is not addressable.
                 if is_addressable(a1) {
-                    if matches!(self.get_value(a1)?, Value::Function(_)) {
+                    if false {
                         self.set_value(a1, obj.clone())?;
                     }
                 }
@@ -3368,7 +3327,7 @@ impl VM {
                 // method, otherwise `F.method()` silently resolves to undefined.
                 obj_val = self.as_object_value(&obj_val);
                 if is_addressable(callee)
-                    && matches!(self.get_value(callee)?, Value::Function(_))
+                    && false
                 {
                     self.set_value(callee, obj_val.clone())?;
                 }
@@ -3777,7 +3736,8 @@ impl VM {
             // ===== Function/Closure =====
             Instr::CreateClosure { dst, func } => {
                 let func_id = immd(&func, "CreateClosure func")?;
-                self.set_value(dst, Value::Function(func_id as u32))?;
+                let func_obj = self.materialize_function(func_id as u32);
+                self.set_value(dst, func_obj)?;
             }
             Instr::New { callee, argc } => {
                 let constructor_val = self.get_value(callee)?;
@@ -3796,40 +3756,12 @@ impl VM {
                 // `Value::Function` is boxed first so the identity is the same
                 // object the callee would see through `F`.
                 let new_target_value = match &constructor_val {
-                    Value::Function(id) => self.materialize_function(*id),
-                    other => other.clone(),
+                            other => other.clone(),
                 };
 
                 // 1. Determine the function ID and prototype
                 let (func_id, prototype) = match constructor_val {
                     // 生成器不是构造器 —— 判定与别处走同一条路径（`callee_kind`）。
-                    Value::Function(id)
-                        if self.callee_kind(&constructor_val, module)
-                            == CalleeKind::Generator =>
-                    {
-                        return Err(RuntimeError::TypeError(format!(
-                            "{} is not a constructor",
-                            self.code(id)
-                                .map(|block| block.name.as_str())
-                                .unwrap_or("Generator")
-                        )));
-                    }
-                    Value::Function(id) => {
-                        // Box the bare function reference into its (memoized) object
-                        // so `F.prototype` identity is stable across `new` calls.
-                        let func_obj = self.materialize_function(id);
-                        if let Value::Object(func_ref) = &func_obj {
-                            let proto = func_ref
-                                .borrow()
-                                .property_get(&PropertyKey::well_known("prototype").expect("well-known name"));
-                            // Update the constructor to point to the FunctionObject for future accesses
-                            self.set_value(callee, func_obj.clone())?;
-                            (id, proto.map(|d| d.value))
-                        } else {
-                            (id, None)
-                        }
-                    }
-
                     Value::Object(obj_ref) => {
                         let borrowed = obj_ref.borrow();
                         if borrowed.is_proxy() {

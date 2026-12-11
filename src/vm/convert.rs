@@ -13,7 +13,7 @@ pub fn wrapper_prototype(heap: &Heap, name: &str) -> Option<Gc<Object>> {
 
 pub fn to_object(heap: &mut Heap, value: &Value) -> Result<Value, RuntimeError> {
     match value {
-        Value::Object(_) | Value::Function(_) => Ok(value.clone()),
+        Value::Object(_) => Ok(value.clone()),
         Value::Undefined | Value::Null => Err(RuntimeError::TypeError(
             "Cannot convert undefined or null to object".to_string(),
         )),
@@ -443,14 +443,13 @@ pub fn object_prototype_to_string(obj: &Value, _args: &[Value]) -> Result<Value,
         Value::Number(_) => "Number".to_string(),
         Value::String(_) => "String".to_string(),
         Value::Symbol(_) => "Symbol".to_string(),
-        Value::Function(_) => "Function".to_string(),
     };
     Ok(Value::string(&format!("[object {class}]")))
 }
 
 pub fn can_be_held_weakly(value: &Value) -> bool {
     match value {
-        Value::Object(_) | Value::Function(_) => true,
+        Value::Object(_) => true,
         Value::Symbol(sym) => !sym.registered,
         _ => false,
     }

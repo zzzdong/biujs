@@ -7,55 +7,57 @@ constants 4:
 templates 1:
   t0 cooked=["hello ", "!"] raw=["hello ", "!"]
 functions 2:
-  fn 0: start=0 end=19 exit=none name="main" arity=0 flags=-
-    0: addc rsp, rsp, 9
+  fn 0: start=0 end=20 exit=none name="main" arity=0 flags=-
+    0: addc rsp, rsp, 10
     1: mov [rbp+0], undefined
     2: declare_global_var 1
-    3: mov [rbp+1], sym_1
-    4: store_env 0, sym_1
-    5: load_const [rbp+2], 2
-    6: load_const [rbp+3], 3
-    7: mov [rbp+4], [rbp+3]
-    8: store_env 1, [rbp+3]
-    9: load_env [rbp+5], 0
-    10: make_template [rbp+6], 0
-    11: load_env [rbp+7], 1
-    12: push [rbp+7]
-    13: push [rbp+6]
-    14: call_ex [rbp+5], 2
-    15: subc rsp, rsp, 2
-    16: mov [rbp+8], rv
-    17: mov rv, [rbp+8]
-    18: halt
-  fn 1: start=0 end=31 exit=30 name="tag" arity=2 flags=-
-    0: addc rsp, rsp, 16
+    3: make_func_obj [rbp+1], sym_1
+    4: mov [rbp+2], [rbp+1]
+    5: store_env 0, [rbp+1]
+    6: load_const [rbp+3], 2
+    7: load_const [rbp+4], 3
+    8: mov [rbp+5], [rbp+4]
+    9: store_env 1, [rbp+4]
+    10: load_env [rbp+6], 0
+    11: make_template [rbp+7], 0
+    12: load_env [rbp+8], 1
+    13: push [rbp+8]
+    14: push [rbp+7]
+    15: call_ex [rbp+6], 2
+    16: subc rsp, rsp, 2
+    17: mov [rbp+9], rv
+    18: mov rv, [rbp+9]
+    19: halt
+  fn 1: start=0 end=32 exit=31 name="tag" arity=2 flags=-
+    0: addc rsp, rsp, 17
     1: arguments [rbp+0]
     2: mov [rbp+1], [rbp-1]
     3: mov [rbp+2], [rbp-2]
-    4: mov [rbp+3], sym_1
-    5: load_env [rbp+4], 2
-    6: push [rbp+1]
-    7: call_method [rbp+4], 0, 1
-    8: subc rsp, rsp, 1
-    9: mov [rbp+5], rv
-    10: load_env [rbp+6], 2
-    11: push 0
-    12: call_method [rbp+6], 1, 1
-    13: subc rsp, rsp, 1
-    14: mov [rbp+7], rv
-    15: index_get [rbp+8], [rbp+1], [rbp+7]
-    16: addx [rbp+9], [rbp+8], [rbp+2]
-    17: load_env [rbp+10], 2
-    18: push [rbp+1]
-    19: call_method [rbp+10], 0, 1
-    20: subc rsp, rsp, 1
-    21: mov [rbp+11], rv
-    22: load_env [rbp+12], 2
-    23: push 1
-    24: call_method [rbp+12], 1, 1
-    25: subc rsp, rsp, 1
-    26: mov [rbp+13], rv
-    27: index_get [rbp+14], [rbp+1], [rbp+13]
-    28: addx [rbp+15], [rbp+9], [rbp+14]
-    29: mov rv, [rbp+15]
-    30: ret
+    4: load_current_function [rbp+3]
+    5: mov [rbp+4], [rbp+3]
+    6: load_env [rbp+5], 2
+    7: push [rbp+1]
+    8: call_method [rbp+5], 0, 1
+    9: subc rsp, rsp, 1
+    10: mov [rbp+6], rv
+    11: load_env [rbp+7], 2
+    12: push 0
+    13: call_method [rbp+7], 1, 1
+    14: subc rsp, rsp, 1
+    15: mov [rbp+8], rv
+    16: index_get [rbp+9], [rbp+1], [rbp+8]
+    17: addx [rbp+10], [rbp+9], [rbp+2]
+    18: load_env [rbp+11], 2
+    19: push [rbp+1]
+    20: call_method [rbp+11], 0, 1
+    21: subc rsp, rsp, 1
+    22: mov [rbp+12], rv
+    23: load_env [rbp+13], 2
+    24: push 1
+    25: call_method [rbp+13], 1, 1
+    26: subc rsp, rsp, 1
+    27: mov [rbp+14], rv
+    28: index_get [rbp+15], [rbp+1], [rbp+14]
+    29: addx [rbp+16], [rbp+10], [rbp+15]
+    30: mov rv, [rbp+16]
+    31: ret

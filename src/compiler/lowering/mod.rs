@@ -1261,9 +1261,11 @@ impl<'a> JSASTLower<'a> {
         // (P3 §3.3 / R1).
         for (name, func_val) in hoisted_funcs {
             let dst = self.builder.alloc();
-            self.builder.assign(dst, func_val);
+            // P3：函数引用先物化成对象，运行期不再出现裸函数 id。
+            let func_obj = self.builder.make_func_obj(func_val);
+            self.builder.assign(dst, func_obj);
             if self.at_script_scope() {
-                self.define_global(&name, func_val);
+                self.define_global(&name, func_obj);
             }
             self.symbols.insert(name, Variable::new(dst));
         }
@@ -4798,6 +4800,7 @@ impl<'a> JSASTLower<'a> {
         // Assign hoisted nested functions to this function's symbol table
         for (inner_name, func_val) in &hoisted_funcs {
             let dst = func_lower.builder.alloc();
+            // `collect_function_declaration` 已在函数作用域物化过，这里直接用对象。
             // A hoisted declaration a nested function captures is reachable
             // through its cell, and it is bound *before* the body runs — the
             // closure reads the cell whenever it is finally called.
@@ -4814,13 +4817,15 @@ impl<'a> JSASTLower<'a> {
 
         // Register the function's own name for recursion
         if let Some(ref func_name) = name {
-            let func_val = Value::Function(func_id);
+            // 自引用必须是本次调用的函数对象本身：每入口重新 MakeFuncObj 会让
+            // `new F()` 里的 `this instanceof F` 因原型对象不同而变成 false。
+            let func_obj = func_lower.builder.load_current_function();
             let dst = func_lower.builder.alloc();
             if func_lower.is_captured_local(func_name) {
                 let id = func_lower.binding_id(func_name);
-                func_lower.builder.init_lexical_name(id, func_val);
+                func_lower.builder.init_lexical_name(id, func_obj);
             } else {
-                func_lower.builder.assign(dst, func_val);
+                func_lower.builder.assign(dst, func_obj);
             }
             func_lower
                 .symbols

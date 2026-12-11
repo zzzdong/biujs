@@ -1130,10 +1130,7 @@ impl VmSlot {
                         module,
                     );
                 }
-                if !matches!(
-                    args.first(),
-                    Some(crate::vm::Value::Object(_) | crate::vm::Value::Function(_))
-                ) {
+                if !matches!(args.first(), Some(crate::vm::Value::Object(_))) {
                     return Ok(crate::vm::Value::Object(vm.heap.alloc(
                         crate::vm::gc::Object::Array(
                             crate::vm::object::ArrayObject::from_vec(Vec::new()),

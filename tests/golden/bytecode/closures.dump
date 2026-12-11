@@ -3,40 +3,42 @@ constants 2:
   c0 = "n"
   c1 = "c"
 functions 3:
-  fn 0: start=0 end=22 exit=none name="main" arity=0 flags=-
-    0: addc rsp, rsp, 10
+  fn 0: start=0 end=23 exit=none name="main" arity=0 flags=-
+    0: addc rsp, rsp, 11
     1: mov [rbp+0], undefined
     2: declare_global_var 1
-    3: mov [rbp+1], sym_1
-    4: store_env 0, sym_1
-    5: load_const [rbp+2], 1
-    6: load_env [rbp+3], 0
-    7: call_ex [rbp+3], 0
-    8: subc rsp, rsp, 0
-    9: mov [rbp+4], rv
-    10: mov [rbp+5], [rbp+4]
-    11: store_env 1, [rbp+4]
-    12: load_env [rbp+6], 1
-    13: call_ex [rbp+6], 0
-    14: subc rsp, rsp, 0
-    15: mov [rbp+7], rv
-    16: load_env [rbp+8], 1
-    17: call_ex [rbp+8], 0
-    18: subc rsp, rsp, 0
-    19: mov [rbp+9], rv
-    20: mov rv, [rbp+9]
-    21: halt
-  fn 1: start=0 end=10 exit=9 name="counter" arity=0 flags=-
-    0: addc rsp, rsp, 5
+    3: make_func_obj [rbp+1], sym_1
+    4: mov [rbp+2], [rbp+1]
+    5: store_env 0, [rbp+1]
+    6: load_const [rbp+3], 1
+    7: load_env [rbp+4], 0
+    8: call_ex [rbp+4], 0
+    9: subc rsp, rsp, 0
+    10: mov [rbp+5], rv
+    11: mov [rbp+6], [rbp+5]
+    12: store_env 1, [rbp+5]
+    13: load_env [rbp+7], 1
+    14: call_ex [rbp+7], 0
+    15: subc rsp, rsp, 0
+    16: mov [rbp+8], rv
+    17: load_env [rbp+9], 1
+    18: call_ex [rbp+9], 0
+    19: subc rsp, rsp, 0
+    20: mov [rbp+10], rv
+    21: mov rv, [rbp+10]
+    22: halt
+  fn 1: start=0 end=11 exit=10 name="counter" arity=0 flags=-
+    0: addc rsp, rsp, 6
     1: make_cell 2
     2: arguments [rbp+0]
-    3: mov [rbp+1], sym_1
-    4: load_const [rbp+2], 0
-    5: init_lexical 2, 0
-    6: closure_var 2, [rbp+3]
-    7: make_func_obj [rbp+4], sym_2
-    8: mov rv, [rbp+4]
-    9: ret
+    3: load_current_function [rbp+1]
+    4: mov [rbp+2], [rbp+1]
+    5: load_const [rbp+3], 0
+    6: init_lexical 2, 0
+    7: closure_var 2, [rbp+4]
+    8: make_func_obj [rbp+5], sym_2
+    9: mov rv, [rbp+5]
+    10: ret
   fn 2: start=0 end=9 exit=8 name="" arity=0 flags=-
     0: addc rsp, rsp, 5
     1: arguments [rbp+0]

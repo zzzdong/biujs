@@ -21,7 +21,6 @@ pub fn eval_js(source: &str) -> Result<Value, String> {
 pub fn describe(value: &Value) -> String {
     match value {
         Value::Object(_) => "an object".to_string(),
-        Value::Function(_) => "a function".to_string(),
         other => format!("{other:?}"),
     }
 }

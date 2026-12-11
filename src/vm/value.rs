@@ -51,8 +51,6 @@ pub enum Value {
     Symbol(Rc<SymbolData>),
     /// All object types (ordinary, array, function, builtins, etc.)
     Object(Gc<Object>),
-    /// Internal: reference to a bytecode function by ID (not a JS-visible type)
-    Function(u32),
 }
 
 /// Bytecode function id behind a boxed `FunctionObject`, if it is one.
@@ -81,7 +79,6 @@ impl PartialEq for Value {
             (Value::String(a), Value::String(b)) => Rc::ptr_eq(a, b) || a.as_str() == b.as_str(),
             (Value::Symbol(a), Value::Symbol(b)) => a.id == b.id,
             (Value::Object(a), Value::Object(b)) => Gc::ptr_eq(a, b),
-            (Value::Function(a), Value::Function(b)) => a == b,
             _ => false,
         }
     }
@@ -94,7 +91,6 @@ impl Clone for Value {
             Value::Object(obj) => Value::Object(*obj),
             Value::Symbol(sym) => Value::Symbol(Rc::clone(sym)),
             Value::String(s) => Value::String(Rc::clone(s)),
-            Value::Function(id) => Value::Function(*id),
             other => other.clone_enum(),
         }
     }
@@ -153,7 +149,6 @@ impl Value {
     pub fn is_callable(&self) -> bool {
         use crate::vm::property::ObjectKind;
         match self {
-            Value::Function(_) => true,
             Value::Object(obj) => {
                 let kind = obj.borrow().kind();
                 if kind == ObjectKind::Proxy {
@@ -174,8 +169,6 @@ impl Value {
     /// native builtin. Used to decide whether coercion can re-entrantly call it.
     pub fn is_user_function(&self) -> bool {
         match self {
-            // User-defined bytecode functions.
-            Value::Function(_) => true,
             Value::Object(obj) => {
                 // Native functions live under `ObjectKind::NativeFunction`; user
                 // functions are `ObjectKind::Function`.
@@ -212,7 +205,6 @@ impl Value {
             Value::String(_) => "string",
             Value::Symbol(_) => "symbol",
             Value::Object(obj) => obj.borrow().type_of(),
-            Value::Function(_) => "function",
         }
     }
 
@@ -226,7 +218,6 @@ impl Value {
             Value::String(s) => !s.is_empty(),
             Value::Symbol(_) => true,
             Value::Object(_) => true,
-            Value::Function(_) => true,
         }
     }
 
@@ -253,13 +244,12 @@ impl Value {
                 // Primitive wrappers convert back to the wrapped primitive;
                 // ordinary objects have no primitive form and stay NaN.
                 let prim = obj.borrow().to_primitive("number").unwrap_or(Value::Undefined);
-                if matches!(prim, Value::Object(_) | Value::Function(_)) {
+                if matches!(prim, Value::Object(_)) {
                     f64::NAN
                 } else {
                     prim.to_number()
                 }
             }
-            Value::Function(_) => f64::NAN,
         }
     }
 
@@ -297,14 +287,13 @@ impl Value {
                     // Primitive wrappers (`Object(42)`, ToObject boxing) convert
                     // back to the wrapped primitive.
                     if let Ok(prim) = obj.borrow().to_primitive("string") {
-                        if !matches!(prim, Value::Object(_) | Value::Function(_)) {
+                        if !matches!(prim, Value::Object(_)) {
                             return prim.to_js_string();
                         }
                     }
                     format!("[object {}]", obj.borrow().class_name())
                 }
             }
-            Value::Function(_) => "function() { [native code] }".to_string(),
         }
     }
 
@@ -358,27 +347,12 @@ impl Value {
             (Value::String(a), Value::String(b)) => a.as_str() == b.as_str(),
             (Value::Symbol(a), Value::Symbol(b)) => a.id == b.id,
             (Value::Object(a), Value::Object(b)) => Gc::ptr_eq(a, b),
-            (Value::Function(a), Value::Function(b)) => a == b,
-            // A bare function reference and its boxed `FunctionObject` denote
-            // the same function: `new F()` stores the boxed object (as
-            // `new.target`), while reading `F` yields the bare reference, and
-            // `new.target === F` must still hold.
-            (Value::Function(a), Value::Object(b)) | (Value::Object(b), Value::Function(a)) => {
-                function_object_id(b) == Some(*a)
-            }
             _ => false,
         }
     }
 
     /// JS abstract equality (==)
     pub fn abstract_eq(&self, other: &Value) -> bool {
-        // The bare/boxed function pair is the same reference, not an
-        // object-to-primitive conversion.
-        if let (Value::Function(_), Value::Object(_)) | (Value::Object(_), Value::Function(_)) =
-            (self, other)
-        {
-            return self.strict_eq(other);
-        }
         match (self, other) {
             // Same type: use strict equality
             (Value::Undefined, Value::Undefined) => true,
@@ -604,7 +578,6 @@ impl fmt::Display for Value {
                 None => write!(f, "Symbol()"),
             },
             Value::Object(_) => write!(f, "[object Object]"),
-            Value::Function(_) => write!(f, "function() {{ [native code] }}"),
         }
     }
 }
@@ -657,7 +630,6 @@ mod tests {
 
     #[test]
     fn test_typeof_function() {
-        assert_eq!(Value::Function(0).type_of(), "function");
     }
 
     // ──────────────────────── to_boolean ────────────────────────
@@ -683,7 +655,6 @@ mod tests {
         assert!(Value::String(Rc::new("0".to_string())).to_boolean());
         assert!(Value::String(Rc::new("false".to_string())).to_boolean());
         assert!(Value::Symbol(Rc::new(SymbolData::new(None, 1))).to_boolean());
-        assert!(Value::Function(0).to_boolean());
     }
 
     // ──────────────────────── to_number ────────────────────────

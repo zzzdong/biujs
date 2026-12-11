@@ -372,6 +372,17 @@ src/vm 只允许 1 处 crate::builtins（启动安装）。依赖计数 6→1，
 （制品 target/qa/c7-r1.jsonl）/ 逐 test ID 无回退 / 未完成项：
 §6.1 删除 Value::Function / func_objs 双表示。
 
+P3（第一批，2026-12-11）：提升的函数声明与递归自引用在入口物化成函数对象，
+运行期 Value::Function(u32) 变体删除（编译器列出并清理全部位点），
+get_value(Symbol) 不再产出裸函数引用；同步更新 New.callee 角色元数据与
+bytecode golden。首次改造让递归自引用每次调用新建对象，test262 回退 965 条
+（new F() 内 this instanceof F 为假），改为 LoadCurrentFunction 后清零。
+依赖计数 1（解环保持）/ 三级 lib 275、features 682（1 ignored）、guards 9、
+golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟 84.0s
+（制品 target/qa/p3-r2.jsonl），2 条 failed→passed、0 回退 / 逐 test ID 无回退 /
+未完成项：删除 func_objs / materialize_function / function_object_id /
+as_object_value 与相关特判；基线快照待 P3 完成后统一刷新。
+
 ## 每批验收
 
 ```powershell

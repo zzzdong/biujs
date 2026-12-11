@@ -2,30 +2,32 @@ module name=Some("main")
 constants 1:
   c0 = "side"
 functions 2:
-  fn 0: start=0 end=9 exit=none name="main" arity=0 flags=-
-    0: addc rsp, rsp, 3
-    1: mov [rbp+0], sym_1
-    2: store_env 0, sym_1
-    3: load_env [rbp+1], 0
-    4: call_ex [rbp+1], 0
-    5: subc rsp, rsp, 0
-    6: mov [rbp+2], rv
-    7: mov rv, [rbp+2]
-    8: halt
-  fn 1: start=0 end=15 exit=14 name="f" arity=0 flags=-
-    eh start=5 exits=[] catch=Some(9) finally=Some(9)
-    0: addc rsp, rsp, 6
+  fn 0: start=0 end=10 exit=none name="main" arity=0 flags=-
+    0: addc rsp, rsp, 4
+    1: make_func_obj [rbp+0], sym_1
+    2: mov [rbp+1], [rbp+0]
+    3: store_env 0, [rbp+0]
+    4: load_env [rbp+2], 0
+    5: call_ex [rbp+2], 0
+    6: subc rsp, rsp, 0
+    7: mov [rbp+3], rv
+    8: mov rv, [rbp+3]
+    9: halt
+  fn 1: start=0 end=16 exit=15 name="f" arity=0 flags=-
+    eh start=6 exits=[] catch=Some(10) finally=Some(10)
+    0: addc rsp, rsp, 7
     1: arguments [rbp+0]
     2: mov [rbp+1], undefined
-    3: mov [rbp+2], sym_1
-    4: mov [rbp+3], undefined
-    5: try 4, 4
-    6: br 1
-    7: mov rv, 1
-    8: ret
-    9: load_const [rbp+4], 0
-    10: mov [rbp+5], 2
-    11: resume_exception 5
-    12: br 1
-    13: mov rv, undefined
-    14: ret
+    3: load_current_function [rbp+2]
+    4: mov [rbp+3], [rbp+2]
+    5: mov [rbp+4], undefined
+    6: try 4, 4
+    7: br 1
+    8: mov rv, 1
+    9: ret
+    10: load_const [rbp+5], 0
+    11: mov [rbp+6], 2
+    12: resume_exception 6
+    13: br 1
+    14: mov rv, undefined
+    15: ret

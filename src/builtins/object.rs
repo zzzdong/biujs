@@ -45,7 +45,6 @@ fn to_object_string_keys(
         Value::Undefined | Value::Null => Err(RuntimeError::TypeError(
             "Cannot convert undefined or null to object".to_string(),
         )),
-        Value::Function(_) => Ok(Vec::new()),
     }
 }
 

@@ -111,7 +111,6 @@ impl Value {
 
     pub fn as_function(&self) -> Option<FunctionId> {
         match self {
-            Value::Function(id) => Some(*id),
             _ => None,
         }
     }

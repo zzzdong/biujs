@@ -4,41 +4,43 @@ constants 3:
   c1 = "a"
   c2 = "b"
 functions 2:
-  fn 0: start=0 end=29 exit=none name="main" arity=0 flags=-
-    0: addc rsp, rsp, 14
+  fn 0: start=0 end=30 exit=none name="main" arity=0 flags=-
+    0: addc rsp, rsp, 15
     1: mov [rbp+0], undefined
     2: declare_global_var 1
     3: mov [rbp+1], undefined
     4: declare_global_var 2
-    5: mov [rbp+2], sym_1
-    6: store_env 0, sym_1
-    7: load_const [rbp+3], 1
-    8: make_array [rbp+4]
-    9: array_push [rbp+4], 1
-    10: array_push [rbp+4], 2
-    11: mov [rbp+5], [rbp+4]
-    12: store_env 1, [rbp+4]
-    13: load_const [rbp+6], 2
-    14: make_array [rbp+7]
-    15: array_push [rbp+7], 0
-    16: load_env [rbp+8], 1
-    17: array_push_spread [rbp+7], [rbp+8]
-    18: array_push [rbp+7], 3
-    19: mov [rbp+9], [rbp+7]
-    20: store_env 2, [rbp+7]
-    21: make_array [rbp+10]
-    22: load_env [rbp+11], 2
-    23: array_push_spread [rbp+10], [rbp+11]
-    24: load_env [rbp+12], 0
-    25: call_spread [rbp+12], undefined, [rbp+10]
-    26: mov [rbp+13], rv
-    27: mov rv, [rbp+13]
-    28: halt
-  fn 1: start=0 end=7 exit=6 name="count" arity=0 flags=-
-    0: addc rsp, rsp, 4
+    5: make_func_obj [rbp+2], sym_1
+    6: mov [rbp+3], [rbp+2]
+    7: store_env 0, [rbp+2]
+    8: load_const [rbp+4], 1
+    9: make_array [rbp+5]
+    10: array_push [rbp+5], 1
+    11: array_push [rbp+5], 2
+    12: mov [rbp+6], [rbp+5]
+    13: store_env 1, [rbp+5]
+    14: load_const [rbp+7], 2
+    15: make_array [rbp+8]
+    16: array_push [rbp+8], 0
+    17: load_env [rbp+9], 1
+    18: array_push_spread [rbp+8], [rbp+9]
+    19: array_push [rbp+8], 3
+    20: mov [rbp+10], [rbp+8]
+    21: store_env 2, [rbp+8]
+    22: make_array [rbp+11]
+    23: load_env [rbp+12], 2
+    24: array_push_spread [rbp+11], [rbp+12]
+    25: load_env [rbp+13], 0
+    26: call_spread [rbp+13], undefined, [rbp+11]
+    27: mov [rbp+14], rv
+    28: mov rv, [rbp+14]
+    29: halt
+  fn 1: start=0 end=8 exit=7 name="count" arity=0 flags=-
+    0: addc rsp, rsp, 5
     1: arguments [rbp+0]
     2: make_rest [rbp+1], 0
-    3: mov [rbp+2], sym_1
-    4: prop_get [rbp+3], [rbp+1], 0
-    5: mov rv, [rbp+3]
-    6: ret
+    3: load_current_function [rbp+2]
+    4: mov [rbp+3], [rbp+2]
+    5: prop_get [rbp+4], [rbp+1], 0
+    6: mov rv, [rbp+4]
+    7: ret
