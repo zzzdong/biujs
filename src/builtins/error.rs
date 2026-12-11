@@ -1,7 +1,6 @@
 pub use crate::vm::convert::{error_constructor};
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
-use crate::vm::object::{JSObject, OrdinaryObject};
 use crate::vm::property::PropertyKey;
 use crate::vm::value::Value;
 
@@ -9,7 +8,7 @@ use crate::vm::value::Value;
 // Error types
 // ─────────────────────────────────────────────────────────
 
-pub use crate::vm::convert::{ErrorType, error_message_descriptor};
+pub use crate::vm::convert::ErrorType;
 
 
 
@@ -26,89 +25,7 @@ pub use crate::vm::convert::{ErrorType, error_message_descriptor};
 /// set of an error's own `message` (ES 20.5.1.1).
 
 
-/// Create an Error object with the given message and prototype.
-///
-/// Only `message` is an own property: `name` and `toString` are inherited from
-/// the error prototype (ES 20.5.3.1 only defines it on the prototype), and an
-/// error constructed without a message has no own `message` at all.
-pub fn create_error_object(
-    heap: &mut Heap,
-    message: Option<String>,
-    prototype: Gc<Object>,
-    _name: &str,
-) -> Value {
-    // Every error instance reports `[[Class]]` "Error", whatever the concrete
-    // constructor: `Object.prototype.toString.call(new TypeError())` is
-    // "[object Error]" (ES 19.1.3.6).
-    let mut obj = OrdinaryObject::with_class_name("Error");
-    obj.set_prototype(Some(prototype));
-    if let Some(msg) = message {
-        obj.define_property(heap, PropertyKey::well_known("message").expect("well-known name"),
-            error_message_descriptor(Value::string(&msg)),
-        )
-        .ok();
-    }
-    Value::Object(heap.alloc(Object::Ordinary(obj)))
-}
 
-/// Generic error constructor dispatcher
-/// Note: The actual prototype is determined by the constructor function's [[Prototype]]
-/// which is set up in Builtins::register. This function creates the error object
-/// and the VM will set the correct prototype based on the constructor.
-
-
-// ─────────────────────────────────────────────────────────
-// RuntimeError to JS Error conversion
-// ─────────────────────────────────────────────────────────
-
-/// Convert a RuntimeError to a JS Error object Value
-pub fn runtime_error_to_js_error(
-    heap: &mut Heap,
-    err: &RuntimeError,
-    builtins: &crate::builtins::Builtins,
-) -> Value {
-    match err {
-        RuntimeError::TypeError(msg) => create_error_object(
-            heap,
-            Some(msg.clone()),
-            builtins.type_error_prototype,
-            "TypeError",
-        ),
-        RuntimeError::ReferenceError(msg) => create_error_object(
-            heap,
-            Some(msg.clone()),
-            builtins.reference_error_prototype,
-            "ReferenceError",
-        ),
-        RuntimeError::RangeError(msg) => create_error_object(
-            heap,
-            Some(msg.clone()),
-            builtins.range_error_prototype,
-            "RangeError",
-        ),
-        // `SyntaxError` must be a *SyntaxError*: JSON.parse and the compiler's
-        // diagnostics are matched by `e instanceof SyntaxError` / `e.name`.
-        RuntimeError::SyntaxError(msg) => create_error_object(
-            heap,
-            Some(msg.clone()),
-            builtins.syntax_error_prototype,
-            "SyntaxError",
-        ),
-        RuntimeError::InternalError(msg) => create_error_object(
-            heap,
-            Some(msg.clone()),
-            builtins.error_prototype,
-            "Error",
-        ),
-        RuntimeError::NotImplemented(msg) => create_error_object(
-            heap,
-            Some(format!("Not implemented: {}", msg)),
-            builtins.error_prototype,
-            "Error",
-        ),
-        RuntimeError::Thrown(val) => val.clone(),
-    }
-}
 
 // ─────────────────────────────────────────────────────────
 // Error prototype methods

@@ -316,6 +316,14 @@ builtins 重导出保持 API。依赖计数 34→24 / 三级 lib 275、features 
 逐 test ID 无回退 / 未完成项：date 构造、C6 Realm 收编 Builtins、
 C7 护栏、§6.1。
 
+C6（起步，2026-12-11）：create_error_object / runtime_error_to_js_error
+从 builtins::error 移入 vm::realm，按原型名从 heap.realm() 取对应错误原型，
+去掉错误路径对 Builtins 的 typed 字段依赖；调用点同步去掉 &self.builtins。
+依赖计数 24→20 / 三级 lib 275、features 682（1 ignored）、guards 8、
+golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3，runner 墙钟 84.6s
+（制品 target/qa/c6a-r1.jsonl）/ 逐 test ID 无回退 / 未完成项：
+Realm 收编其余 Builtins 原型字段、C7 护栏、§6.1。
+
 ## 每批验收
 
 ```powershell

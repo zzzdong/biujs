@@ -3093,10 +3093,9 @@ pub(crate) fn promise_static_any(
             if Gc::ptr_eq(&existing, promise) {
                 // `resolve(p)` with p itself: a chaining cycle (ES 27.2.1.3.2
                 // step 6.1) is a TypeError.
-                let reason = crate::builtins::runtime_error_to_js_error(
+                let reason = crate::vm::realm::runtime_error_to_js_error(
                     &mut self.heap,
                     &RuntimeError::TypeError("Chaining cycle detected".to_string()),
-                    &self.builtins,
                 );
                 self.promise_settle(promise, PromiseState::Rejected, reason);
                 return;
@@ -3444,11 +3443,9 @@ pub(crate) fn promise_static_any(
     /// no `AggregateError` global exists; the rejection reason still has the
     /// right shape (`name` `"AggregateError"`, own `errors`) for `Promise.any`.
     fn aggregate_error(&mut self, errors: Vec<Value>) -> Value {
-        let prototype = self.builtins.error_prototype;
-        let mut value = crate::builtins::create_error_object(
+        let mut value = crate::vm::realm::create_error_object(
             &mut self.heap,
             Some("All promises were rejected".to_string()),
-            prototype,
             "AggregateError",
         );
         let array = Value::Object(self.heap.alloc(Object::Array(
@@ -3820,11 +3817,7 @@ pub(crate) fn promise_static_any(
     fn error_value(&mut self, err: RuntimeError) -> Value {
         match err {
             RuntimeError::Thrown(value) => value,
-            other => crate::builtins::runtime_error_to_js_error(
-                &mut self.heap,
-                &other,
-                &self.builtins,
-            ),
+            other => crate::vm::realm::runtime_error_to_js_error(&mut self.heap, &other),
         }
     }
 

@@ -298,7 +298,7 @@ impl VM {
             | RuntimeError::ReferenceError(_)
             | RuntimeError::SyntaxError(_)
             | RuntimeError::Thrown(_) => {
-                Some(crate::builtins::runtime_error_to_js_error(&mut self.heap, err, &self.builtins))
+                Some(crate::vm::realm::runtime_error_to_js_error(&mut self.heap, err))
             }
             // Not part of the language: let it abort execution.
             _ => None,

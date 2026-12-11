@@ -53,8 +53,7 @@ pub mod proxy;
 pub use regexp::regexp_construct_value;
 pub use boolean::boolean_constructor;
 pub use error::{
-    ErrorType, create_error_object, error_constructor, runtime_error_to_js_error,
-    setup_error_prototype, setup_native_error_prototype,
+    ErrorType, error_constructor, setup_error_prototype, setup_native_error_prototype,
 };
 pub use function::{
     FUNCTION_PROTO_TO_STRING_NATIVE, FUNCTION_THROW_TYPE_ERROR_NATIVE, function_constructor,
