@@ -10,6 +10,8 @@
 //! `defineProperty`, whose descriptor may be an accessor) are dispatched by the
 //! VM; the rest are here.
 
+pub use crate::vm::algorithms::object::target_of;
+
 use std::rc::Rc;
 
 use crate::vm::object::{ArrayObject, JSObject, NativeFunctionObject, OrdinaryObject};
@@ -17,7 +19,7 @@ use crate::vm::native::NativeEntry;
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
 use crate::vm::value::{SymbolData, Value};
 use crate::RuntimeError;
-use crate::vm::gc::{Gc, Heap, Object};
+use crate::vm::gc::{Heap, Object};
 
 /// The methods the VM has to run, so both halves agree on the spelling.
 pub const VM_METHODS: [(&str, usize); 5] = [("get", 2), ("set", 3), ("apply", 3), ("construct", 2), ("defineProperty", 3)];
@@ -34,21 +36,7 @@ pub const BUILTIN_METHODS: [(&str, usize, fn(&mut Heap, &[Value]) -> Result<Valu
     ("preventExtensions", 1, reflect_prevent_extensions),
 ];
 
-/// `Reflect.*` addresses its target by index, and every method starts with "If
-/// Type(target) is not Object, throw a TypeError" — no coercion, unlike
-/// `Object.keys(1)` (ES 28.1.1).
-pub fn target_of(args: &[Value], method: &str) -> Result<Gc<Object>, RuntimeError> {
-    match args.first() {
-        Some(Value::Object(obj_ref)) => Ok(*obj_ref),
-        Some(other) => Err(RuntimeError::TypeError(format!(
-            "Reflect.{method} called on {}",
-            other.type_of()
-        ))),
-        None => Err(RuntimeError::TypeError(format!(
-            "Reflect.{method} requires an object"
-        ))),
-    }
-}
+
 
 /// `ToPropertyKey`: a symbol stays a symbol, everything else becomes a string.
 fn key_from_value(heap: &mut Heap, value: &Value) -> PropertyKey {

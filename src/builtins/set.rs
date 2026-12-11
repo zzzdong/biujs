@@ -5,12 +5,14 @@
 //! everything that can run user code (`new Set(iterable)`, `forEach`, the three
 //! iterator factories) is dispatched by the VM.
 
+pub use crate::vm::algorithms::object::{as_set, set_size};
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
-use crate::vm::object::{JSObject, NativeFunctionObject, SetObject};
+use crate::vm::object::NativeFunctionObject;
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
 use crate::vm::value::Value;
 
@@ -26,33 +28,9 @@ pub fn is_set_receiver(this: &Value) -> bool {
     matches!(this, Value::Object(obj) if obj.borrow().kind() == crate::vm::property::ObjectKind::Set)
 }
 
-/// Downcast a receiver to `SetObject`, or raise the TypeError the spec asks for
-/// when a `Set.prototype` method is applied to something else.
-pub fn as_set<'a>(
-    this: &'a Value,
-    method: &str,
-) -> Result<std::cell::RefMut<'a, SetObject>, RuntimeError> {
-    let Value::Object(obj_ref) = this else {
-        return Err(RuntimeError::TypeError(format!(
-            "Set.prototype.{method} called on a non-object"
-        )));
-    };
-    let borrowed = obj_ref.borrow_mut();
-    if borrowed.kind() != crate::vm::property::ObjectKind::Set {
-        return Err(RuntimeError::TypeError(format!(
-            "Set.prototype.{method} called on an incompatible receiver"
-        )));
-    }
-    Ok(std::cell::RefMut::map(borrowed, |obj| {
-        obj.as_set_mut()
-            .expect("ObjectKind::Set implies SetObject")
-    }))
-}
 
-/// `Set.prototype.size`.
-pub fn set_size(this: &Value) -> Result<Value, RuntimeError> {
-    Ok(Value::Number(as_set(this, "size")?.size() as f64))
-}
+
+
 
 /// `Set.prototype.add(value)` returns the set, so it chains.
 pub fn set_add(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {

@@ -345,6 +345,16 @@ features 682（1 ignored）、guards 8、golden 1，全绿 / 全量
 （制品 target/qa/c6c-r2.jsonl）/ 逐 test ID 无回退 / 未完成项：
 合并 install 调用点、对象辅助与 regexp 传统实现、C7、§6.1。
 
+C6（第三批，2026-12-11）：对象辅助（描述符应用、defineProperty、
+getPrototypeOf/setPrototypeOf、__proto__ 访问器）、Reflect.target_of、
+Map/Set 接收者校验与 size getter 整体移入 vm::algorithms::object，
+builtins 仅重导出；vm 调用点改走本层。依赖计数 16→8 / 三级 lib 275、
+features 682（1 ignored）、guards 8、golden 1，全绿 / 全量
+17936-10655-407，护栏 0/0/3，runner 墙钟 80.1s
+（制品 target/qa/c6d-r1.jsonl）/ 逐 test ID 无回退 / 未完成项：
+date_as_function、match_all_matches、regexp 传统实现、install 调用点合并、
+C7、§6.1。
+
 ## 每批验收
 
 ```powershell

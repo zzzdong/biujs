@@ -128,7 +128,7 @@ impl VM {
         if !matches!(proto, Value::Object(_) | Value::Null) {
             return Ok(Value::Undefined);
         }
-        crate::builtins::object::object_set_prototype_of(&[target.clone(), proto])?;
+        crate::vm::algorithms::object::object_set_prototype_of(&[target.clone(), proto])?;
         Ok(Value::Undefined)
     }
 
@@ -545,14 +545,14 @@ impl VM {
                 Ok(Value::Bool(self.ordinary_has_instance(&value, this, module)?))
             }
             Op::ObjectToString => self.object_prototype_to_string(this, args, module),
-            Op::ObjectProtoGet => crate::builtins::object_proto_getter(&mut self.heap, this),
-            Op::ObjectProtoSet => crate::builtins::object_proto_setter(this, args),
+            Op::ObjectProtoGet => crate::vm::algorithms::object::object_proto_getter(&mut self.heap, this),
+            Op::ObjectProtoSet => crate::vm::algorithms::object::object_proto_setter(this, args),
             Op::ThrowTypeError => Err(RuntimeError::TypeError(
                 "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions".to_string(),
             )),
             Op::SymbolDescription => crate::vm::symbols::symbol_description(this),
-            Op::MapSize => crate::builtins::map_size(this),
-            Op::SetSize => crate::builtins::set_size(this),
+            Op::MapSize => crate::vm::algorithms::object::map_size(this),
+            Op::SetSize => crate::vm::algorithms::object::set_size(this),
             Op::TaLength => crate::vm::exotic::typedarray::ta_length(this),
             Op::TaByteLength => crate::vm::exotic::typedarray::ta_byte_length(this),
             Op::TaByteOffset => crate::vm::exotic::typedarray::ta_byte_offset(this),

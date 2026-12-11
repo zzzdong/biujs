@@ -1179,7 +1179,7 @@ impl VM {
         args: &[Value],
         module: &Module,
     ) -> Result<Option<Value>, RuntimeError> {
-        use crate::builtins::reflect::{target_of};
+        use crate::vm::algorithms::object::target_of;
         match name {
             "Reflect.get" => {
                 target_of(args, "get")?;
@@ -1264,7 +1264,7 @@ impl VM {
                 // A refused definition answers `false` instead of throwing, which
                 // is the point of the `Reflect` form (ES 28.1.4) — so the throw
                 // `Object.defineProperty` raises on refusal becomes `false` here.
-                let defined = crate::builtins::object::object_define_property(
+                let defined = crate::vm::algorithms::object::object_define_property(
                     &mut self.heap,
                     &[args[0].clone(), args[1].clone(), descriptor],
                 );

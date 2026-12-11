@@ -10,12 +10,14 @@
 //! `WeakMap` is deliberately absent: `Rc` has no weak form here, so it cannot
 //! be implemented honestly (§8 of the plan records that deviation).
 
+pub use crate::vm::algorithms::object::{as_map, map_size};
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
-use crate::vm::object::{JSObject, MapObject, NativeFunctionObject};
+use crate::vm::object::NativeFunctionObject;
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
 use crate::vm::value::Value;
 
@@ -35,40 +37,9 @@ pub fn is_map_receiver(this: &Value) -> bool {
     matches!(this, Value::Object(obj) if obj.borrow().kind() == crate::vm::property::ObjectKind::Map)
 }
 
-/// Downcast a receiver to `MapObject`, raising the TypeError the spec asks for
-/// when a Map prototype method is applied to something else
-/// (`Map.prototype.get.call({}, 'x')`).
-pub fn as_map<'a>(
-    this: &'a Value,
-    method: &str,
-) -> Result<std::cell::RefMut<'a, MapObject>, RuntimeError> {
-    let Value::Object(obj_ref) = this else {
-        return Err(RuntimeError::TypeError(format!(
-            "Map.prototype.{method} called on a non-object"
-        )));
-    };
-    // Borrow first, then downcast: `RefCell` hands out one mutable borrow at a
-    // time and the receiver is not borrowed anywhere else down this path.
-    let borrowed = obj_ref.borrow_mut();
-    if borrowed.kind() != crate::vm::property::ObjectKind::Map {
-        return Err(RuntimeError::TypeError(format!(
-            "Map.prototype.{method} called on an incompatible receiver"
-        )));
-    }
-    Ok(std::cell::RefMut::map(borrowed, |obj| {
-        obj.as_map_mut()
-            .expect("ObjectKind::Map implies MapObject")
-    }))
-}
 
-/// `Map.prototype.size` — the number of entries.
-///
-/// The getter is reached as a *call* (`__map_size__`) with the receiver as
-/// `this`, so unlike a real getter it has to validate the receiver itself.
-pub fn map_size(this: &Value) -> Result<Value, RuntimeError> {
-    let map = as_map(this, "size")?;
-    Ok(Value::Number(map.size() as f64))
-}
+
+
 
 pub fn map_get(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let map = as_map(this, "get")?;

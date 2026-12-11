@@ -419,7 +419,7 @@ impl VM {
                 let target = self.proxy_parts(&receiver, trap_name)?.0;
                 if trap_name == "getOwnPropertyDescriptor" {
                     return Ok(Some(
-                        crate::builtins::object::object_get_own_property_descriptor(
+                        crate::vm::algorithms::object::object_get_own_property_descriptor(
                             &mut self.heap,
                             &[target, args.get(1).cloned().unwrap_or(Value::Undefined)],
                         )?,
