@@ -10,36 +10,8 @@ use crate::vm::property::{PropertyDescriptor, PropertyKey};
 use crate::vm::value::{SymbolData, Value};
 pub use crate::vm::symbols::*;
 
-/// Symbol constructor: Symbol(description?)
-pub fn symbol_constructor(_heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
-    // Get optional description argument
-    let description = if args.is_empty() {
-        None
-    } else {
-        match &args[0] {
-            Value::Undefined => None,
-            Value::Null => Some("null".to_string()),
-            Value::Bool(b) => Some(b.to_string()),
-            Value::Number(n) => Some(format_number(*n)),
-            Value::String(s) => Some(s.to_string()),
-            Value::Symbol(_) => {
-                return Err(RuntimeError::TypeError(
-                    "Cannot convert a Symbol value to a string".to_string(),
-                ));
-            }
-            _ => Some("[object Object]".to_string()),
-        }
-    };
+pub use crate::vm::symbols::symbol_constructor;
 
-    // Generate unique ID
-    let id = SYMBOL_COUNTER.fetch_add(1, Ordering::SeqCst);
-
-    // Create Symbol value
-    let symbol_data = SymbolData::new(description, id);
-    let symbol = Value::Symbol(Rc::new(symbol_data));
-    register_symbol_value(&symbol);
-    Ok(symbol)
-}
 /// Symbol.for(key) - returns a Symbol from the global registry
 pub fn symbol_for(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.is_empty() {
@@ -220,23 +192,8 @@ pub fn register_symbol_statics(symbol_fn: &Value, symbol_proto: &Gc<Object>, hea
     }
 }
 
-/// Format a number for Symbol description
-fn format_number(n: f64) -> String {
-    if n.is_nan() {
-        "NaN".to_string()
-    } else if n.is_infinite() {
-        if n.is_sign_positive() {
-            "Infinity".to_string()
-        } else {
-            "-Infinity".to_string()
-        }
-    } else if n == n.trunc() {
-        // Integer
-        format!("{:.0}", n)
-    } else {
-        format!("{}", n)
-    }
-}
+pub use crate::vm::convert::format_number;
+
 
 /// Symbol.prototype.toString() implementation
 pub fn symbol_to_string(obj: &Value) -> Result<Value, RuntimeError> {

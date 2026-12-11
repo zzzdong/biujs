@@ -70,7 +70,7 @@ impl GlobalBuiltin {
             Self::Array => crate::vm::convert::array_constructor(heap, args),
             Self::Boolean => crate::vm::convert::boolean_constructor(args),
             Self::Function => crate::vm::convert::function_constructor(heap, args),
-            Self::Symbol => crate::builtins::symbol_constructor(heap, args),
+            Self::Symbol => crate::vm::symbols::symbol_constructor(heap, args),
             Self::Date => crate::builtins::date_as_function(heap, args),
             Self::RegExp => crate::vm::exotic::regexp::regexp_construct_value(heap, args, None),
             Self::Promise => Err(RuntimeError::TypeError(
@@ -1380,7 +1380,7 @@ impl VM {
                 Ok(Value::Undefined)
             }
             NativeState::RegExpGetter(prop) => {
-                crate::builtins::regexp_prototype_getter(this, prop.as_str())
+                crate::vm::exotic::regexp::regexp_prototype_getter(this, prop.as_str())
             }
             NativeState::PromiseFinally { id, on_rejected } => {
                 let callback = self.state.finally_handlers.get(&id).cloned();

@@ -74,3 +74,41 @@ pub fn regexp_construct_value(heap: &mut Heap, args: &[Value], proto: Option<Val
         crate::vm::object::RegExpObject::new(source, flags, proto),
     ))))
 }
+
+/// ES 22.2.5：`source` / `flags` / `global` / … 是 `RegExp.prototype` 上的
+/// accessor，`get` 读取接收者的 [[OriginalSource]] / [[OriginalFlags]]。
+/// `RegExp.prototype` 自身是空正则（source `"(?:)"`、flags `""`）。
+pub fn regexp_prototype_getter(this: &Value, prop: &str) -> Result<Value, RuntimeError> {
+    let (source, flags) = match this {
+        Value::Object(obj_ref) => {
+            let borrowed = obj_ref.borrow();
+            match borrowed.as_regexp() {
+                Some(re) => (re.source.clone(), re.flags.clone()),
+                None => ("(?:)".to_string(), String::new()),
+            }
+        }
+        _ => ("(?:)".to_string(), String::new()),
+    };
+    let has_flag = |c: char| Value::Bool(flags.contains(c));
+    Ok(match prop {
+        "source" => Value::string(&source),
+        "flags" => Value::string(&flags),
+        "global" => has_flag('g'),
+        "ignoreCase" => has_flag('i'),
+        "multiline" => has_flag('m'),
+        "sticky" => has_flag('y'),
+        "unicode" => has_flag('u'),
+        "dotAll" => has_flag('s'),
+        _ => {
+            return Err(RuntimeError::InternalError(format!(
+                "unknown RegExp prototype getter: {prop}"
+            )))
+        }
+    })
+}
+
+/// True when `this` is a `RegExp` instance.
+pub fn is_regexp_receiver(this: &Value) -> bool {
+    matches!(this, Value::Object(obj)
+        if obj.borrow().kind() == crate::vm::property::ObjectKind::RegExp)
+}

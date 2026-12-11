@@ -3,10 +3,11 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::RuntimeError;
 use crate::vm::property::PropertyKey;
+use crate::vm::gc::Heap;
 use crate::vm::value::{SymbolData, Value};
 
 // Global counter for unique Symbol IDs
@@ -165,3 +166,34 @@ pub fn symbol_description(obj: &Value) -> Result<Value, RuntimeError> {
     }
 }
 
+
+/// Symbol constructor: Symbol(description?)
+pub fn symbol_constructor(_heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
+    // Get optional description argument
+    let description = if args.is_empty() {
+        None
+    } else {
+        match &args[0] {
+            Value::Undefined => None,
+            Value::Null => Some("null".to_string()),
+            Value::Bool(b) => Some(b.to_string()),
+            Value::Number(n) => Some(crate::vm::convert::format_number(*n)),
+            Value::String(s) => Some(s.to_string()),
+            Value::Symbol(_) => {
+                return Err(RuntimeError::TypeError(
+                    "Cannot convert a Symbol value to a string".to_string(),
+                ));
+            }
+            _ => Some("[object Object]".to_string()),
+        }
+    };
+
+    // Generate unique ID
+    let id = SYMBOL_COUNTER.fetch_add(1, Ordering::SeqCst);
+
+    // Create Symbol value
+    let symbol_data = SymbolData::new(description, id);
+    let symbol = Value::Symbol(Rc::new(symbol_data));
+    register_symbol_value(&symbol);
+    Ok(symbol)
+}

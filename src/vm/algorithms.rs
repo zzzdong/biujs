@@ -1,3 +1,4 @@
+pub(crate) mod function;
 pub(crate) mod global;
 pub(crate) mod json;
 pub(crate) mod string;

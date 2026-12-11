@@ -6591,7 +6591,7 @@ pub(crate) fn promise_static_any(
         // (ES 21.4.2.1 vs 21.4.3.1).
         if matches!(construct, NativeConstruct::Date) {
             let proto = self.prototype_from_constructor(constructor_val, new_target);
-            return crate::builtins::date_construct_value(&mut self.heap, args, proto);
+            return crate::vm::exotic::date::date_construct_value(&mut self.heap, args, proto);
         }
         // `new Promise(executor)`: the executor has to be *called* with the two
         // settling functions, which only the VM can do.

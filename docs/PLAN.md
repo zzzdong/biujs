@@ -324,6 +324,16 @@ golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3，runner 墙钟 84.6s
 （制品 target/qa/c6a-r1.jsonl）/ 逐 test ID 无回退 / 未完成项：
 Realm 收编其余 Builtins 原型字段、C7 护栏、§6.1。
 
+C6（第二批，2026-12-11）：RegExp prototype getter / is_regexp_receiver 移入
+vm::exotic::regexp，Function.prototype.toString 与 identifier 判定移入
+vm::algorithms::function，Symbol 构造器与 format_number 移入 vm 层，
+Date 构造及其 [[DateValue]] 辅助移入 vm::exotic::date；builtins 重导出保持
+API。依赖计数 20→15 / 三级 lib 275、features 682（1 ignored）、guards 8、
+golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3；首轮 runner 墙钟
+416.5s（>2× 基线），按纪律保留 target/qa/c6b-r{1,2,3}.jsonl 复测两次
+81.7s / 80.5s，三次与基线逐 test ID 均无回退 / 逐 test ID 无回退 /
+未完成项：对象辅助、regexp 传统实现、Builtins 原型字段收编、C7、§6.1。
+
 ## 每批验收
 
 ```powershell

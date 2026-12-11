@@ -21,7 +21,7 @@ use std::rc::Rc;
 use crate::bytecode::Module;
 use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::object::{JSObject, ProxyObject};
-use crate::vm::{ObjectKind, PropertyDescriptor, PropertyKey, REVOKE_PREFIX, RuntimeError, Value, VM};
+use crate::vm::{PropertyDescriptor, PropertyKey, REVOKE_PREFIX, RuntimeError, Value, VM};
 
 impl VM {
     pub(crate) fn is_proxy(value: &Value) -> bool {

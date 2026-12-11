@@ -95,7 +95,7 @@ impl VM {
                 }
             }
         }
-        crate::builtins::function_prototype_to_string(this)
+        crate::vm::algorithms::function::function_prototype_to_string(this)
     }
 
     /// `Number(value)` 的函数调用路径：对象参数要走真 ToPrimitive(hint number)
@@ -792,7 +792,7 @@ impl VM {
                     None => break,
                 }
             };
-            if rejects_regexp && index == 0 && crate::builtins::is_regexp_receiver(value) {
+            if rejects_regexp && index == 0 && crate::vm::exotic::regexp::is_regexp_receiver(value) {
                 return Err(RuntimeError::TypeError(
                     "First argument must not be a regular expression".to_string(),
                 ));

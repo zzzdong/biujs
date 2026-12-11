@@ -739,3 +739,21 @@ pub fn options_cause(options: Option<&Value>) -> Option<crate::vm::property::Pro
         .property_get(&PropertyKey::well_known("cause").expect("well-known name"))
         .map(|d| error_message_descriptor(d.value))
 }
+
+/// Format a number for Symbol description
+pub fn format_number(n: f64) -> String {
+    if n.is_nan() {
+        "NaN".to_string()
+    } else if n.is_infinite() {
+        if n.is_sign_positive() {
+            "Infinity".to_string()
+        } else {
+            "-Infinity".to_string()
+        }
+    } else if n == n.trunc() {
+        // Integer
+        format!("{:.0}", n)
+    } else {
+        format!("{}", n)
+    }
+}
