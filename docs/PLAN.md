@@ -355,6 +355,14 @@ features 682（1 ignored）、guards 8、golden 1，全绿 / 全量
 date_as_function、match_all_matches、regexp 传统实现、install 调用点合并、
 C7、§6.1。
 
+C6（第四批，2026-12-11）：date_as_function 与其私有依赖（as_date/
+date_value/date_to_string）移入 vm::exotic::date；match_all_matches 与
+as_regexp/match_array 移入 vm::exotic::regexp；builtins 仅重导出。
+依赖计数 8→6 / 三级 lib 275、features 682（1 ignored）、guards 8、
+golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3，runner 墙钟 80.0s
+（制品 target/qa/c6e-r1.jsonl）/ 逐 test ID 无回退 / 未完成项：
+regexp_match/search/split/replace 四处、install 调用点合并、C7、§6.1。
+
 ## 每批验收
 
 ```powershell

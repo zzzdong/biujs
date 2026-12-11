@@ -1,5 +1,7 @@
 //! Date exotic 对象的构造（[[DateValue]] 计算，无用户代码）。
 
+use std::cell::RefMut;
+
 use crate::RuntimeError;
 use crate::vm::gc::{Heap, Object};
 use crate::vm::object::DateObject;
@@ -140,4 +142,54 @@ pub(crate) fn component_u32(value: f64) -> u32 {
     } else {
         value as u32
     }
+}
+
+/// Downcast a receiver to `DateObject`, raising the TypeError the spec asks for
+/// when a Date method is applied to something else.
+pub(crate) fn as_date<'a>(this: &'a Value, method: &str) -> Result<RefMut<'a, DateObject>, RuntimeError> {
+    let Value::Object(obj_ref) = this else {
+        return Err(RuntimeError::TypeError(format!(
+            "Date.prototype.{method} called on a non-object"
+        )));
+    };
+    let borrowed = obj_ref.borrow_mut();
+    if borrowed.kind() != crate::vm::property::ObjectKind::Date {
+        return Err(RuntimeError::TypeError(format!(
+            "Date.prototype.{method} called on an incompatible receiver"
+        )));
+    }
+    Ok(RefMut::map(borrowed, |obj| {
+        obj.as_date_mut()
+            .expect("ObjectKind::Date implies DateObject")
+    }))
+}
+
+pub(crate) fn date_value(this: &Value, method: &str) -> Result<f64, RuntimeError> {
+    Ok(as_date(this, method)?.time_value)
+}
+
+/// `Date.prototype.toString`: `Mon Sep 28 2026 12:00:00 GMT+0800`. The trailing
+/// timezone *name* node prints (`(China Standard Time)`) needs a locale
+/// database this engine does not carry.
+pub fn date_to_string(this: &Value, _args: &[Value]) -> Result<Value, RuntimeError> {
+    let value = date_value(this, "toString")?;
+    if value.is_nan() {
+        return Ok(Value::string("Invalid Date"));
+    }
+    let Some(utc_dt) = Utc.timestamp_millis_opt(value as i64).single() else {
+        return Ok(Value::string("Invalid Date"));
+    };
+    let local = utc_dt.with_timezone(&Local);
+    Ok(Value::string(
+        &local.format("%a %b %d %Y %H:%M:%S GMT%z").to_string(),
+    ))
+}
+
+/// `Date()` called as a function: same string as `new Date().toString()`.
+pub fn date_as_function(heap: &mut Heap, _args: &[Value]) -> Result<Value, RuntimeError> {
+    let now = Value::Object(heap.alloc(Object::Date(DateObject::new(
+        Utc::now().timestamp_millis() as f64,
+        None,
+    ))));
+    date_to_string(&now, &[])
 }

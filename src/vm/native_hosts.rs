@@ -322,7 +322,7 @@ impl VM {
     ) -> Result<Value, RuntimeError> {
         crate::vm::convert::require_object_coercible(receiver)?;
         let regexp_proto = self.builtin_proto("RegExp");
-        let matches = crate::builtins::match_all_matches(
+        let matches = crate::vm::exotic::regexp::match_all_matches(
             &mut self.heap,
             receiver,
             args,

@@ -9,7 +9,9 @@
 //! The `[[DateValue]]` slot lives on `vm::object::DateObject`; local time comes
 //! from `chrono`, which is the only place the process's timezone is available.
 
-use std::cell::{RefCell, RefMut};
+pub use crate::vm::exotic::date::{date_as_function, date_to_string};
+pub(crate) use crate::vm::exotic::date::{as_date, date_value};
+
 use std::rc::Rc;
 
 use chrono::{Datelike, Local, TimeZone, Timelike, Utc};
@@ -17,32 +19,11 @@ use chrono::{Datelike, Local, TimeZone, Timelike, Utc};
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::native::NativeEntry;
-use crate::vm::object::DateObject;
 use crate::vm::value::Value;
 
-/// Downcast a receiver to `DateObject`, raising the TypeError the spec asks for
-/// when a Date method is applied to something else.
-fn as_date<'a>(this: &'a Value, method: &str) -> Result<RefMut<'a, DateObject>, RuntimeError> {
-    let Value::Object(obj_ref) = this else {
-        return Err(RuntimeError::TypeError(format!(
-            "Date.prototype.{method} called on a non-object"
-        )));
-    };
-    let borrowed = obj_ref.borrow_mut();
-    if borrowed.kind() != crate::vm::property::ObjectKind::Date {
-        return Err(RuntimeError::TypeError(format!(
-            "Date.prototype.{method} called on an incompatible receiver"
-        )));
-    }
-    Ok(RefMut::map(borrowed, |obj| {
-        obj.as_date_mut()
-            .expect("ObjectKind::Date implies DateObject")
-    }))
-}
 
-fn date_value(this: &Value, method: &str) -> Result<f64, RuntimeError> {
-    Ok(as_date(this, method)?.time_value)
-}
+
+
 
 // ── time ↔ components ──────────────────────────────────────────────────────
 
@@ -122,14 +103,7 @@ pub(crate) use crate::vm::exotic::date::{parse_date_string, time_from_components
 
 
 
-/// `Date()` called as a function: same string as `new Date().toString()`.
-pub fn date_as_function(heap: &mut Heap, _args: &[Value]) -> Result<Value, RuntimeError> {
-    let now = Value::Object(heap.alloc(Object::Date(DateObject::new(
-        Utc::now().timestamp_millis() as f64,
-        None,
-    ))));
-    date_to_string(&now, &[])
-}
+
 
 pub fn date_now(_args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(Value::Number(Utc::now().timestamp_millis() as f64))
@@ -244,22 +218,7 @@ pub fn date_to_json(this: &Value) -> Result<Value, RuntimeError> {
     date_to_iso_string(this)
 }
 
-/// `Date.prototype.toString`: `Mon Sep 28 2026 12:00:00 GMT+0800`. The trailing
-/// timezone *name* node prints (`(China Standard Time)`) needs a locale
-/// database this engine does not carry.
-pub fn date_to_string(this: &Value, _args: &[Value]) -> Result<Value, RuntimeError> {
-    let value = date_value(this, "toString")?;
-    if value.is_nan() {
-        return Ok(Value::string("Invalid Date"));
-    }
-    let Some(utc_dt) = Utc.timestamp_millis_opt(value as i64).single() else {
-        return Ok(Value::string("Invalid Date"));
-    };
-    let local = utc_dt.with_timezone(&Local);
-    Ok(Value::string(
-        &local.format("%a %b %d %Y %H:%M:%S GMT%z").to_string(),
-    ))
-}
+
 
 pub fn date_to_date_string(this: &Value) -> Result<Value, RuntimeError> {
     let value = date_value(this, "toDateString")?;

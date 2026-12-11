@@ -71,7 +71,7 @@ impl GlobalBuiltin {
             Self::Boolean => crate::vm::convert::boolean_constructor(args),
             Self::Function => crate::vm::convert::function_constructor(heap, args),
             Self::Symbol => crate::vm::symbols::symbol_constructor(heap, args),
-            Self::Date => crate::builtins::date_as_function(heap, args),
+            Self::Date => crate::vm::exotic::date::date_as_function(heap, args),
             Self::RegExp => crate::vm::exotic::regexp::regexp_construct_value(heap, args, None),
             Self::Promise => Err(RuntimeError::TypeError(
                 "Constructor Promise requires 'new'".to_string(),
