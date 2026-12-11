@@ -310,6 +310,11 @@ impl Module {
 }
 
 impl Module {
+    /// 公开的结构验证入口：编译期已自动调用，宿主/CLI 也可显式复验。
+    pub fn verify(&self) -> Result<(), String> {
+        crate::compiler::verifier::verify(self)
+    }
+
     /// Deterministic, bytecode-only dump for golden tests and `BIUJS_DUMP`.
     ///
     /// It deliberately does **not** include IR annotations: the dump is a

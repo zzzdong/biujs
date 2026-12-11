@@ -16,14 +16,18 @@
 | 批次 | 主题 | 状态 | 主要验收 |
 |---|---|---|---|
 | P0 | 验收基线可信化 | 已完成（2026-12-05） | 官方 harness、suite manifest、逐 test ID 制品与比较器、R1–R7；全量 17920/10655/423，无逐 ID 回退 |
-| P1 | Realm 与全局环境 | 部分完成 | 原型 TLS 已删、Realm 入 Heap、R6/R7 与双 VM 隔离已过；`global`/`global_env`/`intrinsics` 未迁入 Realm，`Builtins` 与 Realm 双份所有权（C6 补齐） |
+| P1 | Realm 与全局环境 | 完成 | 原型 TLS 已删、Realm 入 Heap；C6 起 VM 不再持有 `Builtins`，原型统一从 Realm 取，R6/R7 与双 VM 隔离通过 |
 | P2 | Strict frontend 与 Binding | 已完成（2026-12-06） | 逐函数 strict、块级 cell、BindingId、for 每轮 environment、声明/赋值分离；R2/R3 解除 ignore |
 | P3 | 函数身份、FunctionCode、GC | 完成 | 局部 pc、verifier、R1 行为、Frame 寄存器窗口、指针高位 generation、RootScope 已落地；§6.1 双表示已删除：`Value::Function`/`func_objs`/`materialize_function`/`function_object_id`/`as_object_value` 均为 0 |
-| P4 | 数组、RuntimeOps、NativeSpec | 进行中 | 单一元素模型、NativeSpec/元数据已完成；ToPropertyKey 未单入口、名字分派未删、exotic 与算法未下移、vm⇄builtins 环未断（C1–C7） |
+| P4 | 数组、RuntimeOps、NativeSpec | 完成 | 单一元素模型、RuntimeOps 单入口、NativeSpec 全迁移；C1–C7 删除按名分派、exotic/算法下移，vm→builtins 仅留启动安装 1 处 |
 | P5 | EH/SSA、帧几何、字节码验证 | 待开始 | 逐边 phi、verifier、frame-owned continuation |
 | P6 | Host 与编译器决策 | 待开始 | 嵌入边界、console/$262 迁出、AST 直出评估 |
 
 ## 下一步
+
+**当前（2026-12-11）**：C0–C7 与 P3 双表示删除均已完成；下一步做 P5 的
+IR 显式异常边/逐边 phi、frame-owned continuation 与生成器按帧恢复，
+再评估 P6 的 Host 边界。以下 1–2 是 P3 时期的历史记录，保留作溯源。
 
 1. P3 的 3.1–3.4 完成：FunctionCode 局部 pc、Module verifier、R1 函数身份、
    Frame 持有自己的寄存器窗口（`Rv` 在退帧时交给调用方，生成器快照按帧保存）。
@@ -393,6 +397,14 @@ as_object_value 全仓归零；新增 6 条 R1/身份/new.target 探针。
 三级 lib 275、features 683（1 ignored）、guards 9、golden 1，全绿 / 全量
 17938-10655-405（97.79%），护栏 0/0/3，墙钟 85.4s；基线快照与文档数字
 已刷新（2 条 failed→passed，0 回退）/ 逐 test ID 无回退 / 未完成项：无。
+
+P5（第一批，2026-12-11）：公开 Module::verify()（复用编译期 verifier），
+CLI 增加 `biujs verify <file>` 子命令，run/dump 路径同步显式复验；
+PLAN 状态栏按 C0–C7/P3 结果更正（P1/P4 完成、P5 进行中）。
+依赖计数保持 1 / 三级 lib 275、features 683（1 ignored）、guards 9、
+golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，墙钟 82.5s /
+逐 test ID 无回退 / 未完成项：逐边 phi、frame-owned continuation、生成器
+按帧恢复、P6 Host 边界。
 
 ## 每批验收
 

@@ -26,13 +26,21 @@ fn main() {
     let args = std::env::args().collect::<Vec<_>>();
     if args.len() > 1 {
         if args[1] == "-h" || args[1] == "--help" {
-            eprintln!("Usage: biujs [script_file]");
+            eprintln!("Usage: biujs [verify] <script_file>");
             return;
         }
 
-        // Run a script file. Errors are reported and turned into a non-zero
-        // exit status instead of panicking.
-        let script_file = &args[1];
+        // `biujs verify file.js` 只编译并复验结构，不执行脚本。
+        let verify_only = args[1] == "verify";
+        let script_file = if verify_only {
+            if args.len() < 3 {
+                eprintln!("Usage: biujs verify <script_file>");
+                std::process::exit(2);
+            }
+            &args[2]
+        } else {
+            &args[1]
+        };
         let content = match std::fs::read_to_string(script_file) {
             Ok(content) => content,
             Err(err) => {
@@ -50,6 +58,14 @@ fn main() {
             }
         };
 
+        if let Err(err) = module.verify() {
+            eprintln!("Verify error: {err}");
+            std::process::exit(1);
+        }
+        if verify_only {
+            eprintln!("Verify OK: {script_file}");
+            return;
+        }
         if std::env::var("BIUJS_DUMP").is_ok() {
             eprintln!("{}", module.dump_bytecode());
         }

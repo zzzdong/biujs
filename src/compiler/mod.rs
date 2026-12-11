@@ -7,7 +7,7 @@ pub mod parser;
 pub mod frame_slots;
 pub mod semantic;
 pub mod symbol;
-mod verifier;
+pub(crate) mod verifier;
 
 use std::collections::{HashMap, HashSet};
 
