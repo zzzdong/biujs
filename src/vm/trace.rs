@@ -121,7 +121,7 @@ impl Trace for State {
 impl Trace for VM {
     fn trace(&self, out: &mut Worklist) {
         self.state.trace(out);
-        self.builtins.trace(out);
+        self.heap.realm().trace(out);
         // Realm 的原型表与 builtins 字段指向同一批对象，但表本身也是可达性
         // 入口（注册期后的唯一按名索引）：漏 trace 会让 GC stress 把原型扫走。
         self.heap.realm().trace(out);
@@ -234,10 +234,10 @@ mod tests {
         let mut wl = Worklist::new();
         vm.trace(&mut wl);
         assert!(
-            wl.iter().any(|g| Gc::ptr_eq(g, &vm.builtins.map_prototype)),
+            wl.iter().any(|g| Gc::ptr_eq(g, &vm.heap.realm().prototype("Map").expect("installed prototype"))),
             "Builtins::map_prototype 不在根集里"
         );
-        assert!(wl.iter().any(|g| Gc::ptr_eq(g, &vm.builtins.object_prototype)));
+        assert!(wl.iter().any(|g| Gc::ptr_eq(g, &vm.heap.realm().prototype("Object").expect("installed prototype"))));
     }
 
     /// `Map.prototype.set` 必须**经属性表**可达 —— 这是 GC stress 曾经炸出
@@ -248,12 +248,12 @@ mod tests {
         let mut wl = Worklist::new();
         vm.trace(&mut wl);
         // 第一轮：Builtins 的 prototype
-        assert!(wl.iter().any(|g| Gc::ptr_eq(g, &vm.builtins.map_prototype)));
+        assert!(wl.iter().any(|g| Gc::ptr_eq(g, &vm.heap.realm().prototype("Map").expect("installed prototype"))));
         // 第二轮：从 map_prototype 传播一层，必须能摸到它的方法
         let mut children = Worklist::new();
         let proto = wl
             .iter()
-            .find(|g| Gc::ptr_eq(g, &vm.builtins.map_prototype))
+            .find(|g| Gc::ptr_eq(g, &vm.heap.realm().prototype("Map").expect("installed prototype")))
             .expect("上面已断言过");
         proto.try_borrow().expect("未被借用").trace(&mut children);
         assert!(

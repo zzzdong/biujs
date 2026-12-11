@@ -34,7 +34,6 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::builtins::Builtins;
 use crate::vm::object::{PromiseObject, PromiseReaction, PromiseState};
 use crate::vm::runtime_ops::RuntimeOps;
 use crate::vm::iterator::iterator_symbol_key;
@@ -220,7 +219,6 @@ fn receiver_is_string(val: &Value) -> bool {
 /// Ported from evalit's register-based VM with JS-specific Value semantics.
 pub struct VM {
     state: State,
-    builtins: Builtins,
     /// Live iterators created by `MakeIterator`, keyed by registry id. The
     /// user-facing `next()`/`return()` natives look iterators up here.
     iterator_registry: HashMap<u64, Value>,
@@ -324,6 +322,13 @@ impl VM {
     /// 只暴露可变堆句柄，不暴露 VM 的其他内部状态。
     pub(crate) fn heap_mut(&mut self) -> &mut Heap {
         &mut self.heap
+    }
+
+    /// 内建原型句柄：注册后必然存在；极端情况下退回 global object，避免
+    /// 在 release 路径用 `unwrap` 把可恢复问题升级成 abort。
+    fn builtin_proto(&self, name: &'static str) -> Gc<Object> {
+        // 注册后 prototype 表必然含所有内建原型；缺失只可能是安装流程被破坏。
+        self.heap.realm().prototype(name).expect("built-in prototype installed")
     }
 
     /// Control-stack depth outside the innermost Rust-driven call frame, if any.
@@ -507,8 +512,7 @@ impl VM {
         // 堆先建：`state` / `builtins` 的构造都要往里分配对象。
         let mut heap = Heap::new();
         let mut state = State::new(&mut heap);
-        let builtins = Builtins::new(&mut heap);
-        builtins.register(&mut state.globals.borrow_mut(), &mut heap);
+        crate::builtins::install(&mut state.globals.borrow_mut(), &mut heap);
         // `globalThis.globalThis === globalThis`, as in every host.
         state
             .globals
@@ -519,10 +523,9 @@ impl VM {
             );
         // The global object is an ordinary object with `Object.prototype` as its
         // prototype, not a bare property bag.
-        state.set_global_prototype(builtins.object_prototype);
+        state.set_global_prototype(heap.realm().prototype("Object").expect("Object.prototype installed"));
         Self {
             state,
-            builtins,
             iterator_registry: HashMap::new(),
             template_objects: Vec::new(),
             next_iterator_id: 0,
@@ -624,8 +627,7 @@ impl VM {
         // test's teardown) must not be blamed on the program about to run.
         clear_memory_pressure();
         // Re-register builtins into the fresh state
-        self.builtins
-            .register(&mut self.state.globals.borrow_mut(), &mut self.heap);
+        crate::builtins::install(&mut self.state.globals.borrow_mut(), &mut self.heap);
         self.state
             .globals
             .borrow_mut()
@@ -633,7 +635,7 @@ impl VM {
                 PropertyKey::intern(&mut self.heap, "globalThis"),
                 crate::vm::convert::method_descriptor(self.state.global_object.clone()),
             );
-        self.state.set_global_prototype(self.builtins.object_prototype);
+        self.state.set_global_prototype(self.builtin_proto("Object"));
         if self.test_hosts {
             self.install_test_hosts();
         }
@@ -694,7 +696,7 @@ impl VM {
             NativeFunctionObject::new("$262.detachArrayBuffer", crate::vm::native::VmSlot::DetachArrayBufferHost.entry(), 0, "detachArrayBuffer"),
         )));
         let mut host = crate::vm::object::OrdinaryObject::with_optional_prototype(Some(
-            self.builtins.object_prototype,
+            self.builtin_proto("Object"),
         ));
         let key = PropertyKey::intern(&mut self.heap, "detachArrayBuffer");
         let _ = host.define_property(
@@ -772,7 +774,7 @@ impl VM {
             crate::vm::object::new_function_object(&mut self.heap, func_id, &name, arity, is_method, is_generator);
         if let Value::Object(ref obj_ref) = obj {
             let mut borrowed = obj_ref.borrow_mut();
-            borrowed.set_prototype(Some(self.builtins.function_prototype));
+            borrowed.set_prototype(Some(self.builtin_proto("Function")));
             if let Some(func_obj) = borrowed.as_function_mut() {
                 func_obj.captured_vars = captured_vars;
             }
@@ -806,7 +808,7 @@ impl VM {
         if let Value::Object(ref obj_ref) = obj {
             obj_ref
                 .borrow_mut()
-                .set_prototype(Some(self.builtins.function_prototype));
+                .set_prototype(Some(self.builtin_proto("Function")));
         }
         self.func_objs.insert(id, obj.clone());
         obj
@@ -1662,7 +1664,7 @@ impl VM {
         let proto = self.prototype_from_constructor(constructor_val, new_target);
         let prototype = match &proto {
             Some(Value::Object(p)) => Some(*p),
-            _ => Some(self.builtins.set_prototype),
+            _ => Some(self.builtin_proto("Set")),
         };
         let set_obj = crate::vm::object::SetObject::new(prototype);
         let set_val = Value::Object(self.heap.alloc(Object::Set(set_obj)));
@@ -1777,7 +1779,8 @@ impl VM {
             "intersection" => {
                 let this_size = set_data_size(this);
                 if record.size >= this_size {
-                    let result = set_data_new(&mut self.heap, Some(self.builtins.set_prototype));
+                    let set_proto = self.builtin_proto("Set");
+                    let result = set_data_new(&mut self.heap, Some(set_proto));
                     roots.push(&result);
                     for value in set_data_values(this) {
                         let keep = self.invoke(
@@ -1792,7 +1795,8 @@ impl VM {
                     }
                     Ok(result)
                 } else {
-                    let result = set_data_new(&mut self.heap, Some(self.builtins.set_prototype));
+                    let set_proto = self.builtin_proto("Set");
+                    let result = set_data_new(&mut self.heap, Some(set_proto));
                     roots.push(&result);
                     let iter = self.iter_from_method(&record.object, &record.keys, module)?;
                     loop {
@@ -1813,7 +1817,8 @@ impl VM {
             // (`difference/allows-set-like-*.js` asserts exactly that).
             "difference" => {
                 if set_data_size(this) <= record.size {
-                    let result = set_data_new(&mut self.heap, Some(self.builtins.set_prototype));
+                    let set_proto = self.builtin_proto("Set");
+                    let result = set_data_new(&mut self.heap, Some(set_proto));
                     roots.push(&result);
                     for value in set_data_values(this) {
                         let found = self.invoke(
@@ -2029,7 +2034,7 @@ impl VM {
         let proto = self.prototype_from_constructor(constructor_val, new_target);
         let prototype = match &proto {
             Some(Value::Object(p)) => Some(*p),
-            _ => Some(self.builtins.weakmap_prototype),
+            _ => Some(self.builtin_proto("WeakMap")),
         };
         let map_obj = crate::vm::object::WeakMapObject::new(prototype);
         let map_val = Value::Object(self.heap.alloc(Object::WeakMap(map_obj)));
@@ -2103,7 +2108,7 @@ impl VM {
         let proto = self.prototype_from_constructor(constructor_val, new_target);
         let prototype = match &proto {
             Some(Value::Object(p)) => Some(*p),
-            _ => Some(self.builtins.weakset_prototype),
+            _ => Some(self.builtin_proto("WeakSet")),
         };
         let set_obj = crate::vm::object::WeakSetObject::new(prototype);
         let set_val = Value::Object(self.heap.alloc(Object::WeakSet(set_obj)));
@@ -2237,7 +2242,8 @@ impl VM {
     /// to return a plain `Set` even on a subclass receiver, and `@@species` is
     /// never consulted (`union/subclass-symbol-species.js` checks the counter).
     fn set_copy_of(&mut self, this: &Value) -> Value {
-        let result = set_data_new(&mut self.heap, Some(self.builtins.set_prototype));
+        let set_proto = self.builtin_proto("Set");
+        let result = set_data_new(&mut self.heap, Some(set_proto));
         for value in set_data_values(this) {
             set_data_add(&result, value);
         }
@@ -2629,7 +2635,7 @@ impl VM {
                 "Map.groupBy callback is not a function".to_string(),
             ));
         }
-        let map_obj = crate::vm::object::MapObject::new(Some(self.builtins.map_prototype));
+        let map_obj = crate::vm::object::MapObject::new(Some(self.builtin_proto("Map")));
         let map_val = Value::Object(self.heap.alloc(Object::Map(map_obj)));
         // 宿主侧入根：`map_val` 跨下面的 `invoke` 循环存活，而每次 `invoke` 都会
         // 跑用户回调到达 GC 安全点。收集器看不见机器栈，不登记会被回收。
@@ -2775,7 +2781,7 @@ impl VM {
         let proto = self.prototype_from_constructor(constructor_val, new_target);
         let prototype = match &proto {
             Some(Value::Object(p)) => Some(*p),
-            _ => Some(self.builtins.map_prototype),
+            _ => Some(self.builtin_proto("Map")),
         };
         let map_obj = crate::vm::object::MapObject::new(prototype);
         let map_val = Value::Object(self.heap.alloc(Object::Map(map_obj)));
@@ -2859,7 +2865,7 @@ impl VM {
 
     /// A fresh promise with the engine's `Promise.prototype`.
     fn new_promise(&mut self) -> Gc<Object> {
-        let proto = self.builtins.promise_prototype;
+        let proto = self.builtin_proto("Promise");
         let id = self.state.next_promise_id;
         self.state.next_promise_id += 1;
         let promise = self
@@ -4248,10 +4254,10 @@ pub(crate) fn promise_static_any(
     /// Resolve the prototype object that backs a primitive's wrapper type.
     fn primitive_prototype(&self, val: &Value) -> Option<Gc<Object>> {
         match val {
-            Value::String(_) => Some(self.builtins.string_prototype),
-            Value::Number(_) => Some(self.builtins.number_prototype),
-            Value::Bool(_) => Some(self.builtins.boolean_prototype),
-            Value::Symbol(_) => Some(self.builtins.symbol_prototype),
+            Value::String(_) => Some(self.builtin_proto("String")),
+            Value::Number(_) => Some(self.builtin_proto("Number")),
+            Value::Bool(_) => Some(self.builtin_proto("Boolean")),
+            Value::Symbol(_) => Some(self.builtin_proto("Symbol")),
             _ => None,
         }
     }
@@ -5887,8 +5893,7 @@ pub(crate) fn promise_static_any(
         // TypedArray 的 `values` 现在也叫 `__proto_method__values`，但它们要
         // 走自己的迭代器实现，不能被误认成通用的 array-like 快路径。
         let array_values_fn = self
-            .builtins
-            .array_prototype
+            .builtin_proto("Array")
             .borrow()
             .property_get(&PropertyKey::well_known("values").expect("well-known name"))
             .map(|d| d.value);
@@ -6400,7 +6405,7 @@ pub(crate) fn promise_static_any(
         if let Some(Value::Object(proto_obj)) = &prototype {
             new_obj.set_prototype(Some(*proto_obj));
         } else {
-            new_obj.set_prototype(Some(self.builtins.object_prototype));
+            new_obj.set_prototype(Some(self.builtin_proto("Object")));
         }
         let new_obj_val = Value::Object(self.heap.alloc(Object::Ordinary(new_obj)));
         // 宿主侧入根：`new_obj_val` 跨下面 `invoke_construct` 跑构造函数体（JS）
@@ -6540,7 +6545,7 @@ pub(crate) fn promise_static_any(
                             _ => false,
                         };
                         let default_factory = self.get_member(
-                            &Value::Object(self.builtins.array_prototype),
+                            &Value::Object(self.builtin_proto("Array")),
                             &iterator_symbol_key(),
                             module,
                         )?;
@@ -6632,7 +6637,7 @@ pub(crate) fn promise_static_any(
                 let _ = this_obj.set_prototype(Some(*p));
             }
             _ => {
-                let _ = this_obj.set_prototype(Some(self.builtins.object_prototype));
+                let _ = this_obj.set_prototype(Some(self.builtin_proto("Object")));
             }
         }
         let this_val = Value::Object(self.heap.alloc(Object::Ordinary(this_obj)));

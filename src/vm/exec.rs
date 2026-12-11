@@ -2347,7 +2347,7 @@ impl VM {
                 let flags = match constant_at(module, immd(&flags, "MakeRegExp flags")?, "MakeRegExp flags")? {
                     Constant::String(v) => v.to_string(),
                 };
-                let proto = Some(Value::Object(self.builtins.regexp_prototype));
+                let proto = Some(Value::Object(self.builtin_proto("RegExp")));
                 let value = crate::vm::exotic::regexp::regexp_construct_value(
                     &mut self.heap,
                     &[Value::string(&source), Value::string(&flags)],
@@ -2919,7 +2919,7 @@ impl VM {
                         arr.push(val)?;
                     }
                 }
-                arr.set_prototype(Some(self.builtins.array_prototype));
+                arr.set_prototype(Some(self.builtin_proto("Array")));
                 let value = Value::Object(self.heap.alloc(Object::Array(arr)));
                 self.set_value(dst, value)?;
             }
@@ -3056,7 +3056,7 @@ impl VM {
             // ===== Object/Array Operations =====
             Instr::MakeArray { dst } => {
                 let mut arr = crate::vm::object::ArrayObject::new();
-                arr.set_prototype(Some(self.builtins.array_prototype));
+                arr.set_prototype(Some(self.builtin_proto("Array")));
                 let arr_val = Value::Object(self.heap.alloc(Object::Array(arr)));
                 self.set_value(dst, arr_val)?;
             }
@@ -3152,7 +3152,7 @@ impl VM {
         match *inst {
             Instr::MakeObject { dst } => {
                 let mut obj = crate::vm::object::OrdinaryObject::new();
-                obj.set_prototype(Some(self.builtins.object_prototype));
+                obj.set_prototype(Some(self.builtin_proto("Object")));
                 let obj_val = Value::Object(self.heap.alloc(Object::Ordinary(obj)));
                 self.set_value(dst, obj_val)?;
             }
@@ -3911,7 +3911,7 @@ impl VM {
                     if let Value::Object(obj_ref) = &new_obj_val {
                         obj_ref
                             .borrow_mut()
-                            .set_prototype(Some(self.builtins.object_prototype));
+                            .set_prototype(Some(self.builtin_proto("Object")));
                     }
                 }
 

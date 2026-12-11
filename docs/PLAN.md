@@ -334,6 +334,17 @@ golden 1，全绿 / 全量 17936-10655-407，护栏 0/0/3；首轮 runner 墙钟
 81.7s / 80.5s，三次与基线逐 test ID 均无回退 / 逐 test ID 无回退 /
 未完成项：对象辅助、regexp 传统实现、Builtins 原型字段收编、C7、§6.1。
 
+C6（收口，2026-12-11）：删除 VM.builtins 字段与 Builtins 导入，新增
+builtins::install 一次性入口；VM 侧原型改从 heap.realm() 取，Trace 同步改
+从 realm 生根。首次改造让 install 每次 run 新建原型，跨 run 身份漂移，
+features 2 条与 test262 18 条回退；根因是原型身份必须跨 run 稳定，改为
+install 先从 realm 复用已有原型（并注册 ArrayBuffer/DataView），复测清零。
+依赖计数 15→16（两处 install 调用；其余 14 处未变）/ 三级 lib 275、
+features 682（1 ignored）、guards 8、golden 1，全绿 / 全量
+17936-10655-407，护栏 0/0/3，runner 墙钟 80.4s
+（制品 target/qa/c6c-r2.jsonl）/ 逐 test ID 无回退 / 未完成项：
+合并 install 调用点、对象辅助与 regexp 传统实现、C7、§6.1。
+
 ## 每批验收
 
 ```powershell

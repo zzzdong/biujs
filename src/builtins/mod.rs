@@ -276,6 +276,18 @@ impl crate::vm::gc::Trace for Builtins {
     }
 }
 
+/// 一次性安装本 realm 的内建：创建原型并写入全局。
+///
+/// `VM` 只调用这一处，不持有 `Builtins` 类型或字段；原型表归 `Heap::realm`。
+pub fn install(globals: &mut HashMap<PropertyKey, PropertyDescriptor>, heap: &mut Heap) {
+    let builtins = if heap.realm().prototype("Object").is_some() {
+        Builtins::from_realm(heap)
+    } else {
+        Builtins::new(heap)
+    };
+    builtins.register(globals, heap);
+}
+
 impl Builtins {
     pub fn new(heap: &mut Heap) -> Self {
         let object_proto = new_proto(heap, None, "Object");
@@ -394,6 +406,40 @@ impl Builtins {
         let _ = proto.borrow_mut().define_property(heap, PropertyKey::well_known("constructor").expect("well-known name"),
             method_descriptor(fn_val.clone()),
         );
+    }
+
+    /// 从本堆 realm 复用已有原型，保证跨 `run` 的身份稳定。
+    fn from_realm(heap: &Heap) -> Self {
+        let object_prototype = heap
+            .realm()
+            .prototype("Object")
+            .expect("installed Object.prototype");
+        let get = |name: &'static str| heap.realm().prototype(name).unwrap_or(object_prototype);
+        Self {
+            object_prototype,
+            array_prototype: get("Array"),
+            error_prototype: get("Error"),
+            type_error_prototype: get("TypeError"),
+            reference_error_prototype: get("ReferenceError"),
+            range_error_prototype: get("RangeError"),
+            uri_error_prototype: get("URIError"),
+            eval_error_prototype: get("EvalError"),
+            syntax_error_prototype: get("SyntaxError"),
+            boolean_prototype: get("Boolean"),
+            number_prototype: get("Number"),
+            string_prototype: get("String"),
+            function_prototype: get("Function"),
+            symbol_prototype: get("Symbol"),
+            map_prototype: get("Map"),
+            set_prototype: get("Set"),
+            weakmap_prototype: get("WeakMap"),
+            weakset_prototype: get("WeakSet"),
+            date_prototype: get("Date"),
+            regexp_prototype: get("RegExp"),
+            promise_prototype: get("Promise"),
+            arraybuffer_prototype: get("ArrayBuffer"),
+            dataview_prototype: get("DataView"),
+        }
     }
 
     pub fn register(
@@ -996,6 +1042,8 @@ impl Builtins {
         register_wrapper_prototype(heap, "Number", self.number_prototype);
         register_wrapper_prototype(heap, "String", self.string_prototype);
         register_wrapper_prototype(heap, "Symbol", self.symbol_prototype);
+        register_wrapper_prototype(heap, "ArrayBuffer", self.arraybuffer_prototype);
+        register_wrapper_prototype(heap, "DataView", self.dataview_prototype);
         // Error prototypes: `Error(msg)` without `new` still needs the right
         // `[[Prototype]]` on the object it returns.
         register_wrapper_prototype(heap, "Error", self.error_prototype);

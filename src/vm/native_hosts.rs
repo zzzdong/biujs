@@ -321,11 +321,12 @@ impl VM {
         module: &Module,
     ) -> Result<Value, RuntimeError> {
         crate::vm::convert::require_object_coercible(receiver)?;
+        let regexp_proto = self.builtin_proto("RegExp");
         let matches = crate::builtins::match_all_matches(
             &mut self.heap,
             receiver,
             args,
-            Some(Value::Object(self.builtins.regexp_prototype)),
+            Some(Value::Object(regexp_proto)),
         )?;
         let snapshot_val = Value::Object(self.heap.alloc(
             crate::vm::gc::Object::Array(crate::vm::object::ArrayObject::from_vec(matches)),
@@ -1634,7 +1635,7 @@ impl VM {
         let proxy = Self::proxy_construct(&mut self.heap, target, handler)?;
         let revoke = self.make_revoke(proxy.clone());
         let mut result = crate::vm::object::OrdinaryObject::new();
-        result.set_prototype(Some(self.builtins.object_prototype));
+        result.set_prototype(Some(self.builtin_proto("Object")));
         for (field, value) in [("proxy", proxy), ("revoke", revoke)] {
             let key = PropertyKey::intern(&mut self.heap, field);
             let _ = result.define_property(
@@ -4149,7 +4150,7 @@ impl VM {
         match self.array_species_create(receiver, entries.len(), module)? {
             None => {
                 let mut arr = crate::vm::object::ArrayObject::new();
-                arr.set_prototype(Some(self.builtins.array_prototype));
+                arr.set_prototype(Some(self.builtin_proto("Array")));
                 for entry in entries {
                     match entry {
                         Some(v) => arr.push(v.clone())?,
