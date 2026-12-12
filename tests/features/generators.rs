@@ -795,7 +795,7 @@ fn one_vm_can_run_two_programs_without_carrying_state_over() {
         let mut compiler = Compiler::new();
         let module = compiler.compile(source).expect("compiles");
         match vm.run(&module) {
-            Ok(value) => value.to_js_string(),
+            Ok(value) => value.to_string(),
             Err(err) => format!("error: {err}"),
         }
     };

@@ -213,12 +213,17 @@ impl Value {
         }
     }
 
-    /// Convert to number (ToNumber abstract operation)
+    /// 只把**原语**转成数字（ES 7.1.3 的原语分支）。
     ///
-    /// Per ECMAScript spec:
-    /// - String → trim whitespace, if empty → 0, otherwise parse as number
-    /// - `""` → 0, `" \t\n"` → 0, `"42"` → 42.0
-    pub fn to_number(&self) -> f64 {
+    /// B1 契约：调用者必须保证值已是原语（或刚走完 `ToPrimitive`）。需要执行
+    /// 用户代码（`valueOf` / `toString` / `@@toPrimitive`）的对象必须改走
+    /// [`crate::vm::runtime_ops::RuntimeOps::to_number`]。debug 档对对象直接
+    /// panic；release 保留旧的对象降级行为，不让引擎 abort。
+    pub(crate) fn to_number_primitive(&self) -> f64 {
+        debug_assert!(
+            self.is_primitive(),
+            "to_number_primitive called on {self:?}; use RuntimeOps::to_number"
+        );
         match self {
             Value::Undefined => f64::NAN,
             Value::Null => 0.0,
@@ -239,14 +244,23 @@ impl Value {
                 if matches!(prim, Value::Object(_)) {
                     f64::NAN
                 } else {
-                    prim.to_number()
+                    prim.to_number_primitive()
                 }
             }
         }
     }
 
-    /// Convert to string (ToString abstract operation)
-    pub fn to_js_string(&self) -> String {
+    /// 只把**原语**转成字符串（ES 7.1.12 的原语分支）。
+    ///
+    /// B1 契约同 [`Self::to_number_primitive`]：对象必须走
+    /// [`crate::vm::runtime_ops::RuntimeOps::to_string`]，否则会拿到
+    /// `"[object Object]"` 而不是用户 `toString` 的结果。Symbol 在此仍返回
+    /// 描述串——调用方（RuntimeOps）负责在需要时抛 TypeError。
+    pub(crate) fn to_js_string_primitive(&self) -> String {
+        debug_assert!(
+            self.is_primitive(),
+            "to_js_string_primitive called on {self:?}; use RuntimeOps::to_string"
+        );
         match self {
             Value::Undefined => "undefined".to_string(),
             Value::Null => "null".to_string(),
@@ -280,7 +294,7 @@ impl Value {
                     // back to the wrapped primitive.
                     if let Ok(prim) = obj.borrow().to_primitive("string") {
                         if !matches!(prim, Value::Object(_)) {
-                            return prim.to_js_string();
+                            return prim.to_js_string_primitive();
                         }
                     }
                     format!("[object {}]", obj.borrow().class_name())
@@ -304,7 +318,7 @@ impl Value {
                     Ok(v) => v,
                     Err(_) => {
                         // Fallback: use string representation as primitive
-                        Value::string(&self.to_js_string())
+                        Value::string(&self.to_js_string_primitive())
                     }
                 }
             }
@@ -358,21 +372,21 @@ impl Value {
 
             // Number == String: convert string to number
             (Value::Number(_), Value::String(_)) => {
-                let other_num = other.to_number();
+                let other_num = other.to_number_primitive();
                 self.strict_eq(&Value::Number(other_num))
             }
             (Value::String(_), Value::Number(_)) => {
-                let self_num = self.to_number();
+                let self_num = self.to_number_primitive();
                 Value::Number(self_num).strict_eq(other)
             }
 
             // Bool == anything: convert bool to number first
             (Value::Bool(_), _) => {
-                let self_num = Value::Number(self.to_number());
+                let self_num = Value::Number(self.to_number_primitive());
                 self_num.abstract_eq(other)
             }
             (_, Value::Bool(_)) => {
-                let other_num = Value::Number(other.to_number());
+                let other_num = Value::Number(other.to_number_primitive());
                 self.abstract_eq(&other_num)
             }
 
@@ -501,14 +515,14 @@ impl std::ops::Add for Value {
     fn add(self, rhs: Value) -> Value {
         match (&self, &rhs) {
             (Value::String(a), _) => {
-                let b = rhs.to_js_string();
+                let b = rhs.to_js_string_primitive();
                 Value::String(Rc::new(format!("{a}{b}")))
             }
             (_, Value::String(b)) => {
-                let a = self.to_js_string();
+                let a = self.to_js_string_primitive();
                 Value::String(Rc::new(format!("{a}{b}")))
             }
-            _ => Value::Number(self.to_number() + rhs.to_number()),
+            _ => Value::Number(self.to_number_primitive() + rhs.to_number_primitive()),
         }
     }
 }
@@ -517,7 +531,7 @@ impl std::ops::Sub for Value {
     type Output = Value;
 
     fn sub(self, rhs: Value) -> Value {
-        Value::Number(self.to_number() - rhs.to_number())
+        Value::Number(self.to_number_primitive() - rhs.to_number_primitive())
     }
 }
 
@@ -525,7 +539,7 @@ impl std::ops::Mul for Value {
     type Output = Value;
 
     fn mul(self, rhs: Value) -> Value {
-        Value::Number(self.to_number() * rhs.to_number())
+        Value::Number(self.to_number_primitive() * rhs.to_number_primitive())
     }
 }
 
@@ -533,7 +547,7 @@ impl std::ops::Div for Value {
     type Output = Value;
 
     fn div(self, rhs: Value) -> Value {
-        Value::Number(self.to_number() / rhs.to_number())
+        Value::Number(self.to_number_primitive() / rhs.to_number_primitive())
     }
 }
 
@@ -541,7 +555,7 @@ impl std::ops::Rem for Value {
     type Output = Value;
 
     fn rem(self, rhs: Value) -> Value {
-        Value::Number(self.to_number() % rhs.to_number())
+        Value::Number(self.to_number_primitive() % rhs.to_number_primitive())
     }
 }
 
@@ -549,7 +563,7 @@ impl std::ops::Neg for Value {
     type Output = Value;
 
     fn neg(self) -> Value {
-        Value::Number(-self.to_number())
+        Value::Number(-self.to_number_primitive())
     }
 }
 
@@ -653,33 +667,33 @@ mod tests {
 
     #[test]
     fn test_to_number_undefined() {
-        assert!(Value::Undefined.to_number().is_nan());
+        assert!(Value::Undefined.to_number_primitive().is_nan());
     }
 
     #[test]
     fn test_to_number_null() {
-        assert_eq!(Value::Null.to_number(), 0.0);
+        assert_eq!(Value::Null.to_number_primitive(), 0.0);
     }
 
     #[test]
     fn test_to_number_boolean() {
-        assert_eq!(Value::Bool(true).to_number(), 1.0);
-        assert_eq!(Value::Bool(false).to_number(), 0.0);
+        assert_eq!(Value::Bool(true).to_number_primitive(), 1.0);
+        assert_eq!(Value::Bool(false).to_number_primitive(), 0.0);
     }
 
     #[test]
     fn test_to_number_number() {
-        assert_eq!(Value::Number(42.0).to_number(), 42.0);
-        assert_eq!(Value::Number(-3.14).to_number(), -3.14);
+        assert_eq!(Value::Number(42.0).to_number_primitive(), 42.0);
+        assert_eq!(Value::Number(-3.14).to_number_primitive(), -3.14);
     }
 
     #[test]
     fn test_to_number_string() {
-        assert_eq!(Value::String(Rc::new("42".to_string())).to_number(), 42.0);
-        assert_eq!(Value::String(Rc::new("3.14".to_string())).to_number(), 3.14);
+        assert_eq!(Value::String(Rc::new("42".to_string())).to_number_primitive(), 42.0);
+        assert_eq!(Value::String(Rc::new("3.14".to_string())).to_number_primitive(), 3.14);
         assert!(
             Value::String(Rc::new("hello".to_string()))
-                .to_number()
+                .to_number_primitive()
                 .is_nan()
         );
     }
@@ -688,16 +702,16 @@ mod tests {
     fn test_to_number_symbol() {
         assert!(
             Value::Symbol(Rc::new(SymbolData::new(None, 1)))
-                .to_number()
+                .to_number_primitive()
                 .is_nan()
         );
     }
 
     #[test]
     fn test_to_number_empty_string() {
-        assert_eq!(Value::string("").to_number(), 0.0);
-        assert_eq!(Value::string("   ").to_number(), 0.0);
-        assert_eq!(Value::string("\t\n").to_number(), 0.0);
+        assert_eq!(Value::string("").to_number_primitive(), 0.0);
+        assert_eq!(Value::string("   ").to_number_primitive(), 0.0);
+        assert_eq!(Value::string("\t\n").to_number_primitive(), 0.0);
     }
 
     // ──────────────────────── to_primitive ────────────────────────
@@ -734,7 +748,7 @@ mod tests {
             Value::Number(3.0),
         ]);
         let prim = arr.to_primitive("default");
-        assert_eq!(prim.to_js_string(), "1,2,3");
+        assert_eq!(prim.to_js_string_primitive(), "1,2,3");
     }
 
     #[test]
@@ -743,7 +757,7 @@ mod tests {
         let mut heap = crate::vm::gc::Heap::new();
         let arr = new_array_object(&mut heap);
         let prim = arr.to_primitive("default");
-        assert_eq!(prim.to_js_string(), "");
+        assert_eq!(prim.to_js_string_primitive(), "");
     }
 
     #[test]
@@ -756,7 +770,7 @@ mod tests {
             Value::Bool(true),
         ]);
         let prim = arr.to_primitive("default");
-        assert_eq!(prim.to_js_string(), "1,hello,true");
+        assert_eq!(prim.to_js_string_primitive(), "1,hello,true");
     }
 
     // ──────────────────────── abstract_eq ────────────────────────
@@ -797,21 +811,21 @@ mod tests {
 
     #[test]
     fn test_to_string_primitives() {
-        assert_eq!(Value::Undefined.to_js_string(), "undefined");
-        assert_eq!(Value::Null.to_js_string(), "null");
-        assert_eq!(Value::Bool(true).to_js_string(), "true");
-        assert_eq!(Value::Bool(false).to_js_string(), "false");
+        assert_eq!(Value::Undefined.to_js_string_primitive(), "undefined");
+        assert_eq!(Value::Null.to_js_string_primitive(), "null");
+        assert_eq!(Value::Bool(true).to_js_string_primitive(), "true");
+        assert_eq!(Value::Bool(false).to_js_string_primitive(), "false");
     }
 
     #[test]
     fn test_to_string_numbers() {
-        assert_eq!(Value::Number(0.0).to_js_string(), "0");
-        assert_eq!(Value::Number(42.0).to_js_string(), "42");
-        assert_eq!(Value::Number(-5.0).to_js_string(), "-5");
-        assert_eq!(Value::Number(3.14).to_js_string(), "3.14");
-        assert_eq!(Value::Number(f64::NAN).to_js_string(), "NaN");
-        assert_eq!(Value::Number(f64::INFINITY).to_js_string(), "Infinity");
-        assert_eq!(Value::Number(f64::NEG_INFINITY).to_js_string(), "-Infinity");
+        assert_eq!(Value::Number(0.0).to_js_string_primitive(), "0");
+        assert_eq!(Value::Number(42.0).to_js_string_primitive(), "42");
+        assert_eq!(Value::Number(-5.0).to_js_string_primitive(), "-5");
+        assert_eq!(Value::Number(3.14).to_js_string_primitive(), "3.14");
+        assert_eq!(Value::Number(f64::NAN).to_js_string_primitive(), "NaN");
+        assert_eq!(Value::Number(f64::INFINITY).to_js_string_primitive(), "Infinity");
+        assert_eq!(Value::Number(f64::NEG_INFINITY).to_js_string_primitive(), "-Infinity");
     }
 
     // ──────────────────────── strict_eq ────────────────────────

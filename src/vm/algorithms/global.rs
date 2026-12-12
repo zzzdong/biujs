@@ -1,16 +1,14 @@
 //! 全局纯算法：parseInt / parseFloat / decodeURI 的文本解析。
+//!
+//! B1：参数转换（会执行用户代码的部分）由调用方通过 `RuntimeOps` 完成；本模块
+//! 只接收已经转好的 `&str` / `f64`，保持纯算法、不碰 `Value` 的近似转换。
 
 use crate::RuntimeError;
 use crate::vm::gc::Heap;
 use crate::vm::value::Value;
 
-pub fn global_parse_int(args: &[Value]) -> Result<Value, RuntimeError> {
-    let Some(input) = args.first() else {
-        return Ok(Value::Number(f64::NAN));
-    };
-    let text = input.to_js_string();
-    let trimmed = text.trim_start();
-    let radix = args.get(1).map(|v| v.to_number()).unwrap_or(0.0);
+pub fn global_parse_int(input: &str, radix: f64) -> Result<Value, RuntimeError> {
+    let trimmed = input.trim_start();
     let (sign, digits) = match trimmed.strip_prefix('-') {
         Some(rest) => (-1.0, rest),
         None => (1.0, trimmed.strip_prefix('+').unwrap_or(trimmed)),
@@ -54,12 +52,8 @@ pub fn global_parse_int(args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 /// `parseFloat(string)` — parses a leading decimal number.
-pub fn global_parse_float(args: &[Value]) -> Result<Value, RuntimeError> {
-    let Some(input) = args.first() else {
-        return Ok(Value::Number(f64::NAN));
-    };
-    let text = input.to_js_string();
-    let trimmed = text.trim_start();
+pub fn global_parse_float(input: &str) -> Result<Value, RuntimeError> {
+    let trimmed = input.trim_start();
     // Longest prefix that still parses as a number.
     let mut best = f64::NAN;
     let candidate = if let Some(rest) = trimmed.strip_prefix("Infinity") {
@@ -90,7 +84,7 @@ pub fn global_decode_uri(
     args: &[Value],
     _whole_uri: bool,
 ) -> Result<Value, RuntimeError> {
-    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let s = args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default();
     let bytes = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0usize;

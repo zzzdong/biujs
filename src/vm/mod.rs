@@ -861,7 +861,7 @@ impl VM {
                 // friends rely on this; it is the spec's ListFromLength path.
                 let borrowed = obj_ref.borrow();
                 let len_desc = borrowed.property_get(&PropertyKey::well_known("length").expect("well-known name"))?;
-                let len = len_desc.value.to_number();
+                let len = len_desc.value.to_number_primitive();
                 if !len.is_finite() || len < 0.0 {
                     return None;
                 }
@@ -1200,8 +1200,7 @@ impl VM {
                 match args.get(2) {
                     Some(new_target) if !self.is_constructor(new_target, module) => {
                         Err(RuntimeError::TypeError(format!(
-                            "Reflect.construct: {} is not a constructor",
-                            new_target.to_js_string()
+                            "Reflect.construct: {new_target} is not a constructor"
                         )))
                     }
                     new_target => Ok(Some(self.construct_with_new_target(
@@ -1272,7 +1271,7 @@ impl VM {
                 let primitive = self.to_primitive(other, "string", module)?;
                 match &primitive {
                     Value::Symbol(_) => Ok(primitive),
-                    other => Ok(Value::string(&other.to_js_string())),
+                    other => Ok(Value::string(&other.to_js_string_primitive())),
                 }
             }
         }
@@ -2131,9 +2130,9 @@ impl VM {
         // (`{ valueOf() { … } }`), which is observable — the tests count those
         // coercions — so it cannot be a plain `Value::to_number()`.
         let number = if raw_size.is_object() {
-            self.to_primitive(&raw_size, "number", module)?.to_number()
+            self.to_primitive(&raw_size, "number", module)?.to_number_primitive()
         } else {
-            raw_size.to_number()
+            raw_size.to_number_primitive()
         };
         if number.is_nan() {
             return Err(RuntimeError::TypeError(format!(
@@ -3865,7 +3864,7 @@ pub(crate) fn promise_static_any(
                 let primitive = self.to_primitive(&prop_val, "string", module)?;
                 Ok(match &primitive {
                     Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
-                    other => PropertyKey::intern(&mut self.heap, &other.to_js_string()),
+                    other => PropertyKey::intern(&mut self.heap, &other.to_js_string_primitive()),
                 })
             }
         }
@@ -4050,8 +4049,8 @@ pub(crate) fn promise_static_any(
             (Value::String(xs), Value::String(ys)) => Ok(Self::js_string_less(xs, ys)),
             _ => {
                 // Convert to numbers and compare
-                let nx = x.to_number();
-                let ny = y.to_number();
+                let nx = x.to_number_primitive();
+                let ny = y.to_number_primitive();
                 // NaN comparisons always return false
                 if nx.is_nan() || ny.is_nan() {
                     return Ok(false);
@@ -4067,7 +4066,7 @@ pub(crate) fn promise_static_any(
         if matches!((x, y), (Value::String(_), Value::String(_))) {
             return false;
         }
-        x.to_number().is_nan() || y.to_number().is_nan()
+        x.to_number_primitive().is_nan() || y.to_number_primitive().is_nan()
     }
 
     /// Coerce both operands with ToPrimitive (hint "number") for relational

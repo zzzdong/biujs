@@ -53,7 +53,7 @@ fn compiled<'a>(
 }
 
 pub fn regexp_test(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
-    let text = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let text = args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default();
     let mut re = compiled(this, "test")?;
     let matcher = re.compiled.clone().expect("checked above");
     let from = if re.is_global() || re.is_sticky() {
@@ -92,7 +92,7 @@ pub fn regexp_exec(
     this: &Value,
     args: &[Value],
 ) -> Result<Value, RuntimeError> {
-    let text = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let text = args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default();
     let mut re = compiled(this, "exec")?;
     let matcher = re.compiled.clone().expect("checked above");
     let from = if re.is_global() || re.is_sticky() {

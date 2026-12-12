@@ -12,7 +12,7 @@ use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 /// (or UTC). Out-of-range combinations answer `NaN` rather than panicking.
 pub(crate) fn time_from_components(args: &[Value], utc: bool) -> f64 {
     let num = |i: usize| -> f64 {
-        args.get(i).map(|v| v.to_number()).unwrap_or(f64::NAN)
+        args.get(i).map(|v| v.to_number_primitive()).unwrap_or(f64::NAN)
     };
     let year_f = num(0);
     if year_f.is_nan() {
@@ -98,9 +98,9 @@ pub(crate) fn date_value_from_args(args: &[Value]) -> f64 {
                     .unwrap_or(f64::NAN)
             }
             _ => {
-                let n = first.to_number();
+                let n = first.to_number_primitive();
                 if n.is_nan() {
-                    match parse_date_string(&first.to_js_string()) {
+                    match parse_date_string(&first.to_js_string_primitive()) {
                         Some(v) => v,
                         None => f64::NAN,
                     }

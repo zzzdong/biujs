@@ -3,8 +3,10 @@ use std::rc::Rc;
 
 use crate::RuntimeError;
 use crate::vm::gc::{Heap, Object};
+use crate::vm::native::{NativeEntry, VmImpl};
 use crate::vm::object::{JSObject, NativeFunctionObject, OrdinaryObject};
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
+use crate::vm::runtime_ops::RuntimeOps;
 use crate::vm::value::Value;
 
 /// Build the `Math` namespace object.
@@ -24,60 +26,75 @@ pub fn create_math_object(heap: &mut Heap) -> Value {
 
     // 每个方法一条记录：名字 + 实现。实现是 `fn` 指针（非捕获闭包），
     // 所以「是哪个方法」由**注册**决定一次，调用点不再解析字符串。
-    let methods: &[(&str, usize, crate::vm::native::HeapImpl)] = &[
-        ("abs", 1, |_h, _t, a| unary(a, f64::abs)),
-        ("acos", 1, |_h, _t, a| unary(a, f64::acos)),
-        ("acosh", 1, |_h, _t, a| unary(a, f64::acosh)),
-        ("asin", 1, |_h, _t, a| unary(a, f64::asin)),
-        ("asinh", 1, |_h, _t, a| unary(a, f64::asinh)),
-        ("atan", 1, |_h, _t, a| unary(a, f64::atan)),
-        ("atanh", 1, |_h, _t, a| unary(a, f64::atanh)),
-        ("cbrt", 1, |_h, _t, a| unary(a, f64::cbrt)),
-        ("ceil", 1, |_h, _t, a| unary(a, f64::ceil)),
-        ("cos", 1, |_h, _t, a| unary(a, f64::cos)),
-        ("cosh", 1, |_h, _t, a| unary(a, f64::cosh)),
-        ("exp", 1, |_h, _t, a| unary(a, f64::exp)),
-        ("expm1", 1, |_h, _t, a| unary(a, f64::exp_m1)),
-        ("floor", 1, |_h, _t, a| unary(a, f64::floor)),
-        ("log", 1, |_h, _t, a| unary(a, f64::ln)),
-        ("log10", 1, |_h, _t, a| unary(a, f64::log10)),
-        ("log1p", 1, |_h, _t, a| unary(a, f64::ln_1p)),
-        ("log2", 1, |_h, _t, a| unary(a, f64::log2)),
-        ("sin", 1, |_h, _t, a| unary(a, f64::sin)),
-        ("sinh", 1, |_h, _t, a| unary(a, f64::sinh)),
-        ("sqrt", 1, |_h, _t, a| unary(a, f64::sqrt)),
-        ("tan", 1, |_h, _t, a| unary(a, f64::tan)),
-        ("tanh", 1, |_h, _t, a| unary(a, f64::tanh)),
-        ("trunc", 1, |_h, _t, a| unary(a, f64::trunc)),
-        ("round", 1, |_h, _t, a| Ok(Value::Number(js_round(to_arg(a, 0))))),
-        ("fround", 1, |_h, _t, a| Ok(Value::Number(to_arg(a, 0) as f32 as f64))),
-        ("sign", 1, |_h, _t, a| Ok(Value::Number(js_sign(to_arg(a, 0))))),
-        ("clz32", 1, |_h, _t, a| {
-            let n = crate::vm::to_uint32(to_arg(a, 0));
+    // B1：所有 `Math` 方法的参数转换都走 RuntimeOps（ToNumber 会执行用户
+    // `valueOf` / `toString`），不再用 Value 上的不可重入 `_primitive` 版本。
+    let methods: &[(&str, usize, VmImpl)] = &[
+        ("abs", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::abs)),
+        ("acos", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::acos)),
+        ("acosh", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::acosh)),
+        ("asin", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::asin)),
+        ("asinh", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::asinh)),
+        ("atan", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::atan)),
+        ("atanh", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::atanh)),
+        ("cbrt", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::cbrt)),
+        ("ceil", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::ceil)),
+        ("cos", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::cos)),
+        ("cosh", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::cosh)),
+        ("exp", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::exp)),
+        ("expm1", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::exp_m1)),
+        ("floor", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::floor)),
+        ("log", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::ln)),
+        ("log10", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::log10)),
+        ("log1p", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::ln_1p)),
+        ("log2", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::log2)),
+        ("sin", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::sin)),
+        ("sinh", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::sinh)),
+        ("sqrt", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::sqrt)),
+        ("tan", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::tan)),
+        ("tanh", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::tanh)),
+        ("trunc", 1, |vm, _t, a, m| unary(&mut ops(vm, m), a, f64::trunc)),
+        ("round", 1, |vm, _t, a, m| {
+            Ok(Value::Number(js_round(to_arg(&mut ops(vm, m), a, 0)?)))
+        }),
+        ("fround", 1, |vm, _t, a, m| {
+            Ok(Value::Number(to_arg(&mut ops(vm, m), a, 0)? as f32 as f64))
+        }),
+        ("sign", 1, |vm, _t, a, m| {
+            Ok(Value::Number(js_sign(to_arg(&mut ops(vm, m), a, 0)?)))
+        }),
+        ("clz32", 1, |vm, _t, a, m| {
+            let n = crate::vm::to_uint32(to_arg(&mut ops(vm, m), a, 0)?);
             Ok(Value::Number(n.leading_zeros() as f64))
         }),
-        ("imul", 2, |_h, _t, a| {
-            let x = crate::vm::to_int32(to_arg(a, 0));
-            let y = crate::vm::to_int32(to_arg(a, 1));
+        ("imul", 2, |vm, _t, a, m| {
+            let x = crate::vm::to_int32(to_arg(&mut ops(vm, m), a, 0)?);
+            let y = crate::vm::to_int32(to_arg(&mut ops(vm, m), a, 1)?);
             Ok(Value::Number(x.wrapping_mul(y) as f64))
         }),
-        ("atan2", 2, |_h, _t, a| {
-            Ok(Value::Number(to_arg(a, 0).atan2(to_arg(a, 1))))
+        ("atan2", 2, |vm, _t, a, m| {
+            let mut o = ops(vm, m);
+            Ok(Value::Number(
+                to_arg(&mut o, a, 0)?.atan2(to_arg(&mut o, a, 1)?),
+            ))
         }),
-        ("pow", 2, |_h, _t, a| {
-            Ok(Value::Number(js_pow(to_arg(a, 0), to_arg(a, 1))))
+        ("pow", 2, |vm, _t, a, m| {
+            let mut o = ops(vm, m);
+            Ok(Value::Number(js_pow(
+                to_arg(&mut o, a, 0)?,
+                to_arg(&mut o, a, 1)?,
+            )))
         }),
-        ("max", 2, |_h, _t, a| Ok(Value::Number(js_max(a)))),
-        ("min", 2, |_h, _t, a| Ok(Value::Number(js_min(a)))),
-        ("hypot", 2, |_h, _t, a| Ok(Value::Number(js_hypot(a)))),
-        ("random", 0, |_h, _t, _a| Ok(Value::Number(pseudo_random()))),
+        ("max", 2, |vm, _t, a, m| Ok(Value::Number(js_max(&mut ops(vm, m), a)?))),
+        ("min", 2, |vm, _t, a, m| Ok(Value::Number(js_min(&mut ops(vm, m), a)?))),
+        ("hypot", 2, |vm, _t, a, m| Ok(Value::Number(js_hypot(&mut ops(vm, m), a)?))),
+        ("random", 0, |_vm, _t, _a, _m| Ok(Value::Number(pseudo_random()))),
     ];
     // Built-in methods are writable, non-enumerable and configurable (ES 17).
     for (name, length, entry) in methods {
         let key = PropertyKey::intern(heap, name);
         let value = super::method_descriptor(Value::Object(heap.alloc(
             Object::NativeFunction(
-                NativeFunctionObject::new(&format!("Math.{name}"), crate::vm::native::NativeEntry::Heap(*entry), *length, name.to_string()),
+                NativeFunctionObject::new(&format!("Math.{name}"), NativeEntry::Vm(*entry), *length, name.to_string()),
             ),
         )));
         let _ = math.define_property(heap, key, value);
@@ -121,14 +138,26 @@ pub fn create_math_object(heap: &mut Heap) -> Value {
     Value::Object(heap.alloc(Object::Ordinary(math)))
 }
 
+/// 构造可重入转换入口：VM 与当前 Module 都由 `VmImpl` 提供。
+fn ops<'vm, 'm>(vm: &'vm mut crate::vm::VM, module: &'m crate::bytecode::Module) -> RuntimeOps<'vm, 'm> {
+    RuntimeOps::new(vm, module)
+}
+
 /// `ToNumber` of the `i`-th argument; a missing argument is `NaN` (ES 20.2.2.x).
-fn to_arg(args: &[Value], i: usize) -> f64 {
-    args.get(i).map(|v| v.to_number()).unwrap_or(f64::NAN)
+fn to_arg(ops: &mut RuntimeOps<'_, '_>, args: &[Value], i: usize) -> Result<f64, RuntimeError> {
+    match args.get(i) {
+        Some(v) => ops.to_number(v),
+        None => Ok(f64::NAN),
+    }
 }
 
 /// 一元数学方法：`Math.<name>(x)` ⇒ `f(ToNumber(x))`。
-fn unary(args: &[Value], f: fn(f64) -> f64) -> Result<Value, RuntimeError> {
-    Ok(Value::Number(f(to_arg(args, 0))))
+fn unary(
+    ops: &mut RuntimeOps<'_, '_>,
+    args: &[Value],
+    f: fn(f64) -> f64,
+) -> Result<Value, RuntimeError> {
+    Ok(Value::Number(f(to_arg(ops, args, 0)?)))
 }
 
 /// ES `Math.sign`: keeps `±0` and `NaN` as they are.
@@ -141,46 +170,46 @@ fn js_sign(x: f64) -> f64 {
 }
 
 /// ES `Math.max`: `NaN` wins; `-0` loses to `+0`.
-fn js_max(args: &[Value]) -> f64 {
+fn js_max(ops: &mut RuntimeOps<'_, '_>, args: &[Value]) -> Result<f64, RuntimeError> {
     let mut best = f64::NEG_INFINITY;
     for v in args {
-        let n = v.to_number();
+        let n = ops.to_number(v)?;
         if n.is_nan() {
-            return f64::NAN;
+            return Ok(f64::NAN);
         }
         if n > best || (n == 0.0 && best == 0.0 && n.is_sign_positive()) {
             best = n;
         }
     }
-    best
+    Ok(best)
 }
 
 /// ES `Math.min`: `NaN` wins; `+0` loses to `-0`.
-fn js_min(args: &[Value]) -> f64 {
+fn js_min(ops: &mut RuntimeOps<'_, '_>, args: &[Value]) -> Result<f64, RuntimeError> {
     let mut best = f64::INFINITY;
     for v in args {
-        let n = v.to_number();
+        let n = ops.to_number(v)?;
         if n.is_nan() {
-            return f64::NAN;
+            return Ok(f64::NAN);
         }
         if n < best || (n == 0.0 && best == 0.0 && n.is_sign_negative()) {
             best = n;
         }
     }
-    best
+    Ok(best)
 }
 
 /// ES `Math.hypot`: an infinity wins over everything, including `NaN`.
-fn js_hypot(args: &[Value]) -> f64 {
+fn js_hypot(ops: &mut RuntimeOps<'_, '_>, args: &[Value]) -> Result<f64, RuntimeError> {
     let mut sum = 0.0f64;
     for v in args {
-        let n = v.to_number();
+        let n = ops.to_number(v)?;
         if n.is_infinite() {
-            return f64::INFINITY;
+            return Ok(f64::INFINITY);
         }
         sum += n * n;
     }
-    sum.sqrt()
+    Ok(sum.sqrt())
 }
 
 /// ES `Math.round`: halves round toward `+∞` (and `-0.5` → `-0`).

@@ -26,7 +26,7 @@ language/computed-property-names	45	0	3
 built-ins/Array	2584	459	38
 built-ins/JSON	132	29	4
 built-ins/WeakSet	77	8	0
-built-ins/Number	296	38	6
+built-ins/Number	298	38	4
 built-ins/Proxy	234	52	25
 language/statements/generators	234	29	3
 language/destructuring	17	2	0

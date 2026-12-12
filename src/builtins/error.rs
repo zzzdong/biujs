@@ -58,11 +58,11 @@ pub fn error_prototype_to_string(
 
     let name = match get("name") {
         None | Some(Value::Undefined) => "Error".to_string(),
-        Some(v) => v.to_js_string(),
+        Some(v) => v.to_js_string_primitive(),
     };
     let message = match get("message") {
         None | Some(Value::Undefined) => String::new(),
-        Some(v) => v.to_js_string(),
+        Some(v) => v.to_js_string_primitive(),
     };
 
     let result = if name.is_empty() {

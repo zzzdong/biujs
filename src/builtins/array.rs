@@ -189,7 +189,7 @@ fn generic_length(_heap: &mut Heap, obj: &Value) -> u64 {
         Value::Object(o) => o
             .borrow()
             .property_get(&PropertyKey::well_known("length").expect("well-known name"))
-            .map(|d| d.value.to_number()),
+            .map(|d| d.value.to_number_primitive()),
         _ => None,
     };
     let n = raw.unwrap_or(f64::NAN);
@@ -810,7 +810,7 @@ pub fn array_join(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Value,
             let sep = if args.is_empty() {
                 ","
             } else {
-                &args[0].to_js_string()
+                &args[0].to_js_string_primitive()
             };
             return Ok(Value::string(&array_obj.join(sep)));
         }
@@ -818,7 +818,7 @@ pub fn array_join(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Value,
     to_object(heap, obj)?;
     let separator = args
         .first()
-        .map(|v| v.to_js_string())
+        .map(|v| v.to_js_string_primitive())
         .unwrap_or_else(|| ",".to_string());
     let len = generic_length(heap, obj);
     if len == 0 {
@@ -845,7 +845,7 @@ pub fn array_join(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Value,
         written = k;
         let value = generic_get(heap, obj, k);
         if !matches!(value, Value::Undefined | Value::Null) {
-            out.push_str(&value.to_js_string());
+            out.push_str(&value.to_js_string_primitive());
         }
     }
     let separators_after = len - 1;
@@ -906,7 +906,7 @@ pub fn array_flat(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Value,
     let depth = match args.first() {
         None => 1usize,
         Some(v) => {
-            let n = v.to_number();
+            let n = v.to_number_primitive();
             if n.is_nan() || n <= 0.0 {
                 0usize
             } else if n.is_infinite() {
@@ -1097,7 +1097,7 @@ impl crate::vm::native::ArrayOp {
             Op::Splice => array_splice(heap, obj, args),
             Op::IndexOf => array_index_of(heap, obj, args),
             Op::LastIndexOf => array_last_index_of(heap, obj, args),
-            Op::ToLocaleString => Ok(Value::string(&obj.to_js_string())),
+            Op::ToLocaleString => Ok(Value::string(&obj.to_js_string_primitive())),
             Op::ToString => super::dispatch_to_string(heap, obj),
             // 以下一族由 VM 的回调宿主处理，不会走到纯实现兜底。
             Op::Map

@@ -34,7 +34,7 @@ pub fn to_object(heap: &mut Heap, value: &Value) -> Result<Value, RuntimeError> 
 }
 
 pub fn to_integer_or_infinity(value: Option<&Value>) -> i64 {
-    let n = value.map(|v| v.to_number()).unwrap_or(f64::NAN);
+    let n = value.map(|v| v.to_number_primitive()).unwrap_or(f64::NAN);
     if n.is_nan() {
         return 0;
     }
@@ -89,7 +89,7 @@ pub fn to_string_throwing(value: &Value) -> Result<String, RuntimeError> {
         Value::Symbol(_) => Err(RuntimeError::TypeError(
             "Cannot convert a Symbol value to a string".to_string(),
         )),
-        _ => Ok(value.to_js_string()),
+        _ => Ok(value.to_js_string_primitive()),
     }
 }
 
@@ -98,7 +98,7 @@ pub fn to_number_throwing(value: &Value) -> Result<f64, RuntimeError> {
         Value::Symbol(_) => Err(RuntimeError::TypeError(
             "Cannot convert a Symbol value to a number".to_string(),
         )),
-        _ => Ok(value.to_number()),
+        _ => Ok(value.to_number_primitive()),
     }
 }
 
@@ -590,7 +590,7 @@ pub fn number_to_precision_ready(n: f64, prec: Option<i64>) -> Result<Value, Run
 }
 
 pub fn global_encode_uri(args: &[Value], whole_uri: bool) -> Result<Value, RuntimeError> {
-    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let s = args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default();
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         let keep = b.is_ascii_alphanumeric()
@@ -655,7 +655,7 @@ pub fn error_constructor(heap: &mut Heap, error_type: ErrorType, args: &[Value])
     // VM installs the constructor's `prototype` afterwards.
     let message = match args.first() {
         None | Some(Value::Undefined) => None,
-        Some(v) => Some(v.to_js_string()),
+        Some(v) => Some(v.to_js_string_primitive()),
     };
 
     // `Error(...)` called *without* `new` must still produce an object whose
@@ -690,7 +690,7 @@ pub fn number_constructor(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.is_empty() {
         Ok(Value::Number(0.0))
     } else {
-        Ok(Value::Number(args[0].to_number()))
+        Ok(Value::Number(args[0].to_number_primitive()))
     }
 }
 
@@ -721,7 +721,7 @@ pub fn string_constructor(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.is_empty() {
         Ok(Value::string(""))
     } else {
-        let s = args[0].to_js_string();
+        let s = args[0].to_js_string_primitive();
         if s.len() > 1024 * 1024 * 256 {
             return Err(RuntimeError::RangeError("String too long".to_string()));
         }

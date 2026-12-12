@@ -394,7 +394,7 @@ impl VM {
                 let borrowed = result_ref.borrow();
                 let len = borrowed
                     .property_get(&PropertyKey::well_known("length").expect("well-known name"))
-                    .map(|d| d.value.to_number() as usize)
+                    .map(|d| d.value.to_number_primitive() as usize)
                     .unwrap_or(0);
                 (0..len)
                     .filter_map(|i| {
@@ -569,7 +569,7 @@ impl VM {
                     return Ok(Value::string(""));
                 };
                 let primitive = self.to_primitive(value, "string", module)?;
-                Ok(Value::string(&primitive.to_js_string()))
+                Ok(Value::string(&primitive.to_js_string_primitive()))
             }
             Op::ProxyCtor => Err(RuntimeError::TypeError(
                 "Constructor Proxy requires 'new'".to_string(),
@@ -856,9 +856,9 @@ impl VM {
         }
         let text = match this {
             Value::Object(_) => {
-                self.to_primitive(this, "string", module)?.to_js_string()
+                self.to_primitive(this, "string", module)?.to_js_string_primitive()
             }
-            other => other.to_js_string(),
+            other => other.to_js_string_primitive(),
         };
         let lim = match args.get(1) {
             None | Some(Value::Undefined) => u32::MAX,
@@ -874,9 +874,9 @@ impl VM {
         };
         let separator_text = match &separator {
             Value::Object(_) => {
-                self.to_primitive(&separator, "string", module)?.to_js_string()
+                self.to_primitive(&separator, "string", module)?.to_js_string_primitive()
             }
-            other => other.to_js_string(),
+            other => other.to_js_string_primitive(),
         };
         if lim == 0 {
             return Ok(self.new_array_from_vec(Vec::new()));
@@ -1015,7 +1015,7 @@ impl VM {
                 }
             }
         } else {
-            let needle = search.to_js_string();
+            let needle = search.to_js_string_primitive();
             if !needle.is_empty() {
                 if global {
                     let mut from = 0usize;
@@ -1048,7 +1048,7 @@ impl VM {
             call_args.push(Value::string(text.as_str()));
             let replacement = self
                 .invoke(&replacer, Value::Undefined, &call_args, module)?
-                .to_js_string();
+                .to_js_string_primitive();
             out.push_str(&replacement);
             last = end;
         }
@@ -1084,9 +1084,9 @@ impl VM {
         // `ToString(S)` — a user `toString` runs here.
         let text = match &string_arg {
             Value::Object(_) => {
-                self.to_primitive(&string_arg, "string", module)?.to_js_string()
+                self.to_primitive(&string_arg, "string", module)?.to_js_string_primitive()
             }
-            other => other.to_js_string(),
+            other => other.to_js_string_primitive(),
         };
         let receiver = Value::string(&text);
         match symbol {
@@ -1161,7 +1161,7 @@ impl VM {
             call_args.push(Value::string(text));
             let replacement = self
                 .invoke(&replace_value, Value::Undefined, &call_args, module)?
-                .to_js_string();
+                .to_js_string_primitive();
             out.push_str(&replacement);
             last = whole.end();
             if !global {
@@ -2241,7 +2241,7 @@ impl VM {
             // `with(index, value)`：返回**新**视图，指定下标换成新值（不改动原视图）；
             // 下标越界是 RangeError（ES 23.2.3.30）。
             "with" => {
-                let raw = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
+                let raw = args.first().map(|v| v.to_number_primitive()).unwrap_or(f64::NAN);
                 let idx = if raw.is_nan() { 0.0 } else { raw.trunc() };
                 let i = if idx < 0.0 { len as f64 + idx } else { idx };
                 if i < 0.0 || i >= len as f64 {
@@ -2283,7 +2283,7 @@ impl VM {
                                 &[out[j - 1].clone(), out[j].clone()],
                                 module,
                             )?;
-                            if r.to_number() > 0.0 {
+                            if r.to_number_primitive() > 0.0 {
                                 out.swap(j - 1, j);
                                 j -= 1;
                             } else {
@@ -2294,8 +2294,8 @@ impl VM {
                     }
                 } else {
                     out.sort_by(|a, b| {
-                        a.to_number()
-                            .partial_cmp(&b.to_number())
+                        a.to_number_primitive()
+                            .partial_cmp(&b.to_number_primitive())
                             .unwrap_or(std::cmp::Ordering::Equal)
                     });
                 }
@@ -2335,7 +2335,7 @@ impl VM {
                                     &[out[a].clone(), out[b].clone()],
                                     module,
                                 )?;
-                                if r.to_number() <= 0.0 {
+                                if r.to_number_primitive() <= 0.0 {
                                     buf[k] = out[a].clone();
                                     a += 1;
                                 } else {
@@ -2360,7 +2360,7 @@ impl VM {
                         width *= 2;
                     }
                 } else {
-                    out.sort_by(|a, b| a.to_number().total_cmp(&b.to_number()));
+                    out.sort_by(|a, b| a.to_number_primitive().total_cmp(&b.to_number_primitive()));
                 }
                 self.write_typed_array_elements(receiver, &out);
                 Ok(Some(receiver.clone()))
@@ -2508,7 +2508,7 @@ impl VM {
 
     /// `splice` / `toSpliced` 的 `start`：负数从末尾算，再夹到 `[0, len]`。
     fn splice_start(&self, arg: Option<&Value>, len: usize) -> usize {
-        let raw = arg.map(|v| v.to_number()).unwrap_or(0.0);
+        let raw = arg.map(|v| v.to_number_primitive()).unwrap_or(0.0);
         let idx = if raw.is_nan() { 0.0 } else { raw.trunc() };
         let i = if idx < 0.0 {
             (len as f64 + idx).max(0.0)
@@ -3116,7 +3116,7 @@ impl VM {
                                 &[vals[j - 1].clone(), vals[j].clone()],
                                 module,
                             )?;
-                            if r.to_number() > 0.0 {
+                            if r.to_number_primitive() > 0.0 {
                                 vals.swap(j - 1, j);
                                 j -= 1;
                             } else {
@@ -3126,7 +3126,7 @@ impl VM {
                         i += 1;
                     }
                 } else {
-                    vals.sort_by(|a, b| a.to_js_string().cmp(&b.to_js_string()));
+                    vals.sort_by(|a, b| a.to_js_string_primitive().cmp(&b.to_js_string_primitive()));
                 }
                 Ok(Some(self.array_result_from(receiver, &vals, module)?))
             }
@@ -3136,7 +3136,7 @@ impl VM {
                 let entries = self.array_like_entries(receiver, module)?;
                 let mut vals = Self::dense_entries(&entries);
                 let len = vals.len();
-                let raw = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
+                let raw = args.first().map(|v| v.to_number_primitive()).unwrap_or(f64::NAN);
                 let idx = if raw.is_nan() { 0.0 } else { raw.trunc() };
                 let i = if idx < 0.0 { len as f64 + idx } else { idx };
                 if i < 0.0 || i >= len as f64 {
@@ -3157,7 +3157,7 @@ impl VM {
                 let delete_count = match args.get(1) {
                     None | Some(Value::Undefined) => len - start,
                     Some(v) => {
-                        let n = v.to_number();
+                        let n = v.to_number_primitive();
                         if n.is_nan() {
                             0usize
                         } else {
@@ -3875,7 +3875,7 @@ impl VM {
                     &[x.clone(), y.clone()],
                     module,
                 )?
-                .to_number();
+                .to_number_primitive();
             return Ok(cmp < 0.0);
         }
         let sx = self.sort_to_string(x, module)?;

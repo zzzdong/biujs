@@ -166,7 +166,7 @@ pub fn object_define_property(
     let key = match &args[1] {
         Value::String(s) => PropertyKey::intern(heap, s),
         Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
-        other => PropertyKey::intern(heap, &other.to_js_string()),
+        other => PropertyKey::intern(heap, &other.to_js_string_primitive()),
     };
     let desc = &args[2];
 
@@ -210,7 +210,7 @@ pub fn object_get_own_property_descriptor(
     let key = match &args[1] {
         Value::String(s) => PropertyKey::intern(heap, s),
         Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
-        other => PropertyKey::intern(heap, &other.to_js_string()),
+        other => PropertyKey::intern(heap, &other.to_js_string_primitive()),
     };
 
     let borrowed = obj.borrow();

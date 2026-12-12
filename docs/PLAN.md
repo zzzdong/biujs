@@ -26,7 +26,7 @@
 | P5 | EH/SSA、帧几何、字节码验证 | 完成（2026-12-12，八批） | 逐边 phi、verifier、frame-owned continuation |
 | P6 | Host 与编译器决策 | 完成 | Host trait + StdHost/Test262Host；console 与 $262 迁出语言层；module loader 显式 NotImplemented；CLI 与 test262 共用 VM 核心；AST 直出按计划不做 |
 | B0 | 覆盖护栏 + 文档纠偏 | 完成（2026-12-12） | manifest 三态决策与目录全覆盖断言；3 个 ES5 目录入册；ARCHITECTURE/PLAN/PROJECT 按源码纠偏 |
-| B1 | 可重入转换单入口 | 待开始 | 94+92 处直连归零；Math/parseInt 族探针通过 |
+| B1 | 可重入转换单入口 | 完成（2026-12-12） | 旧名直连归零 + 原语契约；Math/parseInt 族探针通过；Number.parseInt/parseFloat 身份统一 |
 | B2 | 迭代器关闭与完成 | 待开始 | `iter.js` 与 Node 一致；for-of/assignment 定向无回退 |
 | B3 | `slice` 的 `end === undefined` | 待开始 | 2 条探针 + String/Array 各 1 条 feature |
 | B4 | class 绑定与描述符 | 待开始 | 3 条探针；class 定向改善 |
@@ -517,6 +517,22 @@ TLS 原型/`invoke_boundaries` GC 闸门等已删除设施，`PROJECT.md` 的已
 逐 test ID 与逐套件无回退；基线快照与 README/PROJECT/phase2 数字已刷新。
 注：改造方案 §2.4 预期"数字不变"，但 B0 的评估结论是把三个 ES5 目录 Include，
 分母新增 625 条用例，故通过率从 97.79% 变为 97.72%（真实覆盖变化，非回退）。
+
+B1（2026-12-12）：`Value::to_number`/`to_js_string` 改名为
+`*_primitive` 并降为 `pub(crate)`，加 `debug_assert!(is_primitive())` 契约；
+全仓 198 处无参调用机械迁移，旧名归零。debug 档 features 暴露 3 处对象误入
+（`reflect_static` 错误消息、JSON boxed Boolean），已修。`Math` 全族改为
+`VmImpl`（`RuntimeOps::to_number`），`GlobalBuiltin` 的
+parseInt/parseFloat/isNaN/isFinite 同样走 `RuntimeOps`；`Number.parseInt ===
+parseInt`、`Number.parseFloat === parseFloat` 通过共享同一函数对象实现。
+`Number.isNaN`/`Number.isFinite` **按规范**保持与全局版本不同（不做 ToNumber），
+计划 §3.3 的"同理"表述与 ES2015 冲突，已纠正。删除无调用者的 `call_native`
+按名分派死代码。guards 新增旧名扫描与 RuntimeOps 可重入断言；新增
+`tests/features/b1_reentrant_conversion.rs` 钉住 5 组探针。
+三级 lib 276 / features 689（1 ignored）/ guards 10 / golden 1，全绿；
+全量两轮 18225-10974-424（97.73%，护栏 0/0/3，墙钟 84.9s / 84.7s），
+逐 test ID 无回退、2 条 failed→passed（`Number/parseInt.js` / `parseFloat.js`），
+逐套件 `built-ins/Number` 296→298；基线已刷新。
 
 ## 每批验收
 

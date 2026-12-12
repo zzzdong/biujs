@@ -592,10 +592,24 @@ impl Builtins {
         Self::link_constructor_prototype(heap, &bool_fn_val, &self.boolean_prototype, NativeConstruct::Boolean);
         globals.insert(PropertyKey::intern(heap, "Boolean"), method_descriptor(bool_fn_val));
 
+        // B1：全局 parseInt / parseFloat 与 Number 静态属性共享同一个函数对象。
+        // isNaN / isFinite 不在此列 —— Number 版本语义不同（不做 ToNumber）。
+        let shared_number_fns: [(&str, Value); 2] = [
+            ("parseInt", Value::Object(heap.alloc(Object::NativeFunction(
+                NativeFunctionObject::new("parseInt", NativeEntry::Builtin(GlobalBuiltin::ParseInt), 2, "parseInt"),
+            )))),
+            ("parseFloat", Value::Object(heap.alloc(Object::NativeFunction(
+                NativeFunctionObject::new("parseFloat", NativeEntry::Builtin(GlobalBuiltin::ParseFloat), 1, "parseFloat"),
+            )))),
+        ];
+        for (name, value) in &shared_number_fns {
+            globals.insert(PropertyKey::intern(heap, name), method_descriptor(value.clone()));
+        }
+
         let number_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
             NativeFunctionObject::new("Number", crate::vm::native::VmSlot::NumberCtor.entry(), 1, "Number"),
         )));
-        number::register_number_statics(&number_fn_val, &self.number_prototype, heap);
+        number::register_number_statics(&number_fn_val, &self.number_prototype, heap, &shared_number_fns);
         number::register_number_prototype(&self.number_prototype, heap);
         Self::link_constructor_prototype(heap, &number_fn_val, &self.number_prototype, NativeConstruct::Number);
         globals.insert(PropertyKey::intern(heap, "Number"), method_descriptor(number_fn_val));
@@ -994,8 +1008,7 @@ impl Builtins {
         for (name, builtin, length) in [
             ("isNaN", GlobalBuiltin::IsNaN, 1),
             ("isFinite", GlobalBuiltin::IsFinite, 1),
-            ("parseInt", GlobalBuiltin::ParseInt, 2),
-            ("parseFloat", GlobalBuiltin::ParseFloat, 1),
+            // parseInt / parseFloat 已与 Number 静态属性共享同一函数对象（上方）。
             // URI handling (ES 19.2.6): everyday scripts encode query strings
             // and paths, and the engine had no way to do either.
             ("encodeURI", GlobalBuiltin::EncodeURI, 0),
@@ -1102,64 +1115,6 @@ pub fn constructor_prototype_descriptor(value: Value) -> PropertyDescriptor {
 /// errors use this predicate; see `VM`'s `CallMethod`.
 
 
-pub fn call_native(name: &str, args: &[Value], heap: &mut Heap) -> Result<Value, RuntimeError> {
-    match name {
-        "Object" => object::object_constructor(heap, args),
-        "Array" => array::array_constructor(heap, args),
-        "Error" => error::error_constructor(heap, error::ErrorType::Error, args),
-        "TypeError" => error::error_constructor(heap, error::ErrorType::TypeError, args),
-        "ReferenceError" => error::error_constructor(heap, error::ErrorType::ReferenceError, args),
-        "RangeError" => error::error_constructor(heap, error::ErrorType::RangeError, args),
-        "SyntaxError" => error::error_constructor(heap, error::ErrorType::SyntaxError, args),
-        "URIError" => error::error_constructor(heap, error::ErrorType::URIError, args),
-        "EvalError" => error::error_constructor(heap, error::ErrorType::EvalError, args),
-        // `Date()` without `new` returns a *string* (ES 21.4.2.1); `new Date()`
-        // goes through `VM::date_construct` instead.
-        "Date" => date::date_as_function(heap, args),
-        "RegExp" => regexp::regexp_construct_value(heap, args, None),
-        // `Promise(...)` without `new` is a TypeError (ES 27.2.1.1 step 1);
-        // `[[Construct]]` is `VM::promise_construct`.
-        "Promise" => Err(RuntimeError::TypeError(
-            "Constructor Promise requires 'new'".to_string(),
-        )),
-        "parseInt" => global_parse_int(args),
-        "encodeURIComponent" => global_encode_uri(args, false),
-        "encodeURI" => global_encode_uri(args, true),
-        "decodeURIComponent" => global_decode_uri(heap, args, false),
-        "decodeURI" => global_decode_uri(heap, args, true),
-        "parseFloat" => global_parse_float(args),
-        "Boolean" => boolean::boolean_constructor(args),
-        "Number" => number::number_constructor(args),
-        "String" => string::string_constructor(args),
-        "Function" => function::function_constructor(heap, args),
-        "Symbol" => symbol::symbol_constructor(heap, args),
-        // `Map()` without `new` is a TypeError (ES 23.1.1.1 step 1); the
-        // `[[Construct]]` path is `VM::map_construct`, which needs the VM's
-        // iteration protocol for the optional iterable argument.
-        "Map" => Err(RuntimeError::TypeError(
-            "Constructor Map requires 'new'".to_string(),
-        )),
-        // `Set()` without `new` (ES 23.2.1.1 step 1); `[[Construct]]` is
-        // `VM::set_construct`.
-        "Set" => Err(RuntimeError::TypeError(
-            "Constructor Set requires 'new'".to_string(),
-        )),
-        "WeakMap" | "WeakSet" => Err(RuntimeError::TypeError(format!(
-            "Constructor {name} requires 'new'"
-        ))),
-        // ES `isNaN` / `isFinite` coerce their argument with ToNumber first.
-        "isNaN" => Ok(Value::Bool(
-            args.first().map(|v| v.to_number().is_nan()).unwrap_or(true),
-        )),
-        "isFinite" => Ok(Value::Bool(
-            args.first()
-                .map(|v| v.to_number().is_finite())
-                .unwrap_or(false),
-        )),
-        _ => Err(RuntimeError::TypeError(format!("unknown built-in: {name}"))),
-    }
-}
-
 // ─────────────────────────────────────────────────────────
 // Internal dispatch helpers — Number
 // ─────────────────────────────────────────────────────────
@@ -1187,14 +1142,14 @@ fn dispatch_to_string(heap: &mut Heap, obj: &Value) -> Result<Value, RuntimeErro
                         .borrow().as_ordinary()
                     {
                         if let Some(v) = inner.property_get(&PropertyKey::well_known("__value__").expect("well-known name")) {
-                            return Ok(Value::string(&v.value.to_js_string()));
+                            return Ok(Value::string(&v.value.to_js_string_primitive()));
                         }
                     }
-                    Ok(Value::string(&obj.to_js_string()))
+                    Ok(Value::string(&obj.to_js_string_primitive()))
                 }
                 ObjectKind::Number | ObjectKind::String | ObjectKind::Symbol => {
                     // Primitive wrappers stringify to the wrapped primitive.
-                    Ok(Value::string(&obj.to_js_string()))
+                    Ok(Value::string(&obj.to_js_string_primitive()))
                 }
                 // `new Error("x").toString()` is "Error: x": an error instance
                 // stringifies through `Error.prototype.toString`, which by-name
@@ -1214,7 +1169,7 @@ fn dispatch_to_string(heap: &mut Heap, obj: &Value) -> Result<Value, RuntimeErro
             };
             Ok(Value::string(&desc))
         }
-        _ => Ok(Value::string(&obj.to_js_string())),
+        _ => Ok(Value::string(&obj.to_js_string_primitive())),
     }
 }
 

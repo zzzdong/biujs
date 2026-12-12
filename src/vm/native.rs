@@ -64,15 +64,25 @@ pub(crate) enum GlobalBuiltin {
 }
 
 impl GlobalBuiltin {
-    fn call(self, heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
+    fn call(
+        self,
+        vm: &mut VM,
+        args: &[Value],
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        // B1：需要 ToString / ToNumber 的全局函数必须通过 RuntimeOps 转换，
+        // 否则带自定义 `toString` / `valueOf` 的对象会被静默当作
+        // `"[object Object]"` / `NaN`。纯构造分支只用 `heap`，借用互不重叠。
         match self {
-            Self::Object => crate::vm::convert::object_constructor(heap, args),
-            Self::Array => crate::vm::convert::array_constructor(heap, args),
+            Self::Object => crate::vm::convert::object_constructor(&mut vm.heap, args),
+            Self::Array => crate::vm::convert::array_constructor(&mut vm.heap, args),
             Self::Boolean => crate::vm::convert::boolean_constructor(args),
-            Self::Function => crate::vm::convert::function_constructor(heap, args),
-            Self::Symbol => crate::vm::symbols::symbol_constructor(heap, args),
-            Self::Date => crate::vm::exotic::date::date_as_function(heap, args),
-            Self::RegExp => crate::vm::exotic::regexp::regexp_construct_value(heap, args, None),
+            Self::Function => crate::vm::convert::function_constructor(&mut vm.heap, args),
+            Self::Symbol => crate::vm::symbols::symbol_constructor(&mut vm.heap, args),
+            Self::Date => crate::vm::exotic::date::date_as_function(&mut vm.heap, args),
+            Self::RegExp => {
+                crate::vm::exotic::regexp::regexp_construct_value(&mut vm.heap, args, None)
+            }
             Self::Promise => Err(RuntimeError::TypeError(
                 "Constructor Promise requires 'new'".to_string(),
             )),
@@ -85,20 +95,50 @@ impl GlobalBuiltin {
             Self::WeakMap | Self::WeakSet => Err(RuntimeError::TypeError(
                 "Constructor requires 'new'".to_string(),
             )),
-            Self::ParseInt => crate::vm::algorithms::global::global_parse_int(args),
-            Self::ParseFloat => crate::vm::algorithms::global::global_parse_float(args),
+            Self::ParseInt => {
+                let mut ops = crate::vm::runtime_ops::RuntimeOps::new(vm, module);
+                let text = match args.first() {
+                    Some(v) => ops.to_string(v)?,
+                    None => return Ok(Value::Number(f64::NAN)),
+                };
+                let radix = match args.get(1) {
+                    Some(v) => ops.to_number(v)?,
+                    None => 0.0,
+                };
+                crate::vm::algorithms::global::global_parse_int(&text, radix)
+            }
+            Self::ParseFloat => {
+                let mut ops = crate::vm::runtime_ops::RuntimeOps::new(vm, module);
+                let text = match args.first() {
+                    Some(v) => ops.to_string(v)?,
+                    None => return Ok(Value::Number(f64::NAN)),
+                };
+                crate::vm::algorithms::global::global_parse_float(&text)
+            }
             Self::EncodeURI => crate::vm::convert::global_encode_uri(args, true),
             Self::EncodeURIComponent => crate::vm::convert::global_encode_uri(args, false),
-            Self::DecodeURI => crate::vm::algorithms::global::global_decode_uri(heap, args, true),
-            Self::DecodeURIComponent => crate::vm::algorithms::global::global_decode_uri(heap, args, false),
-            Self::IsNaN => Ok(Value::Bool(
-                args.first().map(|v| v.to_number().is_nan()).unwrap_or(true),
-            )),
-            Self::IsFinite => Ok(Value::Bool(
-                args.first()
-                    .map(|v| v.to_number().is_finite())
-                    .unwrap_or(false),
-            )),
+            Self::DecodeURI => {
+                crate::vm::algorithms::global::global_decode_uri(&mut vm.heap, args, true)
+            }
+            Self::DecodeURIComponent => {
+                crate::vm::algorithms::global::global_decode_uri(&mut vm.heap, args, false)
+            }
+            Self::IsNaN => {
+                let mut ops = crate::vm::runtime_ops::RuntimeOps::new(vm, module);
+                let n = match args.first() {
+                    Some(v) => ops.to_number(v)?,
+                    None => f64::NAN,
+                };
+                Ok(Value::Bool(n.is_nan()))
+            }
+            Self::IsFinite => {
+                let mut ops = crate::vm::runtime_ops::RuntimeOps::new(vm, module);
+                let n = match args.first() {
+                    Some(v) => ops.to_number(v)?,
+                    None => return Ok(Value::Bool(false)),
+                };
+                Ok(Value::Bool(n.is_finite()))
+            }
         }
     }
 }
@@ -358,7 +398,7 @@ impl NativeEntry {
     ) -> Result<Value, RuntimeError> {
         match self {
             NativeEntry::Heap(f) => f(&mut vm.heap, this, args),
-            NativeEntry::Builtin(b) => b.call(&mut vm.heap, args),
+            NativeEntry::Builtin(b) => b.call(vm, args, module),
             NativeEntry::Vm(f) => f(vm, this, args, module),
             NativeEntry::VmArray(op) => vm.array_proto_host(op, this, args, module),
             NativeEntry::VmString(op) => vm.string_proto_host(op, this, args, module),

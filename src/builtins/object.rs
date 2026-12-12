@@ -123,7 +123,7 @@ pub fn object_from_entries(heap: &mut super::Heap, args: &[Value]) -> Result<Val
         }
         let key = to_object_get(&entry, &zero);
         let value = to_object_get(&entry, &one);
-        let key = PropertyKey::intern(heap, &key.to_js_string());
+        let key = PropertyKey::intern(heap, &key.to_js_string_primitive());
         let _ = result.define_property(heap, key,
             PropertyDescriptor {
                 value,
@@ -286,7 +286,7 @@ pub fn object_has_own(heap: &mut super::Heap, args: &[Value]) -> Result<Value, R
             let key = match &args[1] {
                 Value::String(s) => PropertyKey::intern(heap, s),
                 Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
-                _ => PropertyKey::intern(heap, &args[1].to_js_string()),
+                _ => PropertyKey::intern(heap, &args[1].to_js_string_primitive()),
             };
             let borrowed = obj_ref.borrow();
             // Check if property exists directly on this object (not in prototype chain)
@@ -407,7 +407,7 @@ pub fn object_has_own_property(
     let key = match args.first() {
         Some(Value::String(s)) => PropertyKey::intern(heap, s),
         Some(Value::Symbol(sym)) => PropertyKey::Symbol(sym.id),
-        Some(other) => PropertyKey::intern(heap, &other.to_js_string()),
+        Some(other) => PropertyKey::intern(heap, &other.to_js_string_primitive()),
         None => return Ok(Value::Bool(false)),
     };
     match obj {
@@ -469,7 +469,7 @@ pub fn object_property_is_enumerable(
     let key = match args.first() {
         Some(Value::String(s)) => PropertyKey::intern(heap, s),
         Some(Value::Symbol(sym)) => PropertyKey::Symbol(sym.id),
-        Some(other) => PropertyKey::intern(heap, &other.to_js_string()),
+        Some(other) => PropertyKey::intern(heap, &other.to_js_string_primitive()),
         None => return Ok(Value::Bool(false)),
     };
     match obj {

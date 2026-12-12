@@ -973,7 +973,7 @@ fn chained_reactions_run_including_when_the_executor_throws() {
         .expect("seen property")
         .value;
     // Same order node reports: the reactions run in the order they were queued.
-    assert_eq!(seen.to_js_string(), "t:1;c:exec;r:2;");
+    assert_eq!(seen.to_string(), "t:1;c:exec;r:2;");
 }
 
 #[test]

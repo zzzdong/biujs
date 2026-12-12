@@ -325,7 +325,7 @@ fn async_outcome(vm: &mut biujs::vm::VM, value: &Value) -> Result<(), String> {
         .map(|d| d.value)
     {
         None | Some(Value::Undefined) => Ok(()),
-        Some(err) => Err(format!("$DONE({})", err.to_js_string())),
+        Some(err) => Err(format!("$DONE({})", err.to_string())),
     }
 }
 

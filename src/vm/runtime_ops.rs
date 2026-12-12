@@ -37,7 +37,7 @@ impl<'vm, 'm> RuntimeOps<'vm, 'm> {
                 "Cannot convert a Symbol value to a string".to_string(),
             ));
         }
-        Ok(primitive.to_js_string())
+        Ok(primitive.to_js_string_primitive())
     }
 
     /// ES 7.1.14 ToPropertyKey：Symbol 直接成为符号键；其余走可重入的
@@ -52,7 +52,7 @@ impl<'vm, 'm> RuntimeOps<'vm, 'm> {
             Value::Symbol(sym) => Ok(PropertyKey::Symbol(sym.id)),
             other => Ok(PropertyKey::intern(
                 &mut self.vm.heap,
-                &other.to_js_string(),
+                &other.to_js_string_primitive(),
             )),
         }
     }
@@ -66,6 +66,6 @@ impl<'vm, 'm> RuntimeOps<'vm, 'm> {
                 "Cannot convert a Symbol value to a number".to_string(),
             ));
         }
-        Ok(primitive.to_number())
+        Ok(primitive.to_number_primitive())
     }
 }

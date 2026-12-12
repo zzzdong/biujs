@@ -35,7 +35,7 @@ pub fn function_prototype_to_string(obj: &Value) -> Result<Value, RuntimeError> 
         }
         borrowed
             .property_get(&PropertyKey::well_known("name").expect("well-known name"))
-            .map(|desc| desc.value.to_js_string())
+            .map(|desc| desc.value.to_js_string_primitive())
             .unwrap_or_default()
     };
     Ok(Value::string(&format!(

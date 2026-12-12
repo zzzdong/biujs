@@ -449,7 +449,7 @@ impl VM {
         // （`instance-length-tointeger` 断言 `length` 仍是 Infinity），
         // 所以不能用 `i64` 的饱和转换。
         let target_length = {
-            let n = target_length.to_number();
+            let n = target_length.to_number_primitive();
             if n.is_nan() {
                 0.0
             } else {
@@ -1363,7 +1363,7 @@ impl VM {
     ) -> Result<Vec<Value>, RuntimeError> {
         let length_key = PropertyKey::well_known("length").expect("well-known name");
         let len = self.get_member(val, &length_key, module)?;
-        let n = len.to_number();
+        let n = len.to_number_primitive();
         if !n.is_finite() || n < 0.0 {
             return Ok(Vec::new());
         }
@@ -1476,7 +1476,7 @@ impl VM {
                         // any other object does not.
                         ObjectKind::String | ObjectKind::Number => {
                             let primitive = self.to_primitive(&item, "string", module)?;
-                            Some(primitive.to_js_string())
+                            Some(primitive.to_js_string_primitive())
                         }
                         _ => None,
                     },
@@ -1497,11 +1497,11 @@ impl VM {
             Value::Object(o) => match o.borrow().kind() {
                 ObjectKind::Number => {
                     let primitive = self.to_primitive(&space, "number", module)?;
-                    Value::Number(primitive.to_number())
+                    Value::Number(primitive.to_number_primitive())
                 }
                 ObjectKind::String => {
                     let primitive = self.to_primitive(&space, "string", module)?;
-                    Value::string(&primitive.to_js_string())
+                    Value::string(&primitive.to_js_string_primitive())
                 }
                 _ => space.clone(),
             },
@@ -1593,13 +1593,18 @@ impl VM {
         match wrapper_kind {
             Some(ObjectKind::Number) => {
                 let primitive = self.to_primitive(&value, "number", module)?;
-                value = Value::Number(primitive.to_number());
+                value = Value::Number(primitive.to_number_primitive());
             }
             Some(ObjectKind::String) => {
                 let primitive = self.to_primitive(&value, "string", module)?;
-                value = Value::string(&primitive.to_js_string());
+                value = Value::string(&primitive.to_js_string_primitive());
             }
-            Some(ObjectKind::Boolean) => value = Value::Bool(value.to_number() != 0.0),
+            Some(ObjectKind::Boolean) => {
+                // 与 Number/String 分支一样先走可重入 ToPrimitive；直接对包装
+                // 对象调用 `to_number_primitive` 会漏掉用户 `valueOf`（B1 契约）。
+                let primitive = self.to_primitive(&value, "number", module)?;
+                value = Value::Bool(primitive.to_number_primitive() != 0.0);
+            }
             _ => {}
         }
 
@@ -1755,7 +1760,7 @@ impl VM {
             ));
         }
         let primitive = self.to_primitive(&text_value, "string", module)?;
-        let text = primitive.to_js_string();
+        let text = primitive.to_js_string_primitive();
         let parsed = crate::vm::algorithms::json::json_parse(&mut self.heap, &text)?;
 
         let reviver = args.get(1).cloned().unwrap_or(Value::Undefined);
@@ -2425,15 +2430,15 @@ impl VM {
                     }
                     Value::String(Rc::new(format!(
                         "{}{}",
-                        lprim.to_js_string(),
-                        rprim.to_js_string()
+                        lprim.to_js_string_primitive(),
+                        rprim.to_js_string_primitive()
                     )))
                 } else if has_symbol {
                     return Err(RuntimeError::TypeError(
                         "Cannot convert a Symbol value to a number".to_string(),
                     ));
                 } else {
-                    Value::Number(lprim.to_number() + rprim.to_number())
+                    Value::Number(lprim.to_number_primitive() + rprim.to_number_primitive())
                 };
                 self.set_value(dst, value)?;
             }
@@ -2754,7 +2759,7 @@ impl VM {
         let Value::Object(target_proto) = proto_value else {
             return Err(RuntimeError::TypeError(format!(
                 "Function has non-object prototype '{}' in instanceof check",
-                proto_value.to_js_string()
+                proto_value.to_js_string_primitive()
             )));
         };
 
@@ -2982,10 +2987,10 @@ impl VM {
                 // An abrupt completion from `ToPrimitive` **propagates**: the
                 // user's `toString`/`valueOf` threw, and `${obj}` / `String(obj)`
                 // must rethrow (ES 12.2.8.5 step 4 `ReturnIfAbrupt`). Falling
-                // back to `src.to_js_string()` here silently turned that into
+                // back to `src.to_js_string_primitive()` here silently turned that into
                 // "[object Object]".
                 let prim = self.to_primitive(&src, "string", module)?;
-                self.set_value(dst, Value::string(&prim.to_js_string()))?;
+                self.set_value(dst, Value::string(&prim.to_js_string_primitive()))?;
             }
             Instr::ToNumber { dst, src } => {
                 // ES 7.1.4 ToNumber: objects convert through
@@ -2993,7 +2998,7 @@ impl VM {
                 // abrupt completion propagates for the same reason as above.
                 let src = self.get_value(src)?;
                 let prim = self.to_primitive(&src, "number", module)?;
-                self.set_value(dst, Value::Number(prim.to_number()))?;
+                self.set_value(dst, Value::Number(prim.to_number_primitive()))?;
             }
             _ => return Ok(false),
         }
@@ -3321,7 +3326,7 @@ impl VM {
                     },
                     _ => {
                         let prop_val = self.get_value(property)?;
-                        prop_val.to_js_string()
+                        prop_val.to_js_string_primitive()
                     }
                 };
 

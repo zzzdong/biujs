@@ -110,7 +110,7 @@ pub fn date_now(_args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 pub fn date_parse(args: &[Value]) -> Result<Value, RuntimeError> {
-    let text = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let text = args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default();
     Ok(Value::Number(
         parse_date_string(&text).unwrap_or(f64::NAN),
     ))
@@ -266,7 +266,7 @@ pub fn date_to_utc_string(this: &Value) -> Result<Value, RuntimeError> {
 }
 
 pub fn date_set_time(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
-    let time = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
+    let time = args.first().map(|v| v.to_number_primitive()).unwrap_or(f64::NAN);
     let mut date = as_date(this, "setTime")?;
     date.time_value = time;
     Ok(Value::Number(time))
@@ -281,13 +281,13 @@ pub fn date_set_full_year(this: &Value, args: &[Value]) -> Result<Value, Runtime
     }
     let (_, month, day, _, hour, min, sec, ms) =
         parts(current as i64, false).unwrap_or((1970, 0, 1, 0, 0, 0, 0, 0));
-    let year = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
+    let year = args.first().map(|v| v.to_number_primitive()).unwrap_or(f64::NAN);
     let month = match args.get(1) {
-        Some(v) => v.to_number() as i64,
+        Some(v) => v.to_number_primitive() as i64,
         None => month as i64,
     };
     let day = match args.get(2) {
-        Some(v) => v.to_number() as i64,
+        Some(v) => v.to_number_primitive() as i64,
         None => day as i64,
     };
     let new = time_from_components(
@@ -339,7 +339,7 @@ pub fn date_set_parts(
         year as f64, month as f64, day as f64, hour as f64, min as f64, sec as f64, ms as f64,
     ];
     for (offset, value) in args.iter().take(count).enumerate() {
-        components[start + offset] = value.to_number();
+        components[start + offset] = value.to_number_primitive();
     }
     let values: Vec<Value> = components.iter().map(|n| Value::Number(*n)).collect();
     let new = time_from_components(&values, utc);
@@ -361,7 +361,7 @@ fn set_one_component(
         return Ok(Value::Number(f64::NAN));
     }
     let parts_now = parts(current as i64, false).unwrap_or((1970, 0, 1, 0, 0, 0, 0, 0));
-    let new_value = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
+    let new_value = args.first().map(|v| v.to_number_primitive()).unwrap_or(f64::NAN);
     let mut components = [
         Value::Number(parts_now.0 as f64),
         Value::Number(parts_now.1 as f64),
@@ -371,7 +371,7 @@ fn set_one_component(
         // `setMonth(month[, date])`
         components[1] = Value::Number(new_value);
         if let Some(d) = args.get(1) {
-            components[2] = Value::Number(d.to_number());
+            components[2] = Value::Number(d.to_number_primitive());
         }
     } else {
         components[2] = Value::Number(new_value);

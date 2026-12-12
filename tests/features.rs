@@ -15,6 +15,8 @@ mod array_live_iteration;
 mod array_read_methods;
 #[path = "features/array_species.rs"]
 mod array_species;
+#[path = "features/b1_reentrant_conversion.rs"]
+mod b1_reentrant_conversion;
 #[path = "features/arrow_functions.rs"]
 mod arrow_functions;
 #[path = "features/arrow_functions_return.rs"]

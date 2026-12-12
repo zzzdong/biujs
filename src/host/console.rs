@@ -90,7 +90,7 @@ fn print_line(
 fn time(args: &[Value]) -> Result<Value, RuntimeError> {
     let label = args
         .first()
-        .map(|v| v.to_js_string())
+        .map(|v| v.to_js_string_primitive())
         .unwrap_or_else(|| "default".to_string());
     TIMERS.with(|timers| {
         timers.borrow_mut().insert(label, std::time::Instant::now());
@@ -102,7 +102,7 @@ fn time(args: &[Value]) -> Result<Value, RuntimeError> {
 fn time_end(args: &[Value]) -> Result<Value, RuntimeError> {
     let label = args
         .first()
-        .map(|v| v.to_js_string())
+        .map(|v| v.to_js_string_primitive())
         .unwrap_or_else(|| "default".to_string());
     match TIMERS.with(|timers| timers.borrow_mut().remove(&label)) {
         Some(instant) => println!("{label}: {:.3}ms", instant.elapsed().as_secs_f64() * 1000.0),
@@ -122,8 +122,8 @@ fn format_arg(heap: &mut Heap, value: &Value) -> String {
         Value::String(s) => s.to_string(),
         Value::Object(_) => match crate::builtins::json_stringify(heap, value) {
             Ok(Some(text)) => text,
-            _ => value.to_js_string(),
+            _ => value.to_js_string_primitive(),
         },
-        _ => value.to_js_string(),
+        _ => value.to_js_string_primitive(),
     }
 }

@@ -66,9 +66,17 @@ fn number_to_string_proto(obj: &Value) -> Result<Value, RuntimeError> {
 // Static methods
 // ─────────────────────────────────────────────────────────
 
-pub fn register_number_statics(number_fn: &Value, _proto: &Gc<Object>, heap: &mut Heap) {
+pub fn register_number_statics(
+    number_fn: &Value,
+    _proto: &Gc<Object>,
+    heap: &mut Heap,
+    shared: &[(&str, Value)],
+) {
     use super::set_static_method_impl;
+    // Number.isNaN/isFinite 不做 ToNumber（ES 20.1.2.3/4）；其余只收 Number。
     let pure: &[(&str, usize, HeapImpl)] = &[
+        // `Number.isNaN` / `Number.isFinite` 与全局版本语义不同（不做 ToNumber），
+        // 规范上本就不是同一个函数对象，只统一 parseInt / parseFloat。
         ("isNaN", 1, |_h, _t, a| number_is_nan(a)),
         ("isFinite", 1, |_h, _t, a| number_is_finite(a)),
         ("isInteger", 1, |_h, _t, a| number_is_integer(a)),
@@ -81,11 +89,21 @@ pub fn register_number_statics(number_fn: &Value, _proto: &Gc<Object>, heap: &mu
                 _ => false,
             }))
         }),
-        ("parseInt", 2, |_h, _t, a| super::global_parse_int(a)),
-        ("parseFloat", 1, |_h, _t, a| super::global_parse_float(a)),
     ];
     for (name, length, f) in pure {
         set_static_method_impl(number_fn, name, heap, NativeEntry::Heap(*f), *length, name);
+    }
+
+    // B1：`Number.parseInt === parseInt` 等身份契约（ES 20.1.2.3/4）。
+    // 函数对象由 install 统一创建，全局与构造器静态属性共享**同一个**对象。
+    for (name, value) in shared {
+        let Value::Object(obj_ref) = number_fn else { break };
+        let key = crate::vm::property::PropertyKey::intern(heap, name);
+        let _ = obj_ref.borrow_mut().define_property(
+            heap,
+            key,
+            super::method_descriptor(value.clone()),
+        );
     }
 
     // Numeric constants live as own properties of the constructor.
@@ -163,18 +181,18 @@ pub fn number_is_integer(args: &[Value]) -> Result<Value, RuntimeError> {
 /// 纯内建兜底（无 VM，参数转换不跑用户代码；正常入口走 VmSlot）。
 pub fn number_to_fixed(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let n = super::require_number(obj)?;
-    let d = args.first().map(|v| v.to_number() as i64).unwrap_or(0);
+    let d = args.first().map(|v| v.to_number_primitive() as i64).unwrap_or(0);
     number_to_fixed_ready(n, Some(d))
 }
 
 pub fn number_to_exponential(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let n = super::require_number(obj)?;
-    let d = args.first().filter(|v| !v.is_undefined()).map(|v| v.to_number() as i64);
+    let d = args.first().filter(|v| !v.is_undefined()).map(|v| v.to_number_primitive() as i64);
     number_to_exponential_ready(n, d)
 }
 
 pub fn number_to_precision(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let n = super::require_number(obj)?;
-    let p = args.first().filter(|v| !v.is_undefined()).map(|v| v.to_number() as i64);
+    let p = args.first().filter(|v| !v.is_undefined()).map(|v| v.to_number_primitive() as i64);
     number_to_precision_ready(n, p)
 }

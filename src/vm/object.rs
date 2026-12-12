@@ -1611,7 +1611,7 @@ impl ArrayObject {
     pub fn join(&self, separator: &str) -> String {
         let render = |v: &Value| match v {
             Value::Undefined | Value::Null => String::new(),
-            other => other.to_js_string(),
+            other => other.to_js_string_primitive(),
         };
         if let Some(dense) = self.dense_elements() {
             return dense.iter().map(render).collect::<Vec<_>>().join(separator);
@@ -1759,7 +1759,7 @@ impl JSObject for ArrayObject {
             // Adjust array length (with the usual ArrayLength validation).
             // `ArraySetLength` throws a *RangeError*; the `String` channel
             // would flatten it into a TypeError, so it travels prefixed.
-            let n = value.to_number();
+            let n = value.to_number_primitive();
             let new_len = crate::vm::convert::validate_array_length(n)
                 .map_err(crate::vm::property::PropertyError::from)?;
             if !self.resize_length(new_len) {
@@ -1838,7 +1838,7 @@ impl JSObject for ArrayObject {
             let n = if matches!(desc.value, Value::Undefined) {
                 self.length as f64
             } else {
-                desc.value.to_number()
+                desc.value.to_number_primitive()
             };
             // `validate_array_length` already builds the right error
             // (`RangeError`); the `String` channel of `define_property`
@@ -2875,7 +2875,7 @@ impl JSObject for RegExpObject {
         value: Value,
     ) -> Result<bool, PropertyError> {
         if key.is("lastIndex") {
-            self.last_index = value.to_number();
+            self.last_index = value.to_number_primitive();
             return Ok(true);
         }
         if ["source", "flags", "global", "sticky", "ignoreCase", "multiline", "dotAll", "unicode", "hasIndices"]
@@ -3420,7 +3420,7 @@ impl TypedArrayObject {
         }
         let number = match value {
             Value::Number(n) => n,
-            other => other.to_number(),
+            other => other.to_number_primitive(),
         };
         let mut buffer = self.buffer.borrow_mut();
         let Some(buf) = buffer.as_array_buffer_mut()

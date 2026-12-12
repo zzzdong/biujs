@@ -139,7 +139,7 @@ fn to_int_n(value: f64, bits: u32, signed: bool) -> u64 {
 fn to_index(value: Option<&Value>) -> Result<usize, RuntimeError> {
     let n = match value {
         None | Some(Value::Undefined) | Some(Value::Null) => 0.0,
-        Some(v) => v.to_number(),
+        Some(v) => v.to_number_primitive(),
     };
     if n.is_nan() {
         return Ok(0);
@@ -298,7 +298,7 @@ pub fn arraybuffer_construct(
     args: &[Value],
     proto: Option<Value>,
 ) -> Result<Value, RuntimeError> {
-    let requested = args.first().map(|v| v.to_number()).unwrap_or(0.0);
+    let requested = args.first().map(|v| v.to_number_primitive()).unwrap_or(0.0);
     let byte_length = checked_byte_length(requested, 1)?;
     Ok(make_buffer(heap, byte_length, proto))
 }
@@ -427,7 +427,7 @@ pub fn dv_set(this: &Value, args: &[Value], ty: DataViewType) -> Result<Value, R
             "DataView write is outside the bounds of the buffer".to_string(),
         ));
     }
-    let value = args.get(1).cloned().unwrap_or(Value::Undefined).to_number();
+    let value = args.get(1).cloned().unwrap_or(Value::Undefined).to_number_primitive();
     let little = args.get(2).map(|v| v.to_boolean()).unwrap_or(false);
     let mut buffer = dv.buffer.borrow_mut();
     let Some(abuf) = buffer.as_array_buffer_mut() else {
@@ -466,7 +466,7 @@ fn source_numbers(
         for i in 0..ta.length {
             out.push(match ta.get_element(i) {
                 Value::Number(n) => n,
-                other => other.to_number(),
+                other => other.to_number_primitive(),
             });
         }
         return Ok(out);
@@ -474,7 +474,7 @@ fn source_numbers(
     let borrowed = obj_ref.borrow();
     let length = borrowed
         .property_get(&PropertyKey::well_known("length").expect("well-known name"))
-        .map(|d| d.value.to_number())
+        .map(|d| d.value.to_number_primitive())
         .unwrap_or(0.0);
     if length.is_nan() || length <= 0.0 {
         return Ok(out);
@@ -483,7 +483,7 @@ fn source_numbers(
     for i in 0..length {
         let element = borrowed
             .property_get(&PropertyKey::element(heap, i as u64))
-            .map(|d| d.value.to_number())
+            .map(|d| d.value.to_number_primitive())
             .unwrap_or(f64::NAN);
         out.push(element);
     }
@@ -512,7 +512,7 @@ pub fn typedarray_construct(
                 .map(|b| b.byte_length())
                 .unwrap_or(0)
         };
-        let offset = args.get(1).map(|v| v.to_number()).unwrap_or(0.0);
+        let offset = args.get(1).map(|v| v.to_number_primitive()).unwrap_or(0.0);
         let offset = if offset.is_nan() { 0.0 } else { offset };
         if offset < 0.0 || offset as usize > buffer_len {
             return Err(RuntimeError::RangeError(
@@ -531,7 +531,7 @@ pub fn typedarray_construct(
         let length = match args.get(2) {
             None => available,
             Some(v) => {
-                let requested = v.to_number();
+                let requested = v.to_number_primitive();
                 if requested.is_nan() {
                     0
                 } else if requested < 0.0 || requested as usize > available {
@@ -554,7 +554,7 @@ pub fn typedarray_construct(
         // A number (or a numeric string) is a *length*; an object is a source to
         // copy, which is why the two cases cannot share a branch.
         other if !matches!(other, Value::Object(_)) => {
-            let requested = other.to_number();
+            let requested = other.to_number_primitive();
             if requested.is_nan() {
                 Vec::new()
             } else if requested < 0.0 || requested.fract() != 0.0 {
@@ -761,7 +761,7 @@ pub fn ta_slice(heap: &mut Heap, this: &Value, args: &[Value]) -> Result<Value, 
     let numbers: Vec<f64> = (0..new_length)
         .map(|i| match ta.get_element(begin + i) {
             Value::Number(n) => n,
-            other => other.to_number(),
+            other => other.to_number_primitive(),
         })
         .collect();
     let kind = ta.kind;
@@ -860,7 +860,7 @@ pub fn ta_last_index_of(this: &Value, args: &[Value]) -> Result<Value, RuntimeEr
     let from = match args.get(1) {
         None => len as isize - 1,
         Some(v) => {
-            let raw = v.to_number();
+            let raw = v.to_number_primitive();
             if raw.is_nan() {
                 len as isize - 1
             } else {
@@ -910,7 +910,7 @@ pub fn ta_join(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let len = ta.length;
     let sep = match args.first() {
         None | Some(Value::Undefined) => ",".to_string(),
-        Some(v) => v.to_js_string(),
+        Some(v) => v.to_js_string_primitive(),
     };
     let mut out = String::new();
     for i in 0..len {
@@ -919,7 +919,7 @@ pub fn ta_join(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
         }
         match ta.get_element(i) {
             Value::Undefined | Value::Null => {}
-            v => out.push_str(&v.to_js_string()),
+            v => out.push_str(&v.to_js_string_primitive()),
         }
     }
     Ok(Value::string(&out))
@@ -942,7 +942,7 @@ pub fn ta_reverse(this: &Value, _args: &[Value]) -> Result<Value, RuntimeError> 
 pub fn ta_at(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let ta = as_typedarray(this, "at")?;
     let len = ta.length;
-    let raw = args.first().map(|v| v.to_number()).unwrap_or(0.0);
+    let raw = args.first().map(|v| v.to_number_primitive()).unwrap_or(0.0);
     let idx = if raw.is_nan() { 0.0 } else { raw.trunc() };
     let i = if idx < 0.0 { len as f64 + idx } else { idx };
     if i < 0.0 || i >= len as f64 {

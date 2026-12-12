@@ -42,7 +42,7 @@ pub const BUILTIN_METHODS: [(&str, usize, fn(&mut Heap, &[Value]) -> Result<Valu
 fn key_from_value(heap: &mut Heap, value: &Value) -> PropertyKey {
     match value {
         Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
-        other => PropertyKey::intern(heap, &other.to_js_string()),
+        other => PropertyKey::intern(heap, &other.to_js_string_primitive()),
     }
 }
 
@@ -123,7 +123,7 @@ pub fn reflect_set_prototype_of(_heap: &mut Heap, args: &[Value]) -> Result<Valu
         other => {
             return Err(RuntimeError::TypeError(format!(
                 "Object prototype may only be an Object or null: {}",
-                other.to_js_string()
+                other.to_js_string_primitive()
             )))
         }
     };

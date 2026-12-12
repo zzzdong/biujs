@@ -37,7 +37,7 @@ pub fn regexp_construct_value(heap: &mut Heap, args: &[Value], proto: Option<Val
         None | Some(Value::Undefined) => (
             String::new(),
             match args.get(1) {
-                Some(f) if !f.is_undefined() => normalise_flags(&f.to_js_string())?,
+                Some(f) if !f.is_undefined() => normalise_flags(&f.to_js_string_primitive())?,
                 _ => String::new(),
             },
         ),
@@ -52,15 +52,15 @@ pub fn regexp_construct_value(heap: &mut Heap, args: &[Value], proto: Option<Val
             };
             // ES 22.2.1.1: with a RegExp argument, `flags` must be undefined.
             let flags = match args.get(1) {
-                Some(v) if !v.is_undefined() => normalise_flags(&v.to_js_string())?,
+                Some(v) if !v.is_undefined() => normalise_flags(&v.to_js_string_primitive())?,
                 _ => own_flags,
             };
             (source, flags)
         }
         Some(v) => (
-            v.to_js_string(),
+            v.to_js_string_primitive(),
             match args.get(1) {
-                Some(f) if !f.is_undefined() => normalise_flags(&f.to_js_string())?,
+                Some(f) if !f.is_undefined() => normalise_flags(&f.to_js_string_primitive())?,
                 _ => String::new(),
             },
         ),
@@ -190,10 +190,10 @@ pub fn match_all_matches(
     let (regexp_val, text) = if is_regexp_receiver(this) {
         (
             this.clone(),
-            args.first().map(|v| v.to_js_string()).unwrap_or_default(),
+            args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default(),
         )
     } else {
-        let text = this.to_js_string();
+        let text = this.to_js_string_primitive();
         let pattern = args.first().cloned().unwrap_or(Value::Undefined);
         // A non-RegExp argument is coerced with a fresh `g` (step 2): the whole
         // point of `matchAll` is *all* matches, so the flag is added for the
@@ -259,7 +259,7 @@ fn matcher_for(heap: &mut Heap, value: &Value) -> Result<(regex::Regex, String),
         };
         Ok((compiled, obj.flags.clone()))
     } else {
-        let source = value.to_js_string();
+        let source = value.to_js_string_primitive();
         let built = regexp_construct_value(heap, &[Value::string(&source)], None)?;
         matcher_for(heap, &built)
     }
@@ -425,7 +425,7 @@ pub fn regexp_replace(
         ));
     }
     let replacement = match args.get(1) {
-        Some(v) => v.to_js_string(),
+        Some(v) => v.to_js_string_primitive(),
         None => "undefined".to_string(),
     };
     let mut out = String::new();

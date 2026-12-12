@@ -45,7 +45,7 @@ pub(crate) fn object_to_locale_string(
     if let Value::Object(obj_ref) = this
         && obj_ref.borrow().kind() == crate::vm::ObjectKind::Array
     {
-        return Ok(Value::string(&this.to_js_string()));
+        return Ok(Value::string(&this.to_js_string_primitive()));
     }
     super::dispatch_to_string(vm.heap_mut(), this)
 }

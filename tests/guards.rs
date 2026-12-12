@@ -262,3 +262,42 @@ fn vm_does_not_depend_on_builtins() {
         );
     }
 }
+
+/// B1：不可重入转换只能存在于 `Value` 的原语分支。内建层一旦重新出现
+/// `.to_number()` / `.to_js_string()`，带自定义 `valueOf`/`toString` 的对象
+/// 就会再次被静默降级（Math.max/parseInt 族探针实测）。
+#[test]
+fn no_approximate_conversion_outside_value_primitives() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("source tree must be readable") {
+            let path = entry.expect("read_dir entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    assert!(!files.is_empty(), "no Rust sources found under src");
+    for path in files {
+        let src = std::fs::read_to_string(&path).expect("source must be readable");
+        for banned in [".to_number()", ".to_js_string()"] {
+            assert!(
+                !src.contains(banned),
+                "{}: 旧的非重入转换 {banned} 复活；请走 RuntimeOps",
+                path.display()
+            );
+        }
+    }
+
+    // `RuntimeOps` 自己必须是可重入的：两个方法都要先 ToPrimitive。
+    let ops = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vm/runtime_ops.rs"),
+    )
+    .expect("runtime_ops.rs must be readable");
+    assert!(ops.contains("to_primitive(value, \"string\")"));
+    assert!(ops.contains("to_primitive(value, \"number\")"));
+}

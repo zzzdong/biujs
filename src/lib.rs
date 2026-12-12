@@ -189,7 +189,7 @@ mod tests {
         let js = "let e = TypeError('bad'); e.name;";
         // Should not throw ReferenceError
         let result = eval(js);
-        assert_eq!(result.to_js_string(), "TypeError");
+        assert_eq!(result.to_js_string_primitive(), "TypeError");
     }
 
     #[test]

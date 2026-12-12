@@ -97,11 +97,11 @@ fn serialize(
             let kind = obj_ref.borrow().kind();
             match kind {
                 // Wrapper objects serialize as their primitive.
-                ObjectKind::Number => Ok(Some(json_number(value.to_number()))),
+                ObjectKind::Number => Ok(Some(json_number(value.to_number_primitive()))),
                 // The wrapped primitive, not `to_boolean` (always true for an
                 // object).
                 ObjectKind::Boolean => Ok(Some(
-                    if value.to_number() != 0.0 {
+                    if value.to_number_primitive() != 0.0 {
                         "true"
                     } else {
                         "false"
@@ -111,7 +111,7 @@ fn serialize(
                 ObjectKind::Function => Ok(None),
                 ObjectKind::String => {
                     let mut out = String::new();
-                    quote_json_string(&value.to_js_string(), &mut out);
+                    quote_json_string(&value.to_js_string_primitive(), &mut out);
                     Ok(Some(out))
                 }
                 _ => {
@@ -173,7 +173,7 @@ fn serialize_array(
         Value::Object(obj_ref) => obj_ref
             .borrow()
             .property_get(&PropertyKey::well_known("length").expect("well-known name"))
-            .map(|d| d.value.to_number())
+            .map(|d| d.value.to_number_primitive())
             .unwrap_or(0.0),
         _ => 0.0,
     };

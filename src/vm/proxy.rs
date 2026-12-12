@@ -156,8 +156,8 @@ impl VM {
                     return Err(RuntimeError::TypeError(format!(
                         "'get' on proxy: property '{}' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '{}' but got '{}')",
                         key.display(&self.heap),
-                        desc.value.to_js_string(),
-                        value.to_js_string()
+                        desc.value.to_js_string_primitive(),
+                        value.to_js_string_primitive()
                     )));
                 }
             }
