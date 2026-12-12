@@ -172,10 +172,12 @@ fn collect_lexical_names(stmts: &[Statement<'_>], out: &mut Vec<(String, bool)>)
             }
             // `class` is lexical too: its name is not a property of the global
             // object either. (`function` declarations *are*, so they stay out.)
-            // A class binding is also **immutable**: `class A {}; A = 1` throws.
+            // ES 14.6: a class *declaration* is a mutable lexical binding —
+            // `class A {}; A = 1` is legal. Only a class *expression*'s internal
+            // name is immutable, and that binding is created in `lower_class`.
             Statement::ClassDeclaration(class) => {
                 if let Some(id) = &class.id {
-                    out.push((id.name.to_string(), true));
+                    out.push((id.name.to_string(), false));
                 }
             }
             _ => {}
@@ -252,7 +254,7 @@ fn collect_binding_kinds(stmts: &[Statement<'_>], out: &mut Vec<(String, bool)>)
             Statement::VariableDeclaration(decl) => push_decl(decl, out),
             Statement::ClassDeclaration(class) => {
                 if let Some(id) = &class.id {
-                    out.push((id.name.to_string(), true));
+                    out.push((id.name.to_string(), false));
                 }
             }
             Statement::FunctionDeclaration(func) => {
@@ -1521,10 +1523,38 @@ impl<'a> JSASTLower<'a> {
             Some(super_expr) => {
                 let parent = self.lower_expression(super_expr);
                 super_ctor = Some(parent);
-                let parent_proto = self.builder.get_property(parent, "prototype");
+                // ES 14.6.14: `extends null` 是合法的 —— 跳过 Get(parent,
+                // "prototype")（对 null 会抛 TypeError），改用 null 作为
+                // Object.create 的原型参数，使 C.prototype 的 [[Prototype]] 为 null。
                 let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
-                self.builder
-                    .call_property(object_fn, "create", vec![parent_proto])
+                let is_null = self.builder.binop(
+                    crate::bytecode::Opcode::StrictEqual,
+                    parent,
+                    Value::Primitive(Primitive::Null),
+                );
+                let null_blk = self.create_block("class_proto_null");
+                let parent_blk = self.create_block("class_proto_parent");
+                let merge_blk = self.create_block("class_proto_merge");
+                let result = self.builder.alloc();
+                self.builder.br_if(is_null, null_blk, parent_blk);
+
+                self.builder.switch_to_block(null_blk);
+                let null_proto = self
+                    .builder
+                    .call_property(object_fn, "create", vec![Value::Primitive(Primitive::Null)]);
+                self.builder.assign(result, null_proto);
+                self.builder.jump(merge_blk);
+
+                self.builder.switch_to_block(parent_blk);
+                let parent_proto = self.builder.get_property(parent, "prototype");
+                let parent_created =
+                    self.builder
+                        .call_property(object_fn, "create", vec![parent_proto]);
+                self.builder.assign(result, parent_created);
+                self.builder.jump(merge_blk);
+
+                self.builder.switch_to_block(merge_blk);
+                result
             }
             None => self.builder.make_object(),
         };
@@ -1636,7 +1666,9 @@ impl<'a> JSASTLower<'a> {
                 self.symbols.leave_scope();
             }
         }
-        let proto_desc = self.data_descriptor(proto, true, false, false);
+        // ES 14.6.14 MakeConstructor(F, false, proto): class 的 `prototype`
+        // 是 `{W: false, E: false, C: false}`；普通函数才是 writable。
+        let proto_desc = self.data_descriptor(proto, false, false, false);
         self.define_property_named(func_obj, "prototype", proto_desc);
         let ctor_desc = self.data_descriptor(func_obj, true, false, true);
         self.define_property_named(proto, "constructor", ctor_desc);

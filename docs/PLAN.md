@@ -29,7 +29,7 @@
 | B1 | 可重入转换单入口 | 完成（2026-12-12） | 旧名直连归零 + 原语契约；Math/parseInt 族探针通过；Number.parseInt/parseFloat 身份统一 |
 | B2 | 迭代器关闭与完成 | 完成（2026-12-12） | `iter.js` 与 Node 一致；GetMethod 语义与 abrupt 完成优先级；for-of 4 条改善 |
 | B3 | `slice` 的 `end === undefined` | 完成（2026-12-12） | 显式 undefined 按 len；三处分派统一；5 条 test262 改善 |
-| B4 | class 绑定与描述符 | 待开始 | 3 条探针；class 定向改善 |
+| B4 | class 绑定与描述符 | 完成（2026-12-12） | 声明可变、prototype 不可写、extends null 合法；3 条 test262 改善 |
 | B5 | catch 作用域捕获 | 待开始 | 5 条 `language/statements/try` |
 | B6 | 字符串 WTF-8 化 | 待开始 | 孤立代理位往返；`length`/`charCodeAt`/`sort` 正确 |
 | B7 | RegExp 翻译层 + 入册 | 待开始 | 基础模式可用；构造期 SyntaxError；RegExp 套件 ≥50% |
@@ -561,6 +561,17 @@ NaN ⇒ +∞ 语义，避免新回退）。新增 `tests/features/b3_slice_undef
 guards 10 / golden 1，全绿；全量两轮 18235-10974-414（97.78%，护栏 0/0/3，
 墙钟 91.4s / 93.3s），逐 test ID 无回退、5 条 failed→passed（Array 2 条、
 String 3 条），基线已刷新。
+
+B4（2026-12-12）：class 声明绑定改为可变词法绑定（`collect_binding_kinds` /
+`collect_lexical_names` 两处），TDZ 与 class 表达式内部名路径未动；class 的
+`prototype` 描述符改为 `{W:false, E:false, C:false}`（普通函数保持 W:true）；
+`extends null` 通过 IR 层的 null 比较 + phi 合并实现，跳过对 null 取
+`"prototype"`，`C.prototype` 以 null 为原型，`C` 的 `[[Prototype]]` 为 null。
+class 表达式内部名在类体内不可见是既有独立缺陷，不在 B4 范围。
+新增 `tests/features/b4_class_semantics.rs`（5 组断言）；三级 lib 276 /
+features 707（1 ignored）/ guards 10 / golden 1，全绿；全量两轮
+18238-10974-411（97.80%，护栏 0/0/3，墙钟 94.3s / 84.5s），逐 test ID 无回退、
+3 条 failed→passed（均在 `language/statements/class`），基线已刷新。
 
 ## 每批验收
 
