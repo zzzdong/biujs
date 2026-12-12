@@ -464,6 +464,14 @@ finally 的正常完成误吃外层 pending throw（1 条 feature 回退），�
 guards 9、golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟
 83.7s（制品 target/qa/p5-r10.jsonl）/ 逐 test ID 无回退 / 未完成项：P6 Host 边界。
 
+P6（第一批，2026-12-12）：建立最小 Host 边界 —— host::Host trait +
+StdHost，console 从 builtins 迁到 host/console.rs，由 Host::install_globals
+安装；VM 持有 Box<dyn Host> 并提供 with_host 嵌入 API；语言内建层不再注册
+console。依赖计数保持 1 / 三级 lib 276、features 683（1 ignored）、guards 9、
+golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟 81.0s
+（制品 target/qa/p6-r1.jsonl）/ 逐 test ID 无回退 / 未完成项：
+$262 迁出 VM、module loader 显式 NotImplemented、CLI 统一走 Host。
+
 ## 每批验收
 
 ```powershell

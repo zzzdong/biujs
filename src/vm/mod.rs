@@ -219,6 +219,8 @@ fn receiver_is_string(val: &Value) -> bool {
 /// Ported from evalit's register-based VM with JS-specific Value semantics.
 pub struct VM {
     state: State,
+    /// 宿主能力（console / 测试 hook）；语言 VM 只经此接口接触外部环境。
+    host: Box<dyn crate::host::Host>,
     /// Live iterators created by `MakeIterator`, keyed by registry id. The
     /// user-facing `next()`/`return()` natives look iterators up here.
     iterator_registry: HashMap<u64, Value>,
@@ -312,6 +314,15 @@ pub struct VM {
 }
 
 impl VM {
+    /// 替换宿主能力并重新安装其全局（嵌入 API；默认宿主见 `host::StdHost`）。
+    pub fn with_host(mut self, host: Box<dyn crate::host::Host>) -> Self {
+        self.host = host;
+        self.host
+            .as_ref()
+            .install_globals(&mut self.heap, &mut self.state.globals.borrow_mut());
+        self
+    }
+
     /// builtins 侧的 `NativeEntry::Vm(f)` 入口需要直接分配/读取对象；
     /// 只暴露可变堆句柄，不暴露 VM 的其他内部状态。
     pub(crate) fn heap_mut(&mut self) -> &mut Heap {
@@ -319,8 +330,13 @@ impl VM {
     }
 
     /// builtins 安装的唯一入口：VM 的构造与每次 `run` 都经这里。
-    fn install_builtins(heap: &mut Heap, globals: &mut HashMap<PropertyKey, PropertyDescriptor>) {
+    fn install_builtins(
+        host: &dyn crate::host::Host,
+        heap: &mut Heap,
+        globals: &mut HashMap<PropertyKey, PropertyDescriptor>,
+    ) {
         crate::builtins::install(globals, heap);
+        host.install_globals(heap, globals);
     }
 
     /// 内建原型句柄：注册后必然存在；极端情况下退回 global object，避免
@@ -523,7 +539,11 @@ impl VM {
         // 堆先建：`state` / `builtins` 的构造都要往里分配对象。
         let mut heap = Heap::new();
         let mut state = State::new(&mut heap);
-        Self::install_builtins(&mut heap, &mut state.globals.borrow_mut());
+        Self::install_builtins(
+            &crate::host::StdHost,
+            &mut heap,
+            &mut state.globals.borrow_mut(),
+        );
         // `globalThis.globalThis === globalThis`, as in every host.
         state
             .globals
@@ -537,6 +557,7 @@ impl VM {
         state.set_global_prototype(heap.realm().prototype("Object").expect("Object.prototype installed"));
         Self {
             state,
+            host: Box::new(crate::host::StdHost),
             iterator_registry: HashMap::new(),
             template_objects: Vec::new(),
             next_iterator_id: 0,
@@ -636,7 +657,11 @@ impl VM {
         // test's teardown) must not be blamed on the program about to run.
         clear_memory_pressure();
         // Re-register builtins into the fresh state
-        Self::install_builtins(&mut self.heap, &mut self.state.globals.borrow_mut());
+        Self::install_builtins(
+            self.host.as_ref(),
+            &mut self.heap,
+            &mut self.state.globals.borrow_mut(),
+        );
         self.state
             .globals
             .borrow_mut()

@@ -120,7 +120,7 @@ fn time_end(args: &[Value]) -> Result<Value, RuntimeError> {
 fn format_arg(heap: &mut Heap, value: &Value) -> String {
     match value {
         Value::String(s) => s.to_string(),
-        Value::Object(_) => match super::json::json_stringify(heap, value) {
+        Value::Object(_) => match crate::builtins::json_stringify(heap, value) {
             Ok(Some(text)) => text,
             _ => value.to_js_string(),
         },

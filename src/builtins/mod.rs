@@ -1,7 +1,6 @@
 mod array;
 mod dispatch;
 mod boolean;
-mod console;
 mod date;
 mod promise;
 mod regexp;
@@ -925,7 +924,6 @@ impl Builtins {
         // `console` — a host object, not part of ES, but the one thing a script
         // cannot do without: without it the only way to observe a value is to
         // `throw` it.
-        globals.insert(PropertyKey::intern(heap, "console"), method_descriptor(console::create_console_object(heap)));
         // `Reflect` (ES 28.1) — the internal methods as functions. Registered
         // before `Proxy` exists on purpose: a proxy handler *is* this list, and
         // building it first is what keeps the proxy work from re-inventing it.
