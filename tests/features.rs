@@ -23,6 +23,8 @@ mod b2_iterator_close;
 mod b3_slice_undefined;
 #[path = "features/b4_class_semantics.rs"]
 mod b4_class_semantics;
+#[path = "features/b5_catch_scope.rs"]
+mod b5_catch_scope;
 #[path = "features/arrow_functions.rs"]
 mod arrow_functions;
 #[path = "features/arrow_functions_return.rs"]

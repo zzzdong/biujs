@@ -304,6 +304,14 @@ fn collect_binding_kinds(stmts: &[Statement<'_>], out: &mut Vec<(String, bool)>)
             Statement::TryStatement(try_stmt) => {
                 collect_binding_kinds(&try_stmt.block.body, out);
                 if let Some(handler) = &try_stmt.handler {
+                    // catch 参数是可写的块级绑定，不是 const。
+                    if let Some(param) = &handler.param {
+                        let mut names = Vec::new();
+                        collect_binding_names(&param.pattern, &mut names);
+                        for name in names {
+                            out.push((name, false));
+                        }
+                    }
                     collect_binding_kinds(&handler.body.body, out);
                 }
                 if let Some(finalizer) = &try_stmt.finalizer {
@@ -526,6 +534,10 @@ fn collect_lexical_names_deep(stmts: &[Statement<'_>], out: &mut Vec<String>) {
             Statement::TryStatement(t) => {
                 collect_lexical_names_deep(&t.block.body, out);
                 if let Some(h) = &t.handler {
+                    // B5: catch 参数也是块级绑定；闭包捕获它时必须进 cell 名单。
+                    if let Some(param) = &h.param {
+                        collect_binding_names(&param.pattern, out);
+                    }
                     collect_lexical_names_deep(&h.body.body, out);
                 }
                 if let Some(f) = &t.finalizer {
@@ -1114,7 +1126,17 @@ impl<'a> JSASTLower<'a> {
         // 函数作用域与块级被捕获绑定都走 cell：后者在声明点建 cell、块退出时回收
         // （P2 §2.5）。这里的名字一定已被 `prepare_captured_locals` 过滤为本函数
         // 绑定的名字，不会误捕获外层同名绑定。
-        self.is_captured_local(name)
+        if !self.is_captured_local(name) {
+            return false;
+        }
+        // B5: 脚本顶层 var/let 与 catch 参数同名时，外部读写必须走全局环境，
+        // 不能误写进 catch 参数的 cell。
+        if (self.global_names.contains(name) || self.script_lexical.contains(name))
+            && !self.block_cells.contains(name)
+        {
+            return false;
+        }
+        true
     }
 
     /// Whether `name` is a captured local, ignoring the symbol table.
@@ -2038,6 +2060,10 @@ impl<'a> JSASTLower<'a> {
     fn binding_id(&self, name: &str) -> u32 {
         self.bindings.borrow_mut().intern(name).index() as u32
     }
+
+    /// Cell id for a binding: normally its bare-name id, but a block binding
+    /// shadowing a script-level name uses the private id assigned at its
+    /// declaration (B5). All cell operations must go through this.
 
     /// A plain string constant (regex source/flags, function names, …). Not a
     /// binding: environment instructions use [`Self::binding_id`] instead.
@@ -3046,6 +3072,16 @@ impl<'a> JSASTLower<'a> {
                 // `"<destructured>"` for those and the leaves were never
                 // declared (`catch-ary` / `catch-obj` families).
                 if let Some(param) = &catch_clause.param {
+                    // B5: 被闭包捕获的 catch 参数要在声明点建 cell（与块内 let
+                    // 同一条路径），否则  读到的是外层/全局的名字。
+                    let mut names = Vec::new();
+                    collect_binding_names(&param.pattern, &mut names);
+                    for name in names {
+                        if self.block_cells.contains(&name) {
+                            let id = self.binding_id(&name);
+                            self.builder.make_cell(id);
+                        }
+                    }
                     self.bind_pattern(&param.pattern, exc_val, false);
                 }
                 if let Some(v) = self.lower_block_like_with_result(&catch_clause.body.body) {
@@ -4339,8 +4375,12 @@ impl<'a> JSASTLower<'a> {
             // single most common test262 shape
             // `var callCount = 0; var f = function () { callCount += 1; };`
             // report 0 instead of 1.
-            if self.global_names.contains(name.as_str())
-                || self.script_lexical.contains(name.as_str())
+            // B5: 块级捕获绑定（含 catch 参数）即使与脚本顶层 var/let 同名也
+            // 必须捕获 cell —— 它活在 catch 自己的环境里，不是那个全局名字。
+            let is_block_cell = self.block_cells.contains(name.as_str());
+            if !is_block_cell
+                && (self.global_names.contains(name.as_str())
+                    || self.script_lexical.contains(name.as_str()))
             {
                 continue;
             }
