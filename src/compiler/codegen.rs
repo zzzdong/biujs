@@ -507,7 +507,7 @@ impl Codegen {
 
                         self.codes.push(Instr::Ret {});
                     }
-                    Instruction::Jump { dst, args: _args } => {
+                    Instruction::Jump { dst } => {
                         // Hand each block parameter over through its stack slot
                         // (see `store_jump_args` for why it must not travel in a
                         // register only).
@@ -542,8 +542,6 @@ impl Codegen {
                         condition,
                         true_blk,
                         false_blk,
-                        true_args: _true_args,
-                        false_args: _false_args,
                     } => {
                         // Hand both branches' parameters over through memory.
                         let true_params = cfg
@@ -650,7 +648,7 @@ impl Codegen {
                             .push((region.as_usize() as isize, self.codes.len() as isize));
                         self.codes.push(Instr::EndTry {});
                     }
-                    Instruction::Throw { value, args: _args } => {
+                    Instruction::Throw { value } => {
                         // 为异常handler的phi参数生成mov指令
                         // 仅处理异常handler后继块，忽略正常跳转目标（死代码）
                         let handlers: Vec<BlockId> = self
@@ -684,7 +682,7 @@ impl Codegen {
                         self.codes
                             .push(Instr::LoadException { dst: reg });
                     }
-                    Instruction::ResumeException { args: _args, region } => {
+                    Instruction::ResumeException { region } => {
                         let handlers: Vec<BlockId> = self
                             .throw_to_handlers
                             .get(&block.id())

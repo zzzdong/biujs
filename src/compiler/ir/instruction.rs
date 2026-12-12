@@ -466,12 +466,9 @@ pub enum Instruction {
         condition: Value,
         true_blk: Value,
         false_blk: Value,
-        true_args: Vec<Value>,
-        false_args: Vec<Value>,
     },
     Jump {
         dst: Value,
-        args: Vec<Value>,
     },
     Halt {
         value: Option<Value>,
@@ -495,13 +492,11 @@ pub enum Instruction {
     },
     Throw {
         value: Value,
-        args: Vec<Value>,
     },
     LoadException {
         dst: Value,
     },
     ResumeException {
-        args: Vec<Value>,
         /// 这条 finally 属于哪条区域（`PushSeh.body`，即 `try` 体入口块）。
         ///
         /// 运行期 `ResumeExc` 靠它在 `seh_stack` 上**按身份**认领记录：
@@ -687,19 +682,8 @@ impl Instruction {
                 condition,
                 true_blk,
                 false_blk,
-                true_args,
-                false_args,
-            } => {
-                let mut used = vec![*condition, *true_blk, *false_blk];
-                used.extend(true_args.iter().cloned());
-                used.extend(false_args.iter().cloned());
-                (vec![], used)
-            }
-            Instruction::Jump { dst, args } => {
-                let mut used = vec![*dst];
-                used.extend(args.iter().cloned());
-                (vec![], used)
-            }
+            } => (vec![], vec![*condition, *true_blk, *false_blk]),
+            Instruction::Jump { dst } => (vec![], vec![*dst]),
             Instruction::MakeIterator {
                 src: iter,
                 dst: result,
@@ -767,18 +751,10 @@ impl Instruction {
             Instruction::PushSeh { .. } => (vec![], vec![]),
             Instruction::PopSeh { .. } => (vec![], vec![]),
             Instruction::PrologueEnd => (vec![], vec![]),
-            Instruction::Throw { value, args } => {
-                let mut used = vec![*value];
-                used.extend(args.iter().cloned());
-                (vec![], used)
-            }
+            Instruction::Throw { value } => (vec![], vec![*value]),
             Instruction::LoadException { dst } => (vec![*dst], vec![]),
-            // `resume_exception` hands its arguments over to the outer handler's
-            // phi parameters, exactly like `throw` does; codegen reads those
-            // values when emitting the moves, so they must count as uses.
-            Instruction::ResumeException { args, .. } => {
-                (vec![], args.iter().cloned().collect())
-            }
+            // phi 实参已归 `Edge.arguments`，指令本身不再携带变量。
+            Instruction::ResumeException { .. } => (vec![], vec![]),
             Instruction::DelayedJump { .. } => (vec![], vec![]),
             Instruction::TypeOf { dst, src } => (vec![*dst], vec![*src]),
             Instruction::TypeOfEnv { dst, .. } => (vec![*dst], vec![]),
@@ -909,53 +885,12 @@ impl std::fmt::Display for Instruction {
                 }
                 Ok(())
             }
-            Instruction::Jump { dst, args } => {
-                write!(f, "jump {dst}")?;
-                if !args.is_empty() {
-                    write!(f, "(")?;
-                    for (i, arg) in args.iter().enumerate() {
-                        write!(f, "{arg}")?;
-                        if i != args.len() - 1 {
-                            write!(f, ", ")?;
-                        }
-                    }
-                    write!(f, ")")?;
-                }
-                Ok(())
-            }
+            Instruction::Jump { dst } => write!(f, "jump {dst}"),
             Instruction::BrIf {
                 condition,
                 true_blk,
                 false_blk,
-                true_args,
-                false_args,
-            } => {
-                write!(f, "br_if {condition}, ")?;
-                write!(f, "{true_blk}")?;
-                if !true_args.is_empty() {
-                    write!(f, "(")?;
-                    for (i, arg) in true_args.iter().enumerate() {
-                        write!(f, "{arg}")?;
-                        if i != true_args.len() - 1 {
-                            write!(f, ", ")?;
-                        }
-                    }
-                    write!(f, ")")?;
-                }
-                write!(f, ", ")?;
-                write!(f, "{false_blk}")?;
-                if !false_args.is_empty() {
-                    write!(f, "(")?;
-                    for (i, arg) in false_args.iter().enumerate() {
-                        write!(f, "{arg}")?;
-                        if i != false_args.len() - 1 {
-                            write!(f, ", ")?;
-                        }
-                    }
-                    write!(f, ")")?;
-                }
-                Ok(())
-            }
+            } => write!(f, "br_if {condition}, {true_blk}, {false_blk}"),
             Instruction::MakeIterator { src, dst } => {
                 write!(f, "{dst} = make_iterator {src}")
             }
@@ -1083,20 +1018,7 @@ impl std::fmt::Display for Instruction {
             }
             Instruction::PopSeh { region } => write!(f, "pop_seh {region}"),
             Instruction::PrologueEnd => write!(f, "prologue_end"),
-            Instruction::Throw { value, args } => {
-                write!(f, "throw {value}")?;
-                if !args.is_empty() {
-                    write!(f, "(")?;
-                    for (i, arg) in args.iter().enumerate() {
-                        write!(f, "{arg}")?;
-                        if i != args.len() - 1 {
-                            write!(f, ", ")?;
-                        }
-                    }
-                    write!(f, ")")?;
-                }
-                Ok(())
-            }
+            Instruction::Throw { value } => write!(f, "throw {value}"),
             Instruction::LoadException { dst } => {
                 write!(f, "{dst} = load_exception")
             }

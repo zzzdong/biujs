@@ -250,10 +250,7 @@ pub trait InstBuilder {
     }
 
     fn jump(&mut self, dst_blk: BlockId) {
-        self.emit(Instruction::Jump {
-            dst: Value::Block(dst_blk),
-            args: Vec::new(),
-        });
+        self.emit(Instruction::Jump { dst: Value::Block(dst_blk) });
     }
 
     fn br_if(&mut self, condition: Value, true_blk: BlockId, false_blk: BlockId) {
@@ -261,8 +258,6 @@ pub trait InstBuilder {
             condition,
             true_blk: Value::Block(true_blk),
             false_blk: Value::Block(false_blk),
-            true_args: Vec::new(),
-            false_args: Vec::new(),
         });
     }
 
@@ -595,10 +590,7 @@ pub trait InstBuilder {
     }
 
     fn throw_value(&mut self, value: Value) {
-        self.emit(Instruction::Throw {
-            value,
-            args: Vec::new(),
-        });
+        self.emit(Instruction::Throw { value });
     }
 
     fn load_exception(&mut self) -> Value {
@@ -608,10 +600,7 @@ pub trait InstBuilder {
     }
 
     fn resume_exception(&mut self, region: BlockId) {
-        self.emit(Instruction::ResumeException {
-            args: vec![],
-            region,
-        });
+        self.emit(Instruction::ResumeException { region });
     }
 
     fn delayed_jump(&mut self, target: BlockId, seh_depth: usize) {

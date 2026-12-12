@@ -439,6 +439,14 @@ P5（第五批，2026-12-12）：phi 实参从跳转指令迁到 Edge.arguments 
 （制品 target/qa/p5-r7.jsonl）/ 逐 test ID 无回退 / 未完成项：
 删除指令中的 args 镜像、frame-owned EH/completion、P6 Host 边界。
 
+P5（第六批，2026-12-12）：删除 IR 跳转/异常指令中的 phi 实参镜像 ——
+Jump/BrIf/Throw/ResumeException 不再携带 args，Edge.arguments 成为唯一来源；
+同步 builder、Instruction 的 use/def/Display/rename、SSA 重命名、codegen 与
+verifier。依赖计数保持 1 / 三级 lib 276、features 683（1 ignored）、guards 9、
+golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟 81.1s
+（制品 target/qa/p5-r8.jsonl）/ 逐 test ID 无回退 / 未完成项：
+frame-owned EH/completion、P6 Host 边界。
+
 ## 每批验收
 
 ```powershell

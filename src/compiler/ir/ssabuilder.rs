@@ -789,28 +789,15 @@ impl<'a> SSABuilder<'a> {
                     SSABuilder::rename_use(val, stacks);
                 }
             }
-            Instruction::Jump { dst, args } => {
-                SSABuilder::rename_use(dst, stacks);
-                for arg in args.iter_mut() {
-                    SSABuilder::rename_use(arg, stacks);
-                }
-            }
+            Instruction::Jump { dst } => SSABuilder::rename_use(dst, stacks),
             Instruction::BrIf {
                 condition,
                 true_blk,
                 false_blk,
-                true_args,
-                false_args,
             } => {
                 SSABuilder::rename_use(condition, stacks);
                 SSABuilder::rename_use(true_blk, stacks);
                 SSABuilder::rename_use(false_blk, stacks);
-                for arg in true_args.iter_mut() {
-                    SSABuilder::rename_use(arg, stacks);
-                }
-                for arg in false_args.iter_mut() {
-                    SSABuilder::rename_use(arg, stacks);
-                }
             }
             Instruction::MakeIterator { src, dst } => {
                 SSABuilder::rename_definition(dst, new_versions);
@@ -895,12 +882,7 @@ impl<'a> SSABuilder<'a> {
             }
             // No operands, no definitions: nothing to rename.
             Instruction::PrologueEnd => {}
-            Instruction::Throw { value, args } => {
-                SSABuilder::rename_use(value, stacks);
-                for arg in args.iter_mut() {
-                    SSABuilder::rename_use(arg, stacks);
-                }
-            }
+            Instruction::Throw { value } => SSABuilder::rename_use(value, stacks),
             Instruction::LoadException { dst } => {
                 SSABuilder::rename_definition(dst, new_versions);
             }
@@ -986,7 +968,7 @@ impl<'a> SSABuilder<'a> {
             };
             let successors = cfg.get_successors(block.id());
             match term {
-                Instruction::Jump { dst, args } => {
+                Instruction::Jump { dst } => {
                     let target = dst.to_block();
                     let expected = cfg
                         .get_block(target)
@@ -995,7 +977,7 @@ impl<'a> SSABuilder<'a> {
                     let edge_args = cfg.edge(block.id(), target).map(|e| e.arguments.len()).unwrap_or(0);
                     if edge_args != expected {
                         return Err(format!(
-                            "{}: jump edge to {} passes {edge_args} args for {expected} phi params (inst args={args:?})",
+                            "{}: jump edge to {} passes {edge_args} args for {expected} phi params",
                             label(block.id()), label(target)
                         ));
                     }
