@@ -422,6 +422,15 @@ P5（第三批，2026-12-11）：SSABuilder 增加 SSA 结构校验（跳转/分
 runner 墙钟 82.8s（制品 target/qa/p5-r3.jsonl）/ 逐 test ID 无回退 /
 未完成项：逐边 Edge{arguments}、frame-owned EH/completion、P6 Host 边界。
 
+P5（第四批，2026-12-12）：CFG 边权从 () 改为 Edge{kind, arguments}，
+新增 EdgeKind::{Normal, Exception}；正常跳转/分支边与异常边首次可区分，
+phi 实参仍留在指令里（迁移留后续批次）；新增边种类单测。依赖计数保持 1 /
+三级 lib 276、features 683（1 ignored）、guards 9、golden 1，全绿 / 全量
+17938-10655-405，护栏 0/0/3；首轮 runner 墙钟 411.6s（>2× 基线），
+按纪律保留 target/qa/p5-r{4,5,6}.jsonl 复测两次 183.7s / 87.0s，
+三次与基线逐 test ID 均无回退 / 逐 test ID 无回退 / 未完成项：
+把 phi 实参从指令迁到 Edge.arguments、frame-owned EH/completion、P6 Host。
+
 ## 每批验收
 
 ```powershell

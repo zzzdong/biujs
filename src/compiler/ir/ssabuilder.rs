@@ -3,6 +3,7 @@ use petgraph::{algo::dominators::Dominators, graph::NodeIndex};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::compiler::ir::instruction::Variable;
+use crate::compiler::ir::cfg::EdgeKind;
 use crate::compiler::ir::{BlockId, ControlFlowGraph, Instruction, Value};
 
 /// 变量版本栈，用于SSA重命名
@@ -248,7 +249,7 @@ impl<'a> SSABuilder<'a> {
         for (throw_block, handler) in throw_edges {
             let successors = self.cfg.get_successors(throw_block);
             if !successors.contains(&handler) {
-                self.cfg.add_edge(throw_block, handler);
+                self.cfg.add_typed_edge(throw_block, handler, EdgeKind::Exception);
             }
         }
 

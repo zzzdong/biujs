@@ -590,7 +590,8 @@ pub trait InstBuilder {
     }
 
     fn add_exception_edge(&mut self, try_body: BlockId, catch: BlockId) {
-        self.control_flow_graph_mut().add_edge(try_body, catch);
+        self.control_flow_graph_mut()
+            .add_typed_edge(try_body, catch, super::cfg::EdgeKind::Exception);
     }
 
     fn throw_value(&mut self, value: Value) {

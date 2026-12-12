@@ -7,6 +7,29 @@ use petgraph::{
 
 use super::instruction::*;
 
+/// CFG 边：控制流种类与 phi 实参的归属单位。
+///
+/// 以前边权是 `()`，phi 实参按"前驱块"记录：同一块经两条边到达同一
+/// handler 时两条边共享一份实参，正是 P5 要消除的歧义。本批先把边本身
+/// 变成可区分的实体，参数迁移留待后续批次。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edge {
+    pub(crate) kind: EdgeKind,
+    pub(crate) arguments: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EdgeKind {
+    Normal,
+    Exception,
+}
+
+impl Edge {
+    fn normal() -> Self {
+        Self { kind: EdgeKind::Normal, arguments: Vec::new() }
+    }
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub(crate) struct NaturalLoop {
@@ -105,7 +128,7 @@ pub struct ControlFlowGraph {
     entry: Option<BlockId>,
     current_block: Option<BlockId>,
     variables: Vec<Variable>,
-    graph: DiGraph<BlockId, ()>,
+    graph: DiGraph<BlockId, Edge>,
     block_node_map: BTreeMap<BlockId, NodeIndex>,
     precedences: BTreeMap<BlockId, Vec<BlockId>>,
     successors: BTreeMap<BlockId, Vec<BlockId>>,
@@ -188,7 +211,7 @@ impl ControlFlowGraph {
 
                 let curr_node = self.block_node_map[&curr];
                 let dst_node = self.block_node_map[&dst];
-                self.graph.add_edge(curr_node, dst_node, ());
+                self.graph.add_edge(curr_node, dst_node, Edge::normal());
             }
             Instruction::BrIf {
                 true_blk,
@@ -205,8 +228,8 @@ impl ControlFlowGraph {
                 let curr_node = self.block_node_map[&curr];
                 let true_node = self.block_node_map[&true_blk];
                 let false_node = self.block_node_map[&false_blk];
-                self.graph.add_edge(curr_node, true_node, ());
-                self.graph.add_edge(curr_node, false_node, ());
+                self.graph.add_edge(curr_node, true_node, Edge::normal());
+                self.graph.add_edge(curr_node, false_node, Edge::normal());
             }
             _ => {}
         }
@@ -247,12 +270,26 @@ impl ControlFlowGraph {
     }
 
     pub fn add_edge(&mut self, from: BlockId, to: BlockId) {
+        self.add_typed_edge(from, to, EdgeKind::Normal);
+    }
+
+    pub(crate) fn add_typed_edge(&mut self, from: BlockId, to: BlockId, kind: EdgeKind) {
         self.successors.entry(from).or_default().push(to);
         self.precedences.entry(to).or_default().push(from);
 
         let from_node = self.block_node_map[&from];
         let to_node = self.block_node_map[&to];
-        self.graph.add_edge(from_node, to_node, ());
+        self.graph.add_edge(
+            from_node,
+            to_node,
+            Edge { kind, arguments: Vec::new() },
+        );
+    }
+
+    /// 按边取 phi 实参（当前仍为空，后续批次把指令里的实参迁到这里）。
+    pub(crate) fn edge(&self, from: BlockId, to: BlockId) -> Option<&Edge> {
+        let e = self.graph.find_edge(self.block_node_map[&from], self.block_node_map[&to])?;
+        self.graph.edge_weight(e)
     }
 
     pub(crate) fn dominators(&self) -> Dominators<NodeIndex> {
@@ -311,7 +348,7 @@ impl ControlFlowGraph {
         fn dfs_dom_tree(
             node: NodeIndex,
             dom_tree: &BTreeMap<NodeIndex, Vec<NodeIndex>>,
-            graph: &DiGraph<BlockId, ()>,
+            graph: &DiGraph<BlockId, Edge>,
             postorder: &mut Vec<BlockId>,
         ) {
             if let Some(children) = dom_tree.get(&node) {
@@ -428,5 +465,29 @@ impl DomExt for Dominators<NodeIndex> {
             cur = idom;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edges_carry_kind_and_arguments() {
+        let mut cfg = ControlFlowGraph::new();
+        let a = cfg.create_block("a");
+        let b = cfg.create_block("b");
+        cfg.add_edge(a, b);
+        cfg.add_typed_edge(a, b, EdgeKind::Exception);
+
+        let kinds: Vec<EdgeKind> = cfg
+            .graph
+            .edges_connecting(cfg.graph_node(a), cfg.graph_node(b))
+            .map(|edge| edge.weight().kind)
+            .collect();
+        assert_eq!(kinds.len(), 2);
+        assert!(kinds.contains(&EdgeKind::Normal));
+        assert!(kinds.contains(&EdgeKind::Exception));
+        assert!(cfg.edge(a, b).is_some_and(|edge| edge.arguments.is_empty()));
     }
 }
