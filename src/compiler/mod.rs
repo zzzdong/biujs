@@ -4,6 +4,7 @@ pub mod error;
 pub mod ir;
 pub mod lowering;
 pub mod parser;
+mod source_text;
 pub mod frame_slots;
 pub mod semantic;
 pub mod symbol;

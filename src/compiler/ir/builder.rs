@@ -199,7 +199,7 @@ pub trait InstBuilder {
 
     fn set_function_name_prefixed(&mut self, func: Value, name: Value, prefix: &str) {
         let prefix = self.make_constant(crate::bytecode::Constant::String(
-            std::sync::Arc::new(prefix.to_string()),
+            std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(prefix)),
         ));
         self.emit(Instruction::SetFunctionName {
             func,

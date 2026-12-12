@@ -93,6 +93,19 @@ pub fn to_string_throwing(value: &Value) -> Result<String, RuntimeError> {
     }
 }
 
+/// `ToString` that preserves lone surrogates (B6).
+pub fn to_string_throwing_wtf8(value: &Value) -> Result<crate::vm::wtf8::Wtf8Buf, RuntimeError> {
+    match value {
+        Value::Symbol(_) => Err(RuntimeError::TypeError(
+            "Cannot convert a Symbol value to a string".to_string(),
+        )),
+        Value::String(text) => Ok((**text).clone()),
+        other => Ok(crate::vm::wtf8::Wtf8Buf::from_str(
+            &other.to_js_string_primitive(),
+        )),
+    }
+}
+
 pub fn to_number_throwing(value: &Value) -> Result<f64, RuntimeError> {
     match value {
         Value::Symbol(_) => Err(RuntimeError::TypeError(
@@ -105,6 +118,43 @@ pub fn to_number_throwing(value: &Value) -> Result<f64, RuntimeError> {
 pub fn string_receiver(value: &Value) -> Result<String, RuntimeError> {
     require_object_coercible(value)?;
     to_string_throwing(value)
+}
+
+/// `ToString` without losing lone surrogates (B6). String builtins must use
+/// this variant; `string_receiver` is kept for host/error paths.
+pub fn string_receiver_wtf8(value: &Value) -> Result<crate::vm::wtf8::Wtf8Buf, RuntimeError> {
+    require_object_coercible(value)?;
+    match value {
+        Value::String(text) => Ok((**text).clone()),
+        Value::Symbol(_) => Err(RuntimeError::TypeError(
+            "Cannot convert a Symbol value to a string".to_string(),
+        )),
+        _ => Ok(crate::vm::wtf8::Wtf8Buf::from_str(
+            &value.to_js_string_primitive(),
+        )),
+    }
+}
+
+/// WTF-8 版本：`String.prototype.toString/valueOf` 的非对象接收者必须抛
+/// TypeError，不能像普通 ToString 那样强制转换。
+pub fn require_string_wtf8(value: &Value) -> Result<crate::vm::wtf8::Wtf8Buf, RuntimeError> {
+    match value {
+        Value::String(text) => Ok((**text).clone()),
+        Value::Object(obj_ref) => {
+            let borrowed = obj_ref.borrow();
+            if let crate::vm::gc::Object::PrimitiveWrapper(wrapper) = &*borrowed
+                && let Value::String(text) = wrapper.wrapped()
+            {
+                return Ok((**text).clone());
+            }
+            Err(RuntimeError::TypeError(
+                "String.prototype.toString/valueOf called on an incompatible receiver".to_string(),
+            ))
+        }
+        _ => Err(RuntimeError::TypeError(
+            "String.prototype.toString/valueOf called on an incompatible receiver".to_string(),
+        )),
+    }
 }
 
 pub fn require_string(value: &Value) -> Result<String, RuntimeError> {
@@ -241,19 +291,25 @@ pub(crate) fn to_uint32(n: f64) -> u32 {
     (rem as i64 % 4_294_967_296i64) as u32
 }
 
+/// 兼容旧调用点：合法字符串走码元转义。
 pub fn quote_json_string(value: &str, out: &mut String) {
+    quote_json_wtf8(&crate::vm::wtf8::Wtf8Buf::from_str(value), out);
+}
+
+/// ES2015 JSON 字符串转义：孤立代理按 `\udXXX` 输出（well-formed 是 ES2019）。
+pub fn quote_json_wtf8(value: &crate::vm::wtf8::Wtf8Buf, out: &mut String) {
     out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
+    for unit in value.units() {
+        match unit {
+            0x22 => out.push_str("\\\""),
+            0x5C => out.push_str("\\\\"),
+            0x08 => out.push_str("\\b"),
+            0x0C => out.push_str("\\f"),
+            0x0A => out.push_str("\\n"),
+            0x0D => out.push_str("\\r"),
+            0x09 => out.push_str("\\t"),
+            0x00..=0x1F | 0xD800..=0xDFFF => out.push_str(&format!("\\u{unit:04x}")),
+            u => out.push(char::from_u32(u32::from(u)).unwrap_or('\u{FFFD}')),
         }
     }
     out.push('"');

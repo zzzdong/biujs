@@ -628,7 +628,7 @@ impl VM {
                     // List；数字等值不做 ToPropertyKey，直接 TypeError。
                     match item {
                         Value::String(text) => {
-                            keys.push(PropertyKey::intern(&mut self.heap, &text));
+                            keys.push(PropertyKey::intern(&mut self.heap, &text.to_string_lossy()));
                         }
                         Value::Symbol(sym) => keys.push(PropertyKey::Symbol(sym.id)),
                         _ => {

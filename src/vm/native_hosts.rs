@@ -651,7 +651,7 @@ impl VM {
         }
         crate::vm::convert::require_object_coercible(this)?;
         let text = if matches!(op, StringOp::ToString | StringOp::ValueOf) {
-            crate::vm::convert::require_string(this)?
+            crate::vm::convert::require_string_wtf8(this)?
         } else {
             let primitive = match this {
                 Value::Object(_) => {
@@ -659,14 +659,14 @@ impl VM {
                 }
                 other => other.clone(),
             };
-            crate::vm::convert::to_string_throwing(&primitive)?
+            crate::vm::convert::to_string_throwing_wtf8(&primitive)?
         };
         let coerced = self.coerce_string_method_args(method, args, module)?;
         let dispatch_args: &[Value] = match &coerced {
             Some(values) => values,
             None => args,
         };
-        op.call(&mut self.heap, &Value::string(&text), dispatch_args)
+        op.call(&mut self.heap, &Value::String(std::rc::Rc::new(text)), dispatch_args)
     }
 
 /// `Array.prototype` / `%TypedArray%.prototype` 的**索引类**参数转换
@@ -1222,7 +1222,7 @@ impl VM {
 
     fn value_to_key(&mut self, value: &Value) -> Option<PropertyKey> {
         match value {
-            Value::String(text) => Some(PropertyKey::intern(&mut self.heap, text)),
+            Value::String(text) => Some(PropertyKey::intern(&mut self.heap, &text.to_string_lossy())),
             Value::Symbol(sym) => Some(PropertyKey::Symbol(sym.id)),
             _ => None,
         }
@@ -1598,7 +1598,7 @@ impl VM {
             // 只有 `Object.defineProperty` 走这里再落到 builtin 表。
             DescKind::DefineProperty if name == "Object.defineProperty" && args.len() >= 3 => {
                 let descriptor = self.to_property_descriptor(&args[2], module)?;
-                if matches!(&args[1], Value::String(s) if s.as_str() == "length") {
+                if matches!(&args[1], Value::String(s) if s.as_str() == Some("length")) {
                     self.normalize_array_length_value(&args[0], &descriptor, module)?;
                 }
                 return pure(&mut self.heap, &[args[0].clone(), args[1].clone(), descriptor]);
@@ -3899,16 +3899,20 @@ impl VM {
         }
         let sx = self.sort_to_string(x, module)?;
         let sy = self.sort_to_string(y, module)?;
-        Ok(sx < sy)
+        Ok(sx.cmp_units(&sy) == std::cmp::Ordering::Less)
     }
 
     /// `ToString(value)` for the default sort comparator (runs user code).
-    fn sort_to_string(&mut self, value: &Value, module: &Module) -> Result<String, RuntimeError> {
+    fn sort_to_string(
+        &mut self,
+        value: &Value,
+        module: &Module,
+    ) -> Result<crate::vm::wtf8::Wtf8Buf, RuntimeError> {
         let primitive = match value {
             Value::Object(_) => self.to_primitive(value, "string", module)?,
             other => other.clone(),
         };
-        crate::vm::convert::to_string_throwing(&primitive)
+        crate::vm::convert::to_string_throwing_wtf8(&primitive)
     }
 
     /// `Array.prototype` 的**读族**（`join` / `slice` / `includes` / `at` /

@@ -1409,7 +1409,7 @@ impl VM {
         let mut out = Vec::new();
         for item in items {
             let key = match item {
-                Value::String(text) => PropertyKey::intern(&mut self.heap, &text),
+                Value::String(text) => PropertyKey::intern(&mut self.heap, &text.to_string_lossy()),
                 Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
                 _ => continue,
             };
@@ -1510,7 +1510,7 @@ impl VM {
         let gap = match &space {
             Value::Number(_) => " "
                 .repeat(crate::vm::convert::to_integer_or_infinity(Some(&space)).clamp(0, 10) as usize),
-            Value::String(s) => s.chars().take(10).collect(),
+            Value::String(s) => s.to_string_lossy().chars().take(10).collect(),
             _ => String::new(),
         };
 
@@ -1613,7 +1613,7 @@ impl VM {
             Value::Bool(b) => Ok(Some(if *b { "true" } else { "false" }.to_string())),
             Value::String(s) => {
                 let mut out = String::new();
-                crate::vm::convert::quote_json_string(s, &mut out);
+                crate::vm::convert::quote_json_wtf8(&s, &mut out);
                 Ok(Some(out))
             }
             Value::Number(n) => Ok(Some(crate::vm::algorithms::json::json_number(*n))),
@@ -1847,7 +1847,7 @@ impl VM {
                 let mut out = Vec::new();
                 for item in items {
                     let key = match item {
-                        Value::String(text) => PropertyKey::intern(&mut self.heap, &text),
+                        Value::String(text) => PropertyKey::intern(&mut self.heap, &text.to_string_lossy()),
                         Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
                         _ => continue,
                     };
@@ -1956,7 +1956,7 @@ impl VM {
                 // ES 19.1.3.6：@@toStringTag 存在但不是字符串时，忽略它；
                 // 对生成器这类内建，规范/测试期望回退到 "[object Object]"。
                 let tag = match tag {
-                    Value::String(tag) => tag.as_str().to_string(),
+                    Value::String(tag) => tag.to_string_lossy().into_owned(),
                     _ => "Object".to_string(),
                 };
                 return Ok(Value::string(&format!("[object {tag}]")));
@@ -2365,7 +2365,7 @@ impl VM {
                     prefix_index,
                     "SetFunctionNamePrefixed prefix",
                 )? {
-                    Constant::String(s) => s.as_str().to_string(),
+                    Constant::String(s) => s.to_string_lossy().into_owned(),
                 };
                 let inferred = match &name {
                     Value::String(text) => Some(format!("{prefix}{text}")),
@@ -2428,11 +2428,11 @@ impl VM {
                             "Cannot convert a Symbol value to a string".to_string(),
                         ));
                     }
-                    Value::String(Rc::new(format!(
+                    Value::string(&format!(
                         "{}{}",
                         lprim.to_js_string_primitive(),
                         rprim.to_js_string_primitive()
-                    )))
+                    ))
                 } else if has_symbol {
                     return Err(RuntimeError::TypeError(
                         "Cannot convert a Symbol value to a number".to_string(),
@@ -2637,7 +2637,7 @@ impl VM {
             Instr::TypeOf { dst, src } => {
                 let value = self.get_value(src)?;
                 let type_str = value.type_of().to_string();
-                self.set_value(dst, Value::String(Rc::new(type_str)))?;
+                self.set_value(dst, Value::string(&type_str))?;
             }
             Instr::TypeOfEnv { dst, name } => {
                 // `typeof unresolvableName` is "undefined" — never a
@@ -2655,7 +2655,7 @@ impl VM {
                     Some(v) => v.type_of().to_string(),
                     None => "undefined".to_string(),
                 };
-                self.set_value(dst, Value::String(Rc::new(type_str)))?;
+                self.set_value(dst, Value::string(&type_str))?;
             }
             Instr::InstanceOf { dst, lhs, rhs } => {
                 let obj = self.get_value(lhs)?;
@@ -3326,7 +3326,7 @@ impl VM {
 
                 let method_name = match property {
                     Operand::Immd(id) => match constant_at(module, id, "CallMethod property")? {
-                        Constant::String(s) => s.as_str().to_string(),
+                        Constant::String(s) => s.to_string_lossy().into_owned(),
                     },
                     _ => {
                         let prop_val = self.get_value(property)?;

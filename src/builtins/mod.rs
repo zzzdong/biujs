@@ -33,7 +33,7 @@ pub use crate::vm::convert::{global_encode_uri};
 pub use crate::vm::algorithms::global::{global_decode_uri, global_parse_float, global_parse_int};
 pub use crate::vm::convert::{is_unknown_builtin, number_to_string, number_to_string_radix};
 pub use crate::vm::convert::{
-    wrapper_prototype, to_object, to_integer_or_infinity, to_uint16, to_uint32_number, next_char_boundary, require_object_coercible, to_string_throwing, to_number_throwing, string_receiver, require_string, to_integer_or_infinity_throwing, to_length_throwing, method_descriptor, require_number, is_native_function, native_function_name,
+    wrapper_prototype, to_object, to_integer_or_infinity, to_uint16, to_uint32_number, next_char_boundary, require_object_coercible, to_string_throwing, to_number_throwing, string_receiver, string_receiver_wtf8, require_string, to_integer_or_infinity_throwing, to_length_throwing, method_descriptor, require_number, is_native_function, native_function_name,
 };
 
 
@@ -1161,7 +1161,7 @@ fn dispatch_to_string(heap: &mut Heap, obj: &Value) -> Result<Value, RuntimeErro
         }
         Value::Bool(b) => Ok(Value::string(&b.to_string())),
         Value::Number(n) => Ok(Value::string(&number_to_string(*n))),
-        Value::String(s) => Ok(Value::string(s.as_str())),
+        Value::String(s) => Ok(Value::string(&s.to_string_lossy())),
         Value::Symbol(sym) => {
             let desc = match &sym.description {
                 Some(d) => format!("Symbol({})", d),

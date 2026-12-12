@@ -31,7 +31,7 @@
 | B3 | `slice` 的 `end === undefined` | 完成（2026-12-12） | 显式 undefined 按 len；三处分派统一；5 条 test262 改善 |
 | B4 | class 绑定与描述符 | 完成（2026-12-12） | 声明可变、prototype 不可写、extends null 合法；3 条 test262 改善 |
 | B5 | catch 作用域捕获 | 部分完成（2026-12-12） | 核心闭包捕获已修；同名边界受 binding id 按名字分配限制，5 条 try 用例仍未转通过 |
-| B6 | 字符串 WTF-8 化 | 待开始 | 孤立代理位往返；`length`/`charCodeAt`/`sort` 正确 |
+| B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 待开始 | 基础模式可用；构造期 SyntaxError；RegExp 套件 ≥50% |
 | B8 | 数字格式化精确化 | 待开始 | `toExponential/toFixed/toPrecision` 探针矩阵 |
 | B9 | 剩余内建语义 | 待开始 | Symbol/ToObject/unscopables/Proxy 不变量等 |
@@ -588,6 +588,20 @@ test262 用例转通过，已按纪律回退该实验。后续应做 **binding i
 三级 lib 276 / features 711（1 ignored）/ guards 10 / golden 1，全绿；
 全量 18238-10974-411（97.80%，护栏 0/0/3，墙钟 85.5s），逐 test ID 与
 逐套件无回退、0 改善；数字未变故基线不刷新。
+
+B6（2026-12-13）：新增 `src/vm/wtf8.rs`（canonical WTF-8 容器，
+7 组单测钉住三条不变量）与 `src/compiler/source_text.rs`（oxc
+`\u{FFFD}XXXX` 孤立代理位解码，5 组单测）。`Value::String` 一次性换成
+`Rc<Wtf8Buf>`，`Constant::String` 同步，`utf16`/`atom`/`property`/
+`runtime_ops`/string builtins/JSON/host 边界同步铺开，不留双表示。
+`charCodeAt` / `fromCharCode` / `JSON.stringify` 的代理位往返正确，
+默认排序与关系运算统一走码元序；字符串迭代器按码点（代理对合并）。
+中途按逐 test ID 定位并修复 3 条回退：toString/valueOf 的 non-generic
+检查被误改成强制转换、以及字符串迭代器误按码元遍历。
+三级 lib 288 / features 711（1 ignored）/ guards 10 / golden 1，全绿；
+全量两轮 18239-10974-410（97.80%，护栏 0/0/3，墙钟 85.1s / 105.8s），
+逐 test ID 无回退、1 条 failed→passed（for-of/string-astral-truncated），
+基线已刷新。
 
 ## 每批验收
 

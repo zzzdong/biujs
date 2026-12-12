@@ -16,8 +16,8 @@ constants 15:
   c13 = "setPrototypeOf"
   c14 = "call"
 functions 5:
-  fn 0: start=0 end=230 exit=none name="main" arity=0 flags=-
-    0: addc rsp, rsp, 82
+  fn 0: start=0 end=242 exit=none name="main" arity=0 flags=-
+    0: addc rsp, rsp, 87
     1: mov [rbp+0], undefined
     2: declare_lexical 0
     3: mov [rbp+1], undefined
@@ -28,7 +28,7 @@ functions 5:
     8: mov [rbp+5], [rbp+4]
     9: make_object [rbp+6]
     10: prop_set [rbp+6], 1, [rbp+3]
-    11: prop_set [rbp+6], 2, true
+    11: prop_set [rbp+6], 2, false
     12: prop_set [rbp+6], 3, false
     13: prop_set [rbp+6], 4, false
     14: load_const [rbp+7], 5
@@ -119,134 +119,146 @@ functions 5:
     99: init_lexical 0, [rbp+35]
     100: mov [rbp+36], undefined
     101: load_env [rbp+37], 0
-    102: prop_get [rbp+38], [rbp+37], 5
-    103: load_env [rbp+39], 2
-    104: push [rbp+38]
-    105: call_method [rbp+39], 11, 1
-    106: subc rsp, rsp, 1
-    107: mov [rbp+40], rv
-    108: make_func_obj [rbp+41], sym_3
-    109: mov [rbp+42], [rbp+41]
-    110: make_object [rbp+43]
-    111: prop_set [rbp+43], 1, [rbp+40]
-    112: prop_set [rbp+43], 2, true
-    113: prop_set [rbp+43], 3, false
-    114: prop_set [rbp+43], 4, false
-    115: load_const [rbp+44], 5
-    116: load_env [rbp+45], 2
-    117: push [rbp+43]
-    118: push [rbp+44]
-    119: push [rbp+41]
-    120: call_method [rbp+45], 6, 3
-    121: subc rsp, rsp, 3
-    122: mov [rbp+46], rv
-    123: make_object [rbp+47]
-    124: prop_set [rbp+47], 1, [rbp+41]
-    125: prop_set [rbp+47], 2, true
-    126: prop_set [rbp+47], 3, false
-    127: prop_set [rbp+47], 4, true
-    128: load_const [rbp+48], 7
-    129: load_env [rbp+49], 2
-    130: push [rbp+47]
-    131: push [rbp+48]
-    132: push [rbp+40]
-    133: call_method [rbp+49], 6, 3
-    134: subc rsp, rsp, 3
-    135: mov [rbp+50], rv
-    136: make_object [rbp+51]
-    137: prop_set [rbp+51], 1, true
-    138: prop_set [rbp+51], 2, false
-    139: prop_set [rbp+51], 3, false
-    140: prop_set [rbp+51], 4, false
-    141: load_const [rbp+52], 8
-    142: load_env [rbp+53], 2
-    143: push [rbp+51]
-    144: push [rbp+52]
-    145: push [rbp+41]
-    146: call_method [rbp+53], 6, 3
-    147: subc rsp, rsp, 3
-    148: mov [rbp+54], rv
-    149: make_object [rbp+55]
-    150: prop_set [rbp+55], 1, [rbp+37]
-    151: prop_set [rbp+55], 2, true
-    152: prop_set [rbp+55], 3, false
-    153: prop_set [rbp+55], 4, true
-    154: load_const [rbp+56], 12
-    155: load_env [rbp+57], 2
-    156: push [rbp+55]
-    157: push [rbp+56]
-    158: push [rbp+41]
-    159: call_method [rbp+57], 6, 3
-    160: subc rsp, rsp, 3
-    161: mov [rbp+58], rv
-    162: load_env [rbp+59], 2
-    163: push [rbp+37]
-    164: push [rbp+41]
-    165: call_method [rbp+59], 13, 2
-    166: subc rsp, rsp, 2
-    167: mov [rbp+60], rv
-    168: load_env [rbp+61], 2
-    169: push [rbp+40]
-    170: call_method [rbp+61], 9, 1
-    171: subc rsp, rsp, 1
-    172: mov [rbp+62], rv
-    173: load_env [rbp+63], 2
-    174: push [rbp+41]
-    175: call_method [rbp+63], 9, 1
-    176: subc rsp, rsp, 1
-    177: mov [rbp+64], rv
-    178: make_object [rbp+65]
-    179: prop_set [rbp+65], 1, [rbp+62]
-    180: prop_set [rbp+65], 2, true
-    181: prop_set [rbp+65], 3, false
-    182: prop_set [rbp+65], 4, true
-    183: load_const [rbp+66], 10
-    184: load_env [rbp+67], 2
-    185: push [rbp+65]
-    186: push [rbp+66]
-    187: push [rbp+41]
-    188: call_method [rbp+67], 6, 3
-    189: subc rsp, rsp, 3
-    190: mov [rbp+68], rv
-    191: make_func_obj [rbp+69], sym_4
-    192: make_object [rbp+70]
-    193: prop_set [rbp+70], 1, [rbp+62]
-    194: prop_set [rbp+70], 2, true
-    195: prop_set [rbp+70], 3, false
-    196: prop_set [rbp+70], 4, true
-    197: load_const [rbp+71], 10
-    198: load_env [rbp+72], 2
-    199: push [rbp+70]
-    200: push [rbp+71]
-    201: push [rbp+69]
-    202: call_method [rbp+72], 6, 3
-    203: subc rsp, rsp, 3
-    204: mov [rbp+73], rv
-    205: make_object [rbp+74]
-    206: prop_set [rbp+74], 1, [rbp+69]
-    207: prop_set [rbp+74], 2, true
-    208: prop_set [rbp+74], 3, false
-    209: prop_set [rbp+74], 4, true
-    210: load_const [rbp+75], 1
-    211: load_env [rbp+76], 2
-    212: push [rbp+74]
-    213: push [rbp+75]
-    214: push [rbp+40]
-    215: call_method [rbp+76], 6, 3
-    216: subc rsp, rsp, 3
-    217: mov [rbp+77], rv
-    218: mov [rbp+78], [rbp+41]
-    219: init_lexical 1, [rbp+78]
-    220: load_env [rbp+79], 1
-    221: push 2
-    222: new [rbp+79], 1
-    223: subc rsp, rsp, 1
-    224: mov [rbp+80], rv
-    225: call_method [rbp+80], 1, 0
-    226: subc rsp, rsp, 0
-    227: mov [rbp+81], rv
-    228: mov rv, [rbp+81]
-    229: halt
+    102: load_env [rbp+38], 2
+    103: seq [rbp+39], [rbp+37], null
+    104: br_if [rbp+39], 131, 123
+    105: make_func_obj [rbp+40], sym_3
+    106: mov [rbp+41], [rbp+40]
+    107: make_object [rbp+42]
+    108: prop_set [rbp+42], 1, [rbp+43]
+    109: prop_set [rbp+42], 2, false
+    110: prop_set [rbp+42], 3, false
+    111: prop_set [rbp+42], 4, false
+    112: load_const [rbp+44], 5
+    113: load_env [rbp+45], 2
+    114: push [rbp+42]
+    115: push [rbp+44]
+    116: push [rbp+40]
+    117: call_method [rbp+45], 6, 3
+    118: subc rsp, rsp, 3
+    119: mov [rbp+46], rv
+    120: make_object [rbp+47]
+    121: prop_set [rbp+47], 1, [rbp+40]
+    122: prop_set [rbp+47], 2, true
+    123: prop_set [rbp+47], 3, false
+    124: prop_set [rbp+47], 4, true
+    125: load_const [rbp+48], 7
+    126: load_env [rbp+49], 2
+    127: push [rbp+47]
+    128: push [rbp+48]
+    129: push [rbp+43]
+    130: call_method [rbp+49], 6, 3
+    131: subc rsp, rsp, 3
+    132: mov [rbp+50], rv
+    133: make_object [rbp+51]
+    134: prop_set [rbp+51], 1, true
+    135: prop_set [rbp+51], 2, false
+    136: prop_set [rbp+51], 3, false
+    137: prop_set [rbp+51], 4, false
+    138: load_const [rbp+52], 8
+    139: load_env [rbp+53], 2
+    140: push [rbp+51]
+    141: push [rbp+52]
+    142: push [rbp+40]
+    143: call_method [rbp+53], 6, 3
+    144: subc rsp, rsp, 3
+    145: mov [rbp+54], rv
+    146: make_object [rbp+55]
+    147: prop_set [rbp+55], 1, [rbp+37]
+    148: prop_set [rbp+55], 2, true
+    149: prop_set [rbp+55], 3, false
+    150: prop_set [rbp+55], 4, true
+    151: load_const [rbp+56], 12
+    152: load_env [rbp+57], 2
+    153: push [rbp+55]
+    154: push [rbp+56]
+    155: push [rbp+40]
+    156: call_method [rbp+57], 6, 3
+    157: subc rsp, rsp, 3
+    158: mov [rbp+58], rv
+    159: load_env [rbp+59], 2
+    160: push [rbp+37]
+    161: push [rbp+40]
+    162: call_method [rbp+59], 13, 2
+    163: subc rsp, rsp, 2
+    164: mov [rbp+60], rv
+    165: load_env [rbp+61], 2
+    166: push [rbp+43]
+    167: call_method [rbp+61], 9, 1
+    168: subc rsp, rsp, 1
+    169: mov [rbp+62], rv
+    170: load_env [rbp+63], 2
+    171: push [rbp+40]
+    172: call_method [rbp+63], 9, 1
+    173: subc rsp, rsp, 1
+    174: mov [rbp+64], rv
+    175: make_object [rbp+65]
+    176: prop_set [rbp+65], 1, [rbp+62]
+    177: prop_set [rbp+65], 2, true
+    178: prop_set [rbp+65], 3, false
+    179: prop_set [rbp+65], 4, true
+    180: load_const [rbp+66], 10
+    181: load_env [rbp+67], 2
+    182: push [rbp+65]
+    183: push [rbp+66]
+    184: push [rbp+40]
+    185: call_method [rbp+67], 6, 3
+    186: subc rsp, rsp, 3
+    187: mov [rbp+68], rv
+    188: make_func_obj [rbp+69], sym_4
+    189: make_object [rbp+70]
+    190: prop_set [rbp+70], 1, [rbp+62]
+    191: prop_set [rbp+70], 2, true
+    192: prop_set [rbp+70], 3, false
+    193: prop_set [rbp+70], 4, true
+    194: load_const [rbp+71], 10
+    195: load_env [rbp+72], 2
+    196: push [rbp+70]
+    197: push [rbp+71]
+    198: push [rbp+69]
+    199: call_method [rbp+72], 6, 3
+    200: subc rsp, rsp, 3
+    201: mov [rbp+73], rv
+    202: make_object [rbp+74]
+    203: prop_set [rbp+74], 1, [rbp+69]
+    204: prop_set [rbp+74], 2, true
+    205: prop_set [rbp+74], 3, false
+    206: prop_set [rbp+74], 4, true
+    207: load_const [rbp+75], 1
+    208: load_env [rbp+76], 2
+    209: push [rbp+74]
+    210: push [rbp+75]
+    211: push [rbp+43]
+    212: call_method [rbp+76], 6, 3
+    213: subc rsp, rsp, 3
+    214: mov [rbp+77], rv
+    215: mov [rbp+78], [rbp+40]
+    216: init_lexical 1, [rbp+78]
+    217: load_env [rbp+79], 1
+    218: push 2
+    219: new [rbp+79], 1
+    220: subc rsp, rsp, 1
+    221: mov [rbp+80], rv
+    222: call_method [rbp+80], 1, 0
+    223: subc rsp, rsp, 0
+    224: mov [rbp+81], rv
+    225: mov rv, [rbp+81]
+    226: halt
+    227: prop_get [rbp+82], [rbp+37], 5
+    228: push [rbp+82]
+    229: call_method [rbp+38], 11, 1
+    230: subc rsp, rsp, 1
+    231: mov [rbp+83], rv
+    232: mov [rbp+84], [rbp+83]
+    233: mov [rbp+43], [rbp+84]
+    234: br -129
+    235: push null
+    236: call_method [rbp+38], 11, 1
+    237: subc rsp, rsp, 1
+    238: mov [rbp+85], rv
+    239: mov [rbp+86], [rbp+85]
+    240: mov [rbp+43], [rbp+86]
+    241: br -136
   fn 1: start=0 end=9 exit=8 name="Base" arity=1 flags=-
     0: addc rsp, rsp, 5
     1: arguments [rbp+0]

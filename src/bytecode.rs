@@ -1570,18 +1570,18 @@ impl From<f64> for Primitive {
 
 #[derive(Debug, Clone, PartialEq, PartialOrd, Eq, Hash)]
 pub enum Constant {
-    String(Arc<String>),
+    String(Arc<crate::vm::wtf8::Wtf8Buf>),
 }
 
 impl From<&str> for Constant {
     fn from(value: &str) -> Self {
-        Constant::String(Arc::new(value.to_string()))
+        Constant::String(Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(value)))
     }
 }
 
 impl From<String> for Constant {
     fn from(value: String) -> Self {
-        Constant::String(Arc::new(value.to_string()))
+        Constant::String(Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(&value)))
     }
 }
 
@@ -1887,7 +1887,7 @@ mod tests {
     fn test_constant_from_str() {
         let c: Constant = "hello".into();
         match &c {
-            Constant::String(s) => assert_eq!(s.as_ref(), "hello"),
+            Constant::String(s) => assert_eq!(s.as_ref(), &crate::vm::wtf8::Wtf8Buf::from_str("hello")),
         }
     }
 
@@ -1895,7 +1895,7 @@ mod tests {
     fn test_constant_from_string() {
         let c: Constant = "world".to_string().into();
         match &c {
-            Constant::String(s) => assert_eq!(s.as_ref(), "world"),
+            Constant::String(s) => assert_eq!(s.as_ref(), &crate::vm::wtf8::Wtf8Buf::from_str("world")),
         }
     }
 

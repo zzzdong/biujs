@@ -13,6 +13,7 @@
 //! **不得活过**它所属的 `Heap`/`VM`，否则就是悬垂（release 下 `panic = "abort"`，
 //! 读悬垂指针是静默 UB）。
 
+use crate::vm::wtf8::Wtf8Buf;
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -1269,7 +1270,7 @@ mod tests {
     /// 4. 整堆释放：drop `Heap` 会析构堆内对象（用 `Rc` 强计数观测）。
     #[test]
     fn dropping_heap_drops_objects() {
-        let payload = Rc::new("payload".to_string());
+        let payload = Rc::new(Wtf8Buf::from_str("payload"));
         let mut h = Heap::new();
         let arr = ArrayObject::from_vec(vec![Value::String(payload.clone())]);
         assert_eq!(Rc::strong_count(&payload), 2); // 本地 1 + 数组内 1

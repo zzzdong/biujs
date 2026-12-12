@@ -164,7 +164,7 @@ pub fn object_define_property(
     // `ToPropertyKey`: strings pass through, symbols stay symbols, anything
     // else is stringified. Computed class members routinely use symbols.
     let key = match &args[1] {
-        Value::String(s) => PropertyKey::intern(heap, s),
+        Value::String(s) => PropertyKey::intern(heap, &s.to_string_lossy()),
         Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
         other => PropertyKey::intern(heap, &other.to_js_string_primitive()),
     };
@@ -208,7 +208,7 @@ pub fn object_get_own_property_descriptor(
         ));
     };
     let key = match &args[1] {
-        Value::String(s) => PropertyKey::intern(heap, s),
+        Value::String(s) => PropertyKey::intern(heap, &s.to_string_lossy()),
         Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
         other => PropertyKey::intern(heap, &other.to_js_string_primitive()),
     };

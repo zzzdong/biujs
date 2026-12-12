@@ -90,7 +90,7 @@ fn serialize(
         Value::Number(n) => Ok(Some(json_number(*n))),
         Value::String(s) => {
             let mut out = String::new();
-            quote_json_string(s, &mut out);
+            crate::vm::convert::quote_json_wtf8(&s, &mut out);
             Ok(Some(out))
         }
         Value::Object(obj_ref) => {

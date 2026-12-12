@@ -18,6 +18,7 @@ pub(crate) mod proxy;
 pub(crate) mod realm;
 pub(crate) mod trace;
 pub(crate) mod utf16;
+pub mod wtf8;
 pub mod value;
 
 pub use object::{
@@ -878,7 +879,24 @@ impl VM {
                         .collect(),
                 )
             }
-            Value::String(s) => Some(s.chars().map(|c| Value::string(&c.to_string())).collect()),
+            Value::String(s) => Some({
+                    let units: Vec<u16> = s.units().collect();
+                    let mut chars = Vec::new();
+                    let mut i = 0;
+                    while i < units.len() {
+                        if (0xD800..=0xDBFF).contains(&units[i])
+                            && i + 1 < units.len()
+                            && (0xDC00..=0xDFFF).contains(&units[i + 1])
+                        {
+                            chars.push(Value::string_from_units(&[units[i], units[i + 1]]));
+                            i += 2;
+                        } else {
+                            chars.push(Value::string_from_units(&[units[i]]));
+                            i += 1;
+                        }
+                    }
+                    chars
+                }),
             _ => None,
         }
     }
@@ -3849,13 +3867,13 @@ pub(crate) fn promise_static_any(
     ) -> Result<PropertyKey, RuntimeError> {
         match operand {
             Operand::Immd(id) => match constant_at(module, id, "property key")? {
-                Constant::String(s) => Ok(PropertyKey::intern(&mut self.heap, s.as_str())),
+                Constant::String(s) => Ok(PropertyKey::intern(&mut self.heap, &s.to_string_lossy())),
             },
             _ => {
                 let prop_val = self.get_value(operand)?;
                 match &prop_val {
                     Value::Symbol(sym) => return Ok(PropertyKey::Symbol(sym.id)),
-                    Value::String(s) => return Ok(PropertyKey::intern(&mut self.heap, s.as_str())),
+                    Value::String(s) => return Ok(PropertyKey::intern(&mut self.heap, &s.to_string_lossy())),
                     _ => {}
                 }
                 // ES `ToPropertyKey` = ToPrimitive(string) then ToString, so a
@@ -4027,7 +4045,7 @@ pub(crate) fn promise_static_any(
 
     fn from_constant(c: &Constant) -> Value {
         match c {
-            Constant::String(s) => Value::String(Rc::new(s.as_ref().clone())),
+            Constant::String(s) => Value::String(std::rc::Rc::new((**s).clone())),
         }
     }
 
@@ -4036,10 +4054,8 @@ pub(crate) fn promise_static_any(
     /// Returns true if x < y using ToPrimitive with number coercion.
     /// ES 的字符串关系比较按 UTF-16 code unit 序列逐位比较，不是 Rust 的
     /// UTF-8 字节序（`"\u{10000}"` 的 UTF-8 比 `"\uFFFF"` 大，但 UTF-16 小）。
-    fn js_string_less(xs: &str, ys: &str) -> bool {
-        let xs: Vec<u16> = xs.encode_utf16().collect();
-        let ys: Vec<u16> = ys.encode_utf16().collect();
-        xs < ys
+    fn js_string_less(xs: &crate::vm::wtf8::Wtf8Buf, ys: &crate::vm::wtf8::Wtf8Buf) -> bool {
+        xs.cmp_units(ys) == std::cmp::Ordering::Less
     }
 
     fn js_abstract_relational(x: &Value, y: &Value) -> Result<bool, RuntimeError> {
@@ -4101,7 +4117,7 @@ pub(crate) fn promise_static_any(
                 // String prototype properties
                 match prop {
                     // UTF-16 码元数：`s.len()` 是字节数（"é" 会报 2）。
-                    "length" => Ok(Value::Number(crate::vm::utf16::length(s) as f64)),
+                    "length" => Ok(Value::Number(s.len_units() as f64)),
                     _ => Ok(Value::Undefined),
                 }
             }
@@ -4252,16 +4268,15 @@ pub(crate) fn promise_static_any(
             Value::String(s) => {
                 if let Some(name) = key.resolve(&self.heap) {
                     if name == "length" {
-                        return Ok(Value::Number(crate::vm::utf16::length(s) as f64));
+                        return Ok(Value::Number(s.len_units() as f64));
                     }
                 }
                 // 索引键（`Index` 或规范字符串形式）—— `"1"` 与 `1` 是同一个键。
                 if let Some(idx) = key.array_index() {
                     // `s[i]` 取的是**码元**：非 BMP 字符会得到半个代理对。
-                    return Ok(s
-                        .encode_utf16()
+                    return Ok(s.units()
                         .nth(idx as usize)
-                        .map(|unit| Value::string(&crate::vm::utf16::from_units(&[unit])))
+                        .map(|unit| Value::string_from_units(&[unit]))
                         .unwrap_or(Value::Undefined));
                 }
                 let proto = self.primitive_prototype(obj);
@@ -4565,7 +4580,7 @@ pub(crate) fn promise_static_any(
             }
             Value::String(s) => {
                 if prop_name == "length" {
-                    Ok(Value::Number(crate::vm::utf16::length(s) as f64))
+                    Ok(Value::Number(s.len_units() as f64))
                 } else {
                     Ok(Value::Undefined)
                 }
@@ -5893,7 +5908,24 @@ pub(crate) fn promise_static_any(
                 }
             }
             Value::String(s) if is_default_factory => Some(NativeIteratorState::String {
-                chars: s.chars().map(|c| Value::string(&c.to_string())).collect(),
+                chars: {
+                    let units: Vec<u16> = s.units().collect();
+                    let mut chars = Vec::new();
+                    let mut i = 0;
+                    while i < units.len() {
+                        if (0xD800..=0xDBFF).contains(&units[i])
+                            && i + 1 < units.len()
+                            && (0xDC00..=0xDFFF).contains(&units[i + 1])
+                        {
+                            chars.push(Value::string_from_units(&[units[i], units[i + 1]]));
+                            i += 2;
+                        } else {
+                            chars.push(Value::string_from_units(&[units[i]]));
+                            i += 1;
+                        }
+                    }
+                    chars
+                },
                 idx: 0,
             }),
             _ => None,

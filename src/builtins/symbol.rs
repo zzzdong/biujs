@@ -74,7 +74,7 @@ pub fn symbol_key_for(args: &[Value]) -> Result<Value, RuntimeError> {
                 for (key, value) in borrowed.iter() {
                     if let Value::Symbol(existing_sym) = value {
                         if existing_sym.id == sym.id {
-                            return Ok(Value::String(Rc::new(key.clone())));
+                            return Ok(Value::string(key.as_str()));
                         }
                     }
                 }

@@ -6,14 +6,12 @@ use crate::vm::value::Value;
 /// `String.fromCharCode(...)` — each argument is `ToUint16`-truncated, so a
 /// BMP code unit (including lone surrogates) is appended to the result.
 pub fn string_from_char_code(args: &[Value]) -> Result<Value, RuntimeError> {
-    let mut out = String::new();
+    let mut out = crate::vm::wtf8::Wtf8Buf::empty();
     for arg in args {
         let unit = crate::vm::convert::to_uint16(crate::vm::convert::to_number_throwing(arg)?);
-        // Lone surrogates are valid in JS strings but not in Rust's `String`,
-        // so they are encoded as the replacement character.
-        out.push(char::from_u32(unit as u32).unwrap_or('\u{FFFD}'));
+        out.push_unit(unit);
     }
-    Ok(Value::string(&out))
+    Ok(Value::String(std::rc::Rc::new(out)))
 }
 
 /// `String.fromCodePoint(...)` — each argument must be a valid code point

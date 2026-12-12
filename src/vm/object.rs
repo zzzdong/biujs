@@ -2469,7 +2469,7 @@ impl PrimitiveWrapperObject {
     /// `String.prototype.length` 的口径：**UTF-16 码元**（不是码点）。
     fn string_len(&self) -> usize {
         match &self.primitive {
-            Value::String(s) => crate::vm::utf16::length(s),
+            Value::String(s) => s.len_units(),
             _ => 0,
         }
     }
@@ -2482,7 +2482,7 @@ impl PrimitiveWrapperObject {
         };
         if key.is("length") {
             return Some(PropertyDescriptor {
-                value: Value::Number(crate::vm::utf16::length(s) as f64),
+                value: Value::Number(s.len_units() as f64),
                 writable: false,
                 enumerable: false,
                 configurable: false,
@@ -2491,7 +2491,7 @@ impl PrimitiveWrapperObject {
             });
         }
         let idx = key.array_index()?;
-        s.encode_utf16()
+        s.units()
             .nth(idx as usize)
             .map(|unit| PropertyDescriptor {
                 value: Value::string(&crate::vm::utf16::from_units(&[unit])),
@@ -2514,7 +2514,7 @@ impl PrimitiveWrapperObject {
         }
         // 只有落在被包装字符串范围内的索引才是虚拟只读属性；
         // `str[5] = "de"`（超出长度）必须能创建普通可写自有属性。
-        let len = text.chars().count();
+        let len = text.len_units();
         key.array_index().is_some_and(|i| (i as usize) < len)
     }
 }
@@ -2592,7 +2592,7 @@ impl JSObject for PrimitiveWrapperObject {
             // `virtual_property` / `has_property` 的口径一致。`chars().count()`
             // 是码点数：`new String("😀")` 会因此少报一个索引键
             // （`Reflect.ownKeys` 有 "0" 没有 "1"，而 `hasOwnProperty("1")` 是 true）。
-            for i in 0..crate::vm::utf16::length(s) {
+            for i in 0..s.len_units() {
                 // 索引键用 `Index`（与读路径的 `Index` 同一个键）。
                 keys.push(PropertyKey::from_index(i as u32));
             }

@@ -157,7 +157,7 @@ pub fn symbol_description(obj: &Value) -> Result<Value, RuntimeError> {
     }
     match obj {
         Value::Symbol(sym) => match &sym.description {
-            Some(desc) => Ok(Value::String(Rc::new(desc.clone()))),
+            Some(desc) => Ok(Value::string(desc)),
             None => Ok(Value::Undefined),
         },
         _ => Err(RuntimeError::TypeError(

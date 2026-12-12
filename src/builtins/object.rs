@@ -38,7 +38,7 @@ fn to_object_string_keys(
                     .is_some_and(|d| d.enumerable)
             })
             .collect()),
-        Value::String(s) => Ok((0..s.chars().count())
+        Value::String(s) => Ok((0..s.len_units())
             .map(|i| PropertyKey::element(heap, i as u64))
             .collect()),
         Value::Number(_) | Value::Bool(_) | Value::Symbol(_) => Ok(Vec::new()),
@@ -59,8 +59,8 @@ fn to_object_get(value: &Value, key: &PropertyKey) -> Value {
             .unwrap_or(Value::Undefined),
         Value::String(s) => key
             .array_index()
-            .and_then(|i| s.chars().nth(i as usize))
-            .map(|c| Value::string(&c.to_string()))
+            .and_then(|i| s.unit_at(i as usize))
+            .map(|u| Value::string_from_units(&[u]))
             .unwrap_or(Value::Undefined),
         _ => Value::Undefined,
     }
@@ -284,7 +284,7 @@ pub fn object_has_own(heap: &mut super::Heap, args: &[Value]) -> Result<Value, R
     match &target {
         Value::Object(obj_ref) => {
             let key = match &args[1] {
-                Value::String(s) => PropertyKey::intern(heap, s),
+                Value::String(s) => PropertyKey::intern(heap, &s.to_string_lossy()),
                 Value::Symbol(sym) => PropertyKey::Symbol(sym.id),
                 _ => PropertyKey::intern(heap, &args[1].to_js_string_primitive()),
             };
@@ -405,7 +405,7 @@ pub fn object_has_own_property(
     // is a TypeError rather than `false`.
     super::require_object_coercible(obj)?;
     let key = match args.first() {
-        Some(Value::String(s)) => PropertyKey::intern(heap, s),
+        Some(Value::String(s)) => PropertyKey::intern(heap, &s.to_string_lossy()),
         Some(Value::Symbol(sym)) => PropertyKey::Symbol(sym.id),
         Some(other) => PropertyKey::intern(heap, &other.to_js_string_primitive()),
         None => return Ok(Value::Bool(false)),
@@ -419,7 +419,7 @@ pub fn object_has_own_property(
                 // 索引键走统一的 `array_index()`（`"01"` 之类不是索引）。
                 _ => key
                     .array_index()
-                    .is_some_and(|i| (i as usize) < s.chars().count()),
+                    .is_some_and(|i| (i as usize) < s.len_units()),
             };
             Ok(Value::Bool(own))
         }
@@ -467,7 +467,7 @@ pub fn object_property_is_enumerable(
     // ES 20.1.3.4: `ToObject(this)` first.
     super::require_object_coercible(obj)?;
     let key = match args.first() {
-        Some(Value::String(s)) => PropertyKey::intern(heap, s),
+        Some(Value::String(s)) => PropertyKey::intern(heap, &s.to_string_lossy()),
         Some(Value::Symbol(sym)) => PropertyKey::Symbol(sym.id),
         Some(other) => PropertyKey::intern(heap, &other.to_js_string_primitive()),
         None => return Ok(Value::Bool(false)),

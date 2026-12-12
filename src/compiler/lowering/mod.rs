@@ -901,7 +901,7 @@ impl<'a> JSASTLower<'a> {
     /// `undefined` value so the expression that read the binding still has one.
     fn throw_tdz(&mut self, name: &str) -> Value {
         let message = self.builder.load_constant(crate::bytecode::Constant::String(
-            std::sync::Arc::new(format!("Cannot access '{name}' before initialization")),
+            std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(&format!("Cannot access '{name}' before initialization"))),
         ));
         let ctor = self
             .builder
@@ -914,7 +914,7 @@ impl<'a> JSASTLower<'a> {
     /// `delete super.x` raises a ReferenceError (ES 13.5.1).
     fn throw_delete_super(&mut self) -> Value {
         let message = self.builder.load_constant(crate::bytecode::Constant::String(
-            std::sync::Arc::new("Delete of a super property is not allowed".to_string()),
+            std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str("Delete of a super property is not allowed")),
         ));
         let ctor = self
             .builder
@@ -937,7 +937,7 @@ impl<'a> JSASTLower<'a> {
     /// expression); it is never observed because the block ends in a throw.
     fn throw_const_assignment(&mut self, name: &str) -> Value {
         let message = self.builder.load_constant(crate::bytecode::Constant::String(
-            std::sync::Arc::new(format!("Assignment to constant variable '{name}'")),
+            std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(&format!("Assignment to constant variable '{name}'"))),
         ));
         let ctor = self
             .builder
@@ -1310,9 +1310,8 @@ impl<'a> JSASTLower<'a> {
             .any(|d| d.expression.value.as_str() == "use strict");
         let mut last_expr: Option<Value> = None;
         for directive in &program.directives {
-            let val = self
-                .builder
-                .load_constant(directive.expression.value.as_str().into());
+            let decoded = crate::compiler::source_text::decode_oxc_string(&directive.expression.value, directive.expression.lone_surrogates);
+            let val = self.builder.load_constant(crate::bytecode::Constant::String(std::sync::Arc::new(decoded)));
             last_expr = Some(val);
         }
 
@@ -2069,7 +2068,7 @@ impl<'a> JSASTLower<'a> {
     /// binding: environment instructions use [`Self::binding_id`] instead.
     fn make_name_constant(&mut self, name: &str) -> Value {
         self.builder.make_constant(crate::bytecode::Constant::String(
-            std::sync::Arc::new(name.to_string()),
+            std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(name)),
         ))
     }
 
@@ -2954,9 +2953,7 @@ impl<'a> JSASTLower<'a> {
         let val = match &throw.argument {
             Expression::StringLiteral(lit) => {
                 self.builder
-                    .make_constant(crate::bytecode::Constant::String(
-                        lit.value.to_string().into(),
-                    ))
+                    .make_constant(crate::bytecode::Constant::String(std::sync::Arc::new(crate::compiler::source_text::decode_oxc_string(&lit.value, lit.lone_surrogates))))
             }
             Expression::NumericLiteral(lit) => Value::Primitive(Primitive::Float(lit.value)),
             Expression::BooleanLiteral(lit) => Value::Primitive(Primitive::Boolean(lit.value)),
@@ -3229,7 +3226,8 @@ impl<'a> JSASTLower<'a> {
     }
 
     fn lower_string_literal(&mut self, lit: &StringLiteral<'_>) -> Value {
-        self.builder.load_constant(lit.value.as_str().into())
+        let decoded = crate::compiler::source_text::decode_oxc_string(&lit.value, lit.lone_surrogates);
+        self.builder.load_constant(crate::bytecode::Constant::String(std::sync::Arc::new(decoded)))
     }
 
     fn lower_boolean_literal(&mut self, lit: &BooleanLiteral) -> Value {
@@ -4081,7 +4079,7 @@ impl<'a> JSASTLower<'a> {
     fn create_data_member(&mut self, target: Value, key: &MemberKey, value: Value) {
         let key_value = match key {
             MemberKey::Static(name) => self.builder.load_constant(
-                crate::bytecode::Constant::String(std::sync::Arc::new(name.clone().into())),
+                crate::bytecode::Constant::String(std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(&name))),
             ),
             MemberKey::Dynamic(value) => value.clone(),
         };
@@ -4093,7 +4091,7 @@ impl<'a> JSASTLower<'a> {
     fn define_member(&mut self, target: Value, key: &MemberKey, desc: Value) {
         let key_value = match key {
             MemberKey::Static(name) => self.builder.load_constant(
-                crate::bytecode::Constant::String(std::sync::Arc::new(name.clone().into())),
+                crate::bytecode::Constant::String(std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(&name))),
             ),
             MemberKey::Dynamic(value) => value.clone(),
         };
@@ -5251,21 +5249,21 @@ impl<'a> JSASTLower<'a> {
         match key {
             PropertyKey::StaticIdentifier(id) => {
                 let kv = self.builder.load_constant(crate::bytecode::Constant::String(
-                    std::sync::Arc::new(id.name.to_string().into()),
+                    std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(&id.name)),
                 ));
                 (kv, Some(id.name.to_string()), false)
             }
             PropertyKey::StringLiteral(lit) => {
                 let name = lit.value.to_string();
                 let kv = self.builder.load_constant(crate::bytecode::Constant::String(
-                    std::sync::Arc::new(name.clone().into()),
+                    std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(&name)),
                 ));
                 (kv, Some(name), false)
             }
             PropertyKey::NumericLiteral(lit) => {
                 let name = crate::builtins::number_to_string(lit.value);
                 let kv = self.builder.load_constant(crate::bytecode::Constant::String(
-                    std::sync::Arc::new(name.clone().into()),
+                    std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(&name)),
                 ));
                 (kv, Some(name), false)
             }
@@ -5282,7 +5280,7 @@ impl<'a> JSASTLower<'a> {
             PropertyKey::Identifier(id) => self.lower_identifier(id),
             PropertyKey::StringLiteral(lit) => self.builder.load_constant(
                 crate::bytecode::Constant::String(std::sync::Arc::new(
-                    lit.value.to_string().into(),
+                    crate::vm::wtf8::Wtf8Buf::from_str(&lit.value),
                 )),
             ),
             PropertyKey::NumericLiteral(lit) => self.lower_numeric_literal(lit),
@@ -5295,7 +5293,7 @@ impl<'a> JSASTLower<'a> {
                     log::warn!("unsupported computed property key");
                     self.builder
                         .load_constant(crate::bytecode::Constant::String(std::sync::Arc::new(
-                            "".into(),
+                            crate::vm::wtf8::Wtf8Buf::from_str(""),
                         )))
                 }
             },
@@ -5425,7 +5423,7 @@ impl<'a> JSASTLower<'a> {
                 AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
                     let name = p.binding.name.to_string();
                     let kv = self.builder.load_constant(crate::bytecode::Constant::String(
-                        std::sync::Arc::new(name.clone().into()),
+                        std::sync::Arc::new(crate::vm::wtf8::Wtf8Buf::from_str(&name)),
                     ));
                     consumed.push(kv);
                     let prop_val = self.builder.get_property(value.clone(), &name);

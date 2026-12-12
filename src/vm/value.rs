@@ -3,6 +3,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::vm::gc::{Gc, Heap, Object};
+use crate::vm::wtf8::Wtf8Buf;
 
 /// Symbol internal data
 #[derive(Debug, Clone)]
@@ -47,7 +48,7 @@ pub enum Value {
     Null,
     Bool(bool),
     Number(f64),
-    String(Rc<String>),
+    String(Rc<Wtf8Buf>),
     Symbol(Rc<SymbolData>),
     /// All object types (ordinary, array, function, builtins, etc.)
     Object(Gc<Object>),
@@ -68,7 +69,7 @@ impl PartialEq for Value {
                     a == b
                 }
             }
-            (Value::String(a), Value::String(b)) => Rc::ptr_eq(a, b) || a.as_str() == b.as_str(),
+            (Value::String(a), Value::String(b)) => Rc::ptr_eq(a, b) || a == b,
             (Value::Symbol(a), Value::Symbol(b)) => a.id == b.id,
             (Value::Object(a), Value::Object(b)) => Gc::ptr_eq(a, b),
             _ => false,
@@ -106,7 +107,12 @@ impl Value {
 
     /// Convenience: create a string Value
     pub fn string(s: &str) -> Self {
-        Value::String(Rc::new(s.to_string()))
+        Value::String(Rc::new(Wtf8Buf::from_str(s)))
+    }
+
+    /// Create a string Value from UTF-16 code units (lone surrogates preserved).
+    pub fn string_from_units(units: &[u16]) -> Self {
+        Value::String(Rc::new(Wtf8Buf::from_units(units)))
     }
 
     /// Convenience: create a number Value from i32
@@ -181,7 +187,7 @@ impl Value {
     /// Convert to a JS string key for property access
     pub fn to_property_key(&self) -> String {
         match self {
-            Value::String(s) => s.to_string(),
+            Value::String(s) => s.to_string_lossy().into_owned(),
             Value::Symbol(_) => format!("Symbol({self})"),
             other => other.to_string(),
         }
@@ -235,7 +241,9 @@ impl Value {
                 }
             }
             Value::Number(n) => *n,
-            Value::String(s) => string_numeric_literal(s.trim()),
+            Value::String(s) => s
+                .as_str()
+                .map_or(f64::NAN, |t| string_numeric_literal(t.trim())),
             Value::Symbol(_) => f64::NAN,
             Value::Object(obj) => {
                 // Primitive wrappers convert back to the wrapped primitive;
@@ -266,7 +274,7 @@ impl Value {
             Value::Null => "null".to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => format_number(*n),
-            Value::String(s) => s.to_string(),
+            Value::String(s) => s.to_string_lossy().into_owned(),
             Value::Symbol(sym) => match &sym.description {
                 Some(desc) => format!("Symbol({desc})"),
                 None => "Symbol()".to_string(),
@@ -350,7 +358,7 @@ impl Value {
                     a == b
                 }
             }
-            (Value::String(a), Value::String(b)) => a.as_str() == b.as_str(),
+            (Value::String(a), Value::String(b)) => a == b,
             (Value::Symbol(a), Value::Symbol(b)) => a.id == b.id,
             (Value::Object(a), Value::Object(b)) => Gc::ptr_eq(a, b),
             _ => false,
@@ -516,11 +524,15 @@ impl std::ops::Add for Value {
         match (&self, &rhs) {
             (Value::String(a), _) => {
                 let b = rhs.to_js_string_primitive();
-                Value::String(Rc::new(format!("{a}{b}")))
+                let mut units: Vec<u16> = a.units().collect();
+                units.extend(b.encode_utf16());
+                Value::string_from_units(&units)
             }
             (_, Value::String(b)) => {
                 let a = self.to_js_string_primitive();
-                Value::String(Rc::new(format!("{a}{b}")))
+                let mut units: Vec<u16> = a.encode_utf16().collect();
+                units.extend(b.units());
+                Value::string_from_units(&units)
             }
             _ => Value::Number(self.to_number_primitive() + rhs.to_number_primitive()),
         }
@@ -578,7 +590,7 @@ impl fmt::Display for Value {
             Value::Null => write!(f, "null"),
             Value::Bool(b) => write!(f, "{b}"),
             Value::Number(n) => write!(f, "{}", format_number(*n)),
-            Value::String(s) => write!(f, "{s}"),
+            Value::String(s) => write!(f, "{}", s.to_string_lossy()),
             Value::Symbol(sym) => match &sym.description {
                 Some(desc) => write!(f, "Symbol({desc})"),
                 None => write!(f, "Symbol()"),
@@ -619,9 +631,9 @@ mod tests {
 
     #[test]
     fn test_typeof_string() {
-        assert_eq!(Value::String(Rc::new("".to_string())).type_of(), "string");
+        assert_eq!(Value::String(Rc::new(Wtf8Buf::from_str(""))).type_of(), "string");
         assert_eq!(
-            Value::String(Rc::new("hello".to_string())).type_of(),
+            Value::String(Rc::new(Wtf8Buf::from_str("hello"))).type_of(),
             "string"
         );
     }
@@ -648,7 +660,7 @@ mod tests {
         assert!(!Value::Number(0.0).to_boolean());
         assert!(!Value::Number(-0.0).to_boolean());
         assert!(!Value::Number(f64::NAN).to_boolean());
-        assert!(!Value::String(Rc::new("".to_string())).to_boolean());
+        assert!(!Value::String(Rc::new(Wtf8Buf::from_str(""))).to_boolean());
     }
 
     #[test]
@@ -657,9 +669,9 @@ mod tests {
         assert!(Value::Number(1.0).to_boolean());
         assert!(Value::Number(-1.0).to_boolean());
         assert!(Value::Number(f64::INFINITY).to_boolean());
-        assert!(Value::String(Rc::new("hello".to_string())).to_boolean());
-        assert!(Value::String(Rc::new("0".to_string())).to_boolean());
-        assert!(Value::String(Rc::new("false".to_string())).to_boolean());
+        assert!(Value::String(Rc::new(Wtf8Buf::from_str("hello"))).to_boolean());
+        assert!(Value::String(Rc::new(Wtf8Buf::from_str("0"))).to_boolean());
+        assert!(Value::String(Rc::new(Wtf8Buf::from_str("false"))).to_boolean());
         assert!(Value::Symbol(Rc::new(SymbolData::new(None, 1))).to_boolean());
     }
 
@@ -689,10 +701,10 @@ mod tests {
 
     #[test]
     fn test_to_number_string() {
-        assert_eq!(Value::String(Rc::new("42".to_string())).to_number_primitive(), 42.0);
-        assert_eq!(Value::String(Rc::new("3.14".to_string())).to_number_primitive(), 3.14);
+        assert_eq!(Value::String(Rc::new(Wtf8Buf::from_str("42"))).to_number_primitive(), 42.0);
+        assert_eq!(Value::String(Rc::new(Wtf8Buf::from_str("3.14"))).to_number_primitive(), 3.14);
         assert!(
-            Value::String(Rc::new("hello".to_string()))
+            Value::String(Rc::new(Wtf8Buf::from_str("hello")))
                 .to_number_primitive()
                 .is_nan()
         );
@@ -859,18 +871,18 @@ mod tests {
     #[test]
     fn test_strict_eq_string() {
         assert!(
-            Value::String(Rc::new("hello".to_string()))
-                .strict_eq(&Value::String(Rc::new("hello".to_string())))
+            Value::String(Rc::new(Wtf8Buf::from_str("hello")))
+                .strict_eq(&Value::String(Rc::new(Wtf8Buf::from_str("hello"))))
         );
         assert!(
-            !Value::String(Rc::new("hello".to_string()))
-                .strict_eq(&Value::String(Rc::new("world".to_string())))
+            !Value::String(Rc::new(Wtf8Buf::from_str("hello")))
+                .strict_eq(&Value::String(Rc::new(Wtf8Buf::from_str("world"))))
         );
     }
 
     #[test]
     fn test_strict_eq_type_mismatch() {
-        assert!(!Value::String(Rc::new("42".to_string())).strict_eq(&Value::Number(42.0)));
+        assert!(!Value::String(Rc::new(Wtf8Buf::from_str("42"))).strict_eq(&Value::Number(42.0)));
         assert!(!Value::Bool(true).strict_eq(&Value::Number(1.0)));
     }
 
@@ -884,8 +896,8 @@ mod tests {
 
     #[test]
     fn test_abstract_eq_number_string() {
-        assert!(Value::Number(42.0).abstract_eq(&Value::String(Rc::new("42".to_string()))));
-        assert!(Value::String(Rc::new("42".to_string())).abstract_eq(&Value::Number(42.0)));
+        assert!(Value::Number(42.0).abstract_eq(&Value::String(Rc::new(Wtf8Buf::from_str("42")))));
+        assert!(Value::String(Rc::new(Wtf8Buf::from_str("42"))).abstract_eq(&Value::Number(42.0)));
     }
 
     #[test]
@@ -896,8 +908,8 @@ mod tests {
 
     #[test]
     fn test_abstract_eq_boolean_string() {
-        assert!(Value::Bool(true).abstract_eq(&Value::String(Rc::new("1".to_string()))));
-        assert!(Value::Bool(false).abstract_eq(&Value::String(Rc::new("0".to_string()))));
+        assert!(Value::Bool(true).abstract_eq(&Value::String(Rc::new(Wtf8Buf::from_str("1")))));
+        assert!(Value::Bool(false).abstract_eq(&Value::String(Rc::new(Wtf8Buf::from_str("0")))));
     }
 
     // ──────────────────────── arithmetic ────────────────────────
@@ -910,17 +922,17 @@ mod tests {
 
     #[test]
     fn test_add_string_concatenation() {
-        let a = Value::String(Rc::new("hello".to_string()))
-            + Value::String(Rc::new(" world".to_string()));
-        assert_eq!(a, Value::String(Rc::new("hello world".to_string())));
+        let a = Value::String(Rc::new(Wtf8Buf::from_str("hello")))
+            + Value::String(Rc::new(Wtf8Buf::from_str(" world")));
+        assert_eq!(a, Value::String(Rc::new(Wtf8Buf::from_str("hello world"))));
     }
 
     #[test]
     fn test_add_string_number_coercion() {
-        let a = Value::String(Rc::new("hello".to_string())) + Value::Number(42.0);
-        assert_eq!(a, Value::String(Rc::new("hello42".to_string())));
-        let b = Value::Number(42.0) + Value::String(Rc::new("hello".to_string()));
-        assert_eq!(b, Value::String(Rc::new("42hello".to_string())));
+        let a = Value::String(Rc::new(Wtf8Buf::from_str("hello"))) + Value::Number(42.0);
+        assert_eq!(a, Value::String(Rc::new(Wtf8Buf::from_str("hello42"))));
+        let b = Value::Number(42.0) + Value::String(Rc::new(Wtf8Buf::from_str("hello")));
+        assert_eq!(b, Value::String(Rc::new(Wtf8Buf::from_str("42hello"))));
     }
 
     #[test]
@@ -959,7 +971,7 @@ mod tests {
 
     #[test]
     fn test_value_clone_string() {
-        let v = Value::String(Rc::new("hello".to_string()));
+        let v = Value::String(Rc::new(Wtf8Buf::from_str("hello")));
         let cloned = v.clone();
         assert_eq!(cloned, v);
         // They share the same Rc
