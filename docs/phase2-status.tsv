@@ -1,6 +1,6 @@
 # 阶段二基线快照 —— 由 scripts/phase2-status.sh --update 生成
 # 格式：suite<TAB>passed<TAB>skipped<TAB>failed
-# 最近更新：2026-12-11
+# 最近更新：2026-12-12
 # guards: timeout 0 step-limit 0 memory 3 (TEST262_TIMEOUT_MS=15000 TEST262_STEP_LIMIT=0 TEST262_MEMORY_MB=384)
 language/statements/for-of	609	99	43
 language/statements/for-in	73	34	8
@@ -22,11 +22,12 @@ language/statements/for	353	30	2
 language/statements/return	15	1	0
 language/statements/variable	134	44	0
 language/literals/numeric	91	66	0
-language/types	95	17	1
-built-ins/Function	204	303	2
-built-ins/WeakMap	92	49	0
-built-ins/NativeErrors	87	7	0
-built-ins/Reflect	152	1	0
+language/computed-property-names	45	0	3
+built-ins/Array	2584	459	38
+built-ins/JSON	132	29	4
+built-ins/WeakSet	77	8	0
+built-ins/Number	296	38	6
+built-ins/Proxy	234	52	25
 language/statements/generators	234	29	3
 language/destructuring	17	2	0
 language/expressions/bitwise-and	22	8	0
@@ -47,11 +48,12 @@ language/statements/function	325	126	0
 language/statements/switch	53	54	4
 language/statements/while	25	13	0
 language/literals/string	53	20	0
-built-ins/Array	2584	459	38
-built-ins/JSON	132	29	4
-built-ins/WeakSet	77	8	0
-built-ins/Number	296	38	6
-built-ins/Proxy	234	52	25
+language/function-code	94	123	0
+built-ins/Boolean	48	3	0
+built-ins/Map	153	51	0
+built-ins/TypedArray	617	772	57
+built-ins/Object	3226	152	33
+built-ins/String	1003	190	30
 language/expressions/generators	244	40	6
 language/rest-parameters	11	0	0
 language/expressions/bitwise-not	13	3	0
@@ -71,12 +73,13 @@ language/statements/empty	1	1	0
 language/statements/if	47	22	0
 language/statements/throw	13	1	0
 language/literals/boolean	4	0	0
-language/computed-property-names	45	0	3
-built-ins/Boolean	48	3	0
-built-ins/Map	153	51	0
-built-ins/TypedArray	617	772	57
-built-ins/Object	3226	152	33
-built-ins/String	1003	190	30
+language/arguments-object	91	159	13
+language/identifiers	202	66	0
+built-ins/Error	42	51	0
+built-ins/Set	193	190	0
+built-ins/Math	308	15	4
+built-ins/Promise	357	304	16
+built-ins/Symbol	57	33	8
 language/expressions/yield	42	2	19
 language/expressions/addition	40	8	0
 language/expressions/bitwise-or	22	8	0
@@ -96,9 +99,9 @@ language/statements/expression	1	2	0
 language/statements/let	137	8	0
 language/statements/try	160	36	5
 language/literals/null	3	0	0
-language/identifiers	202	66	0
-built-ins/Error	42	51	0
-built-ins/Set	193	190	0
-built-ins/Math	308	15	4
-built-ins/Promise	357	304	16
-built-ins/Symbol	57	33	8
+language/block-scope	100	37	8
+language/types	95	17	1
+built-ins/Function	204	303	2
+built-ins/WeakMap	92	49	0
+built-ins/NativeErrors	87	7	0
+built-ins/Reflect	152	1	0

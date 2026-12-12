@@ -1,7 +1,8 @@
 # biujs 项目说明
 
-> 现状更新：2026-12-05。项目数字以 `docs/phase2-status.tsv` 为唯一快照来源；
-> 下一阶段施工计划见 [`ARCH-REFACTOR-2026-12-05.md`](ARCH-REFACTOR-2026-12-05.md)。
+> 现状更新：2026-12-12。项目数字以 `docs/phase2-status.tsv` 为唯一快照来源；
+> 现行施工计划见 [`ARCH-REFACTOR-2026-12-12.md`](ARCH-REFACTOR-2026-12-12.md)
+> （依据 [`REVIEW-2026-12-12.md`](REVIEW-2026-12-12.md)）。
 
 ## 1. 项目边界
 
@@ -17,37 +18,34 @@
 
 ## 2. 当前实现
 
-已具备：
+"入册状态"取自 [`test262_manifest.rs`](../tests/test262_manifest.rs)：
+**Include** = 进分母；**Deferred** = ES5/ES2015 范围内但暂未达入册门槛；
+"—" = 引擎内部能力，无独立 suite。
 
-- 函数、类、原型链、闭包、生成器/async、Promise；
-- 对象、数组、字符串、Symbol、JSON、Math、Date、RegExp；
-- Map/Set/WeakMap/WeakSet、Proxy/Reflect；
-- ArrayBuffer、TypedArray、DataView；
-- Atom 驻留属性键、Shape slots + dictionary fallback；
-- 分块非移动堆、`Gc<T>` 句柄、mark-sweep、free list、ephemeron；
-- IR/SSA/CFG、EH 侧表、寄存器式 VM；
-- `NativeEntry` 函数对象身份分派（迁移尚未收口）；
-- timeout / step-limit / memory 三档护栏与字节码 golden。
+| 能力 | 入册状态 |
+|---|---|
+| 函数、类、原型链、闭包、生成器、Promise | Include（`language/statements/class` 等） |
+| 对象、数组、字符串、Symbol、JSON、Math | Include（`built-ins/Object` 等） |
+| Map/Set/WeakMap/WeakSet、Proxy/Reflect | Include（均已在 manifest） |
+| Date、RegExp | Deferred（覆盖缺口；RegExp 见 B7，Date 见 B9） |
+| ArrayBuffer、TypedArray、DataView | 部分：`built-ins/TypedArray` Include，其余 Deferred（B9） |
+| Atom 驻留属性键、Shape slots + dictionary fallback | — |
+| 分块非移动堆、`Gc<T>` 句柄、mark-sweep、free list、ephemeron | — |
+| IR/SSA/CFG、逐边 phi、verifier、EH 侧表、寄存器式 VM | — |
+| `NativeSpec` 函数对象身份分派 | — |
+| timeout / step-limit / memory 三档护栏与字节码 golden | — |
 
-主要未完成项不是“继续拆文件”，而是架构收口：
+主要未完成项见 [`ARCH-REFACTOR-2026-12-12.md`](ARCH-REFACTOR-2026-12-12.md)
+的 B0–B9：转换层单入口、迭代器关闭、`slice`/class/catch 语义、字符串 WTF-8、
+RegExp 翻译层、精确数字格式化与剩余内建语义。P0–P6 已收口，不再作为施工入口。
 
-- strict ES2015 尚未成为前端唯一模式；
-- 块级 binding 仍存在复制捕获；
-- 函数仍有裸 ID 与对象双表示；
-- Realm/prototype 仍使用 TLS；
-- 全局环境绕过 accessor；
-- 数组元素与规范转换存在多条路径；
-- native 调用/构造仍有 legacy 名字分派；
-- EH/SSA 缺逐边参数模型与 verifier；
-- GC 仍依赖 `invoke_boundaries` 闸门，句柄无代次。
-
-详细证据、目标设计和批次顺序见主计划。
+详细证据与验收口径见主计划。
 
 ## 3. 验证基线
 
 当前 `docs/phase2-status.tsv` 快照：
 
-<!-- doc-numbers -->**97.79%**（17938 / 执行 18343；跳过 10655；2026-12-11 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
+<!-- doc-numbers -->**97.72%**（18223 / 执行 18649；跳过 10974；2026-12-12 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
 
 快照头部记录护栏配置：timeout 0、step-limit 0、memory 3。
 
@@ -109,7 +107,9 @@ pin 记录在 `tests/test262.pin`。不要手改 submodule 内容或随手升 pi
 |---|---|
 | 本文 | 项目边界、当前状态、命令与纪律 |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 当前实现地图与已知结构债 |
-| [`ARCH-REFACTOR-2026-12-05.md`](ARCH-REFACTOR-2026-12-05.md) | **唯一现行主计划**：目标设计、批次、验收 |
+| [`ARCH-REFACTOR-2026-12-12.md`](ARCH-REFACTOR-2026-12-12.md) | **唯一现行主计划**（B0–B9）：翻译层、WTF-8、转换单入口与验收 |
+| [`REVIEW-2026-12-12.md`](REVIEW-2026-12-12.md) | 本轮外部审查结论与逐条证据 |
+| [`ARCH-REFACTOR-2026-12-05.md`](ARCH-REFACTOR-2026-12-05.md) | 已完成的 P0–P6 目标设计，仅用于溯源 |
 | [`PLAN.md`](PLAN.md) | 主计划索引与当前批次看板 |
 | [`GC-DESIGN.md`](GC-DESIGN.md) | 当前 GC 实现、不变量与后续改造 |
 | [`es6-conformance-phase2.md`](es6-conformance-phase2.md) | 当前 test262 口径、范围与验证协议 |

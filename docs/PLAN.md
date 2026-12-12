@@ -1,7 +1,10 @@
 # 当前计划看板
 
-> 唯一施工计划是 [`ARCH-REFACTOR-2026-12-05.md`](ARCH-REFACTOR-2026-12-05.md)。
-> 逐步操作、验证和停止条件见 [`IMPLEMENTATION-HANDOFF-2026-12-05.md`](IMPLEMENTATION-HANDOFF-2026-12-05.md)。
+> **现行施工计划是 [`ARCH-REFACTOR-2026-12-12.md`](ARCH-REFACTOR-2026-12-12.md)**（B0–B9），
+> 依据是 [`REVIEW-2026-12-12.md`](REVIEW-2026-12-12.md)。
+> [`ARCH-REFACTOR-2026-12-05.md`](ARCH-REFACTOR-2026-12-05.md)（P0–P6）与
+> [`IMPLEMENTATION-HANDOFF-2026-12-05.md`](IMPLEMENTATION-HANDOFF-2026-12-05.md)
+> 已完成，保留为目标设计与批次溯源，不再作为施工入口。
 > 本文只维护批次状态，不重复设计细节。旧 `PLAN.md` 已归档为
 > `docs/archive/PLAN-history.md`。
 >
@@ -20,14 +23,25 @@
 | P2 | Strict frontend 与 Binding | 已完成（2026-12-06） | 逐函数 strict、块级 cell、BindingId、for 每轮 environment、声明/赋值分离；R2/R3 解除 ignore |
 | P3 | 函数身份、FunctionCode、GC | 完成 | 局部 pc、verifier、R1 行为、Frame 寄存器窗口、指针高位 generation、RootScope 已落地；§6.1 双表示已删除：`Value::Function`/`func_objs`/`materialize_function`/`function_object_id`/`as_object_value` 均为 0 |
 | P4 | 数组、RuntimeOps、NativeSpec | 完成 | 单一元素模型、RuntimeOps 单入口、NativeSpec 全迁移；C1–C7 删除按名分派、exotic/算法下移，vm→builtins 仅留启动安装 1 处 |
-| P5 | EH/SSA、帧几何、字节码验证 | 待开始 | 逐边 phi、verifier、frame-owned continuation |
+| P5 | EH/SSA、帧几何、字节码验证 | 完成（2026-12-12，八批） | 逐边 phi、verifier、frame-owned continuation |
 | P6 | Host 与编译器决策 | 完成 | Host trait + StdHost/Test262Host；console 与 $262 迁出语言层；module loader 显式 NotImplemented；CLI 与 test262 共用 VM 核心；AST 直出按计划不做 |
+| B0 | 覆盖护栏 + 文档纠偏 | 完成（2026-12-12） | manifest 三态决策与目录全覆盖断言；3 个 ES5 目录入册；ARCHITECTURE/PLAN/PROJECT 按源码纠偏 |
+| B1 | 可重入转换单入口 | 待开始 | 94+92 处直连归零；Math/parseInt 族探针通过 |
+| B2 | 迭代器关闭与完成 | 待开始 | `iter.js` 与 Node 一致；for-of/assignment 定向无回退 |
+| B3 | `slice` 的 `end === undefined` | 待开始 | 2 条探针 + String/Array 各 1 条 feature |
+| B4 | class 绑定与描述符 | 待开始 | 3 条探针；class 定向改善 |
+| B5 | catch 作用域捕获 | 待开始 | 5 条 `language/statements/try` |
+| B6 | 字符串 WTF-8 化 | 待开始 | 孤立代理位往返；`length`/`charCodeAt`/`sort` 正确 |
+| B7 | RegExp 翻译层 + 入册 | 待开始 | 基础模式可用；构造期 SyntaxError；RegExp 套件 ≥50% |
+| B8 | 数字格式化精确化 | 待开始 | `toExponential/toFixed/toPrecision` 探针矩阵 |
+| B9 | 剩余内建语义 | 待开始 | Symbol/ToObject/unscopables/Proxy 不变量等 |
 
 ## 下一步
 
 **当前（2026-12-12）**：主计划 P0–P6、纠偏文档 C0–C7 与 §6.1 全部完成。
-AST 直出字节码 spike 按 §4.8 的门槛不做（没有覆盖等价/LOC/编译时间/维护
-成本的明确收益证据）。以下 1–2 是 P3 时期的历史记录，保留作溯源。
+下一阶段（B0–B9）按 [`ARCH-REFACTOR-2026-12-12.md`](ARCH-REFACTOR-2026-12-12.md) 施工，
+批次状态在本页维护。AST 直出字节码 spike 按 §4.8 的门槛不做（没有覆盖等价/LOC/编译时间/
+维护成本的明确收益证据）。以下 1–2 是 P3 时期的历史记录，保留作溯源。
 
 1. P3 的 3.1–3.4 完成：FunctionCode 局部 pc、Module verifier、R1 函数身份、
    Frame 持有自己的寄存器窗口（`Rv` 在退帧时交给调用方，生成器快照按帧保存）。
@@ -486,6 +500,23 @@ P6（收官，2026-12-12）：补嵌入 API 的可用性 —— vm::Heap 公开�
 guards 9、golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟
 80.8s（制品 target/qa/p6-r3.jsonl）/ 逐 test ID 无回退 / P6 完成；
 主计划 P0–P6 与纠偏 C0–C7/§6.1 全部完成。
+
+B0（2026-12-12）：manifest 新增 `Decision::Deferred`，把 pinned test262 下
+`language/` 与 `built-ins/` 的全部 85 个未登记目录逐一落到 Include/Exclude/
+Deferred，`Deferred` 只写理由与目标批次、不进分母；新增
+`manifest_covers_every_suite_directory` 与 Deferred 契约测试，让"实现了但测不到"
+硬失败。按计划评估后把 `language/arguments-object`（91/13）、
+`language/block-scope`（100/8）、`language/function-code`（94/0）三个 ES5 目录
+纳入分母（均 ≥50%），其余 6 个审查点名目录记 Deferred 并指向 B7/B9。
+文档按源码纠偏：`ARCHITECTURE.md` 清除 `Value::Function`/`Module.strict`/
+TLS 原型/`invoke_boundaries` GC 闸门等已删除设施，`PROJECT.md` 的已实现清单
+增加入册状态列，批次表加入 B0–B9。
+三级 lib 276 / features 684（1 ignored）/ guards 9 / golden 1，全绿；
+`cargo test --release --test test262_manifest` 2 项全绿；pin 校验通过。
+全量两轮 18223-10974-426（97.72%，护栏 0/0/3，墙钟 88.2s / 84.1s），
+逐 test ID 与逐套件无回退；基线快照与 README/PROJECT/phase2 数字已刷新。
+注：改造方案 §2.4 预期"数字不变"，但 B0 的评估结论是把三个 ES5 目录 Include，
+分母新增 625 条用例，故通过率从 97.79% 变为 97.72%（真实覆盖变化，非回退）。
 
 ## 每批验收
 

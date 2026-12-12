@@ -39,9 +39,11 @@
 |---|---|---|
 | 1 | `docs/PROJECT.md` | 项目边界、当前数字、怎么跑、必须遵守的纪律 |
 | 2 | `docs/ARCHITECTURE.md` | 当前架构（照实现写）与已知结构性弱点 |
-| 3 | `docs/ARCH-REFACTOR-2026-12-05.md` | 唯一现行主计划：目标设计、批次与验收 |
-| 4 | `docs/IMPLEMENTATION-HANDOFF-2026-12-05.md` | 逐步实施、验证命令与停止条件 |
+| 3 | `docs/ARCH-REFACTOR-2026-12-12.md` | **唯一现行主计划**（B0–B9）：翻译层、WTF-8、转换单入口与验收 |
+| 4 | `docs/REVIEW-2026-12-12.md` | 本轮审查结论与逐条证据（先读它才知道 B0–B9 为什么存在） |
 | 5 | `docs/PLAN.md` | 当前批次状态看板 |
+| 6 | `docs/ARCH-REFACTOR-2026-12-05.md` | 已完成的 P0–P6 目标设计，仅用于溯源 |
+| 7 | `docs/IMPLEMENTATION-HANDOFF-2026-12-05.md` | 已完成的 P0–P6 逐步实施记录，仅用于溯源 |
 
 test262 口径、入册规则、快照纪律在 `docs/es6-conformance-phase2.md`；
 GC 设计在 `docs/GC-DESIGN.md`。`docs/archive/` 是历史日志，**只用于溯源，不要照着施工**。
@@ -206,12 +208,18 @@ docs/                  项目文档与基线快照
 | `BIUJS_TEST262_TRACE` | 逐条打印 test262 用例，定位崩溃用 |
 | `BIUJS_TEST_MEMORY_MB` | `tests/guards.rs` 的内存预算 |
 
-## 8. 当前方向（细节与验收看 `docs/ARCH-REFACTOR-2026-12-05.md`）
+## 8. 当前方向（细节与验收看 `docs/ARCH-REFACTOR-2026-12-12.md`）
 
-- **P0**：验收链路可信化——官方 harness、suite manifest、逐 test ID 制品。
-- **P1**：Realm 与 GlobalEnv 所有权，删除 prototype TLS。
-- **P2**：strict ES2015 前端、Scope/Binding/Environment。
-- **P3**：统一函数身份与 FunctionCode，补 GC 代次、RootScope、fallible Trace。
-- **P4/P5**：数组单一元素模型、RuntimeOps/NativeSpec、EH/SSA 与字节码 verifier。
+P0–P6 已完成（验收链路、Realm/GlobalEnv、strict 前端、函数身份与 GC、数组单一元素模型/
+RuntimeOps/NativeSpec、EH/SSA 与 verifier、Host 边界）。**现行批次是 B0–B9**：
+
+- **B0**：覆盖护栏——manifest 必须对每个 in-scope 目录有明确决定（Include/Exclude/Deferred），
+  消灭"实现了但测不到"。
+- **B1**：可重入转换的单一入口——让内建层拿不到不可重入的 `to_number`/`to_js_string`。
+- **B2**：迭代器关闭与异常完成（`GetIterator` 缓存 `next`、`GetMethod` 语义、`IterClose` 传值）。
+- **B3–B5**：`slice` 的显式 `undefined`、class 绑定与描述符、catch 作用域捕获。
+- **B6**：字符串 **WTF-8 化**（核心类型一次铺开）+ oxc 孤立代理位解码。
+- **B7**：RegExp **JS→Rust 翻译层**（保留 `regex`，不支持项显式 SyntaxError）。
+- **B8–B9**：精确十进制格式化、Symbol/ToObject/Proxy 不变量等。
 - 不再把继续拆 `vm/mod.rs` 当目标；先拆职责和所有权。
-- **明确不做 / 后置**：NaN-boxing、JIT、分代/并发 GC、并行 test262。
+- **明确不做 / 后置**：NaN-boxing、JIT、分代/并发 GC、并行 test262；自研正则引擎。
