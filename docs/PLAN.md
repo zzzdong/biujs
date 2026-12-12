@@ -455,6 +455,15 @@ guards 9、golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner �
 逐 test ID 无回退 / 未完成项：frame-owned completion（delayed_return /
 pending_exception 等仍寄存在 SehRecord）、P6 Host 边界。
 
+P5（第八批，2026-12-12）：frame-owned completion —— Frame 与生成器快照携带
+FrameCompletion::{Return, Jump, Throw}（带 SEH 区域身份），SehRecord 删除
+pending_exception / delayed_return* / delayed_jump_target；set_completion /
+take_completion 归帧，ResumeExc 只认本区域的完成值。首次单槽实现让内层
+finally 的正常完成误吃外层 pending throw（1 条 feature 回退），按根因给完成值
+加区域身份后清零。依赖计数保持 1 / 三级 lib 276、features 683（1 ignored）、
+guards 9、golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟
+83.7s（制品 target/qa/p5-r10.jsonl）/ 逐 test ID 无回退 / 未完成项：P6 Host 边界。
+
 ## 每批验收
 
 ```powershell

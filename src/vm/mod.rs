@@ -325,6 +325,18 @@ impl VM {
 
     /// 内建原型句柄：注册后必然存在；极端情况下退回 global object，避免
     /// 在 release 路径用 `unwrap` 把可恢复问题升级成 abort。
+    /// 把完成方式寄存在当前帧（P5 frame-owned completion）。
+    fn set_completion(&mut self, completion: crate::vm::object::FrameCompletion) {
+        if let Some(frame) = self.state.frames.last_mut() {
+            frame.completion = Some(completion);
+        }
+    }
+
+    /// 取出当前帧的完成方式（finally 出口消费）。
+    fn take_completion(&mut self) -> Option<crate::vm::object::FrameCompletion> {
+        self.state.frames.last_mut()?.completion.take()
+    }
+
     fn builtin_proto(&self, name: &'static str) -> Gc<Object> {
         // 注册后 prototype 表必然含所有内建原型；缺失只可能是安装流程被破坏。
         self.heap.realm().prototype(name).expect("built-in prototype installed")
@@ -3969,7 +3981,7 @@ pub(crate) fn promise_static_any(
                     Ok(())
                 } else if finally_pc != 0 && !record.in_finally {
                     record.in_finally = true;
-                    record.pending_exception = Some(exc_val);
+                    self.set_completion(crate::vm::object::FrameCompletion::Throw(record.region, exc_val.clone()));
                     self.state.seh_stack.push(record);
                     self.state.jump(finally_pc);
                     Ok(())
@@ -4750,6 +4762,7 @@ pub(crate) fn promise_static_any(
         }
         let seh_depth = self.state.seh_stack.len();
                         self.state.note_frame(FrameBirth {
+                            completion: None,
                             geometry: None,
             pc: location,
             func_id,
@@ -5493,6 +5506,7 @@ pub(crate) fn promise_static_any(
             .and_then(|id| module.functions.get(id as usize))
             .map_or(0, |f| f.instructions.len());
         self.state.note_frame(FrameBirth {
+            completion: frame.completion.clone(),
             geometry: Some((base + frame.argc, base + frame.argc + frame.bp_offset)),
             pc: sentinel_pc,
             func_id: func_id.unwrap_or(0),
@@ -5651,6 +5665,11 @@ pub(crate) fn promise_static_any(
                 .last()
                 .map(|f| f.registers.clone())
                 .unwrap_or_else(|| std::array::from_fn(|_| Value::Undefined)),
+            completion: self
+                .state
+                .frames
+                .last()
+                .and_then(|frame| frame.completion.clone()),
             delegates: self
                 .delegate_stack
                 .get(delegate_depth..)
@@ -6682,6 +6701,8 @@ impl Default for VM {
 struct FrameBirth {
     /// 帧自己的栈几何；普通开帧取当前 `rbp/rsp`，生成器恢复取快照里的几何。
     geometry: Option<(usize, usize)>,
+    /// 跨 finally 传播的完成值（生成器恢复时沿用快照）。
+    completion: Option<crate::vm::object::FrameCompletion>,
     pc: usize,
     /// 正在执行的函数 id —— 局部 pc 的坐标，独立于 `func`（后者在 construct
     /// 路径上可能是 new.target，P3 §3.1）。
@@ -6774,6 +6795,8 @@ struct Frame {
     /// 本帧的寄存器窗口（P3 §3.4）。调用/退帧不再复制或临时保存整组寄存器：
     /// 它们跟着帧走，生成器快照因此天然持有自己的窗口。
     registers: [Value; 19],
+    /// 跨 finally 传播的完成值；由帧而非 SEH 记录持有。
+    completion: Option<crate::vm::object::FrameCompletion>,
 }
 
 /// VM execution state
@@ -6886,6 +6909,7 @@ impl State {
         let closure_depth = self.closure_var_stack.len();
         let seh_depth = self.seh_stack.len();
         self.note_frame(FrameBirth {
+            completion: None,
             geometry: None,
             pc: 0,
             func_id: 0,
@@ -7106,6 +7130,7 @@ impl State {
             closure_depth: birth.closure_depth,
             seh_depth: birth.seh_depth,
             registers: std::array::from_fn(|_| Value::Undefined),
+            completion: birth.completion,
         });
     }
 
@@ -7358,7 +7383,6 @@ struct SehRecord {
     /// whether we're currently executing finally
     in_finally: bool,
     /// pending exception value when entering finally from throw
-    pending_exception: Option<Value>,
     /// whether the catch handler can no longer be dispatched to.
     ///
     /// 三种关闭方式，语义相同（"catch 的机会用掉了"）：`handle_throw` 分派进
@@ -7368,9 +7392,7 @@ struct SehRecord {
     /// 异常会被错误地送进 catch —— 而那时 try 体早已正常完成。
     catch_closed: bool,
     /// delayed jump target (for break/continue inside try-finally)
-    delayed_jump_target: Option<isize>,
     /// delayed return flag (for return inside try-finally)
-    delayed_return: bool,
     /// the return value being carried across a `finally` (for return inside
     /// try-finally).
     ///
@@ -7378,7 +7400,6 @@ struct SehRecord {
     /// 调用（`console.log`、方法调用……）都会覆写 `Rv`。旧实现假设" finally 跑完
     /// `Rv` 还是返回值"，实测 `try { return x } finally { f() }` 返回
     /// `undefined`。延迟期间把它寄存在记录里，`ResumeExc` 的延迟返回出口恢复。
-    delayed_return_value: Option<Value>,
     /// saved closure var stack depth when return was deferred by finally
     saved_closure_depth: usize,
     ///
@@ -7788,6 +7809,7 @@ mod tests {
         // 压一个"被调帧"：它有自己的 pc，**由开帧点显式给**。
         state.enter_frame().expect("enter_frame");
         state.note_frame(FrameBirth {
+            completion: None,
             geometry: None,
             pc: 42,
             func_id: 1,

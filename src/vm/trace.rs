@@ -17,11 +17,8 @@ use super::{
 };
 
 impl Trace for SehRecord {
-    fn trace(&self, out: &mut Worklist) {
-        // 只有 `pending_exception` 与 `delayed_return_value` 持有值；
-        // 其余字段都是 pc / 水位 / 布尔 / 区域身份。
-        self.pending_exception.trace(out);
-        self.delayed_return_value.trace(out);
+    fn trace(&self, _out: &mut Worklist) {
+        // 完成值已归 `Frame.completion`；SEH 记录只剩 pc / 水位 / 布尔 / 区域身份。
     }
 }
 
@@ -33,6 +30,13 @@ impl Trace for Frame {
         self.new_target.trace(out);
         // P3 §3.4：寄存器窗口跟着帧走，是活跃 JS 值的一等根。
         self.registers.trace(out);
+        if let Some(completion) = &self.completion {
+            match completion {
+                crate::vm::object::FrameCompletion::Return(_, value)
+                | crate::vm::object::FrameCompletion::Throw(_, value) => value.trace(out),
+                crate::vm::object::FrameCompletion::Jump(_, _) => {}
+            }
+        }
     }
 }
 
@@ -209,6 +213,7 @@ mod tests {
         let mut vm = VM::new();
         let g = vm.heap.alloc(Object::Ordinary(OrdinaryObject::new()));
         vm.state.frames.push(Frame {
+            completion: None,
             pc: 0,
             func_id: 0,
             base: 0,

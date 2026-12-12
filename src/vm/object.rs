@@ -4137,6 +4137,32 @@ pub enum GeneratorState {
 /// slice of `data_stack`, so a generator can be suspended by copying that slice
 /// out and resumed by copying it back — no separate frame representation, and no
 /// change to how the body is compiled.
+/// 一帧当前携带的完成方式（P5 frame-owned completion）。
+///
+/// SEH 记录只描述"哪个区域正在跑 finally"，完成值本身归帧所有；跨生成器
+/// 挂起时随帧一起快照/恢复，避免把 `Value` 寄存在栈相关的记录里。
+#[derive(Debug, Clone, PartialEq)]
+pub enum FrameCompletion {
+    Return(usize, Value),
+    Jump(usize, isize),
+    Throw(usize, Value),
+}
+
+impl FrameCompletion {
+    /// 完成值属于哪条 SEH 区域（内层 finally 的正常完成不能吃掉外层的异常）。
+    pub fn region(&self) -> usize {
+        match self {
+            Self::Return(region, _) | Self::Jump(region, _) | Self::Throw(region, _) => *region,
+        }
+    }
+}
+
+/// A generator frame that has been lifted out of the VM's value stack.
+///
+/// The VM keeps locals, arguments and expression temporaries in one contiguous
+/// slice of `data_stack`, so a generator can be suspended by copying that slice
+/// out and resumed by copying it back — no separate frame representation, and no
+/// change to how the body is compiled.
 #[derive(Debug, Clone)]
 pub struct SuspendedFrame {
     /// The frame's slice of the value stack, arguments first.
@@ -4161,6 +4187,8 @@ pub struct SuspendedFrame {
     /// `try`/`finally` around the suspension point would be forgotten — the
     /// `finally` would never run.
     pub seh: Vec<crate::vm::SehRecord>,
+    /// 正在跨 finally 传播的完成值。
+    pub completion: Option<FrameCompletion>,
     // NOTE: no SEH records here — a `try` around a `yield` is out of scope for
     // the first generator increment (M4 follow-up), so a generator body with an
     // exception handler is simply not resumable across it.
@@ -4554,6 +4582,12 @@ impl Trace for SuspendedFrame {
         self.delegates.trace(out);
         // `Vec<SehRecord>`：`Trace for SehRecord` 在 `vm::trace`。
         self.seh.trace(out);
+        if let Some(completion) = &self.completion {
+            match completion {
+                FrameCompletion::Return(_, v) | FrameCompletion::Throw(_, v) => v.trace(out),
+                FrameCompletion::Jump(_, _) => {}
+            }
+        }
     }
 }
 

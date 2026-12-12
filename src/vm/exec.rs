@@ -170,15 +170,15 @@ impl VM {
                     // 返回值先取出来再寄存：finally 体里的调用会覆写 `Rv`
                     // （见 `SehRecord::delayed_return_value`）。
                     let return_value = self.state.get_register(Register::Rv)?;
+                    let region = self.state.seh_stack[idx].region;
                     if let Some(record) = self.state.seh_stack.get_mut(idx) {
                         record.in_finally = true;
-                        record.delayed_return = true;
                         // try 体已正常完成（这个 return 就是完成方式）⇒ catch 的
                         // 机会用掉了。finally 体里再抛异常必须向外传播，而不是
                         // 被送进 catch。
                         record.catch_closed = true;
-                        record.delayed_return_value = Some(return_value);
                     }
+                    self.set_completion(crate::vm::object::FrameCompletion::Return(region, return_value));
                     let finally_pc = self.state.seh_stack[idx].finally_pc;
                     self.state.jump(finally_pc);
                 } else {
@@ -966,6 +966,7 @@ impl VM {
         };
         let seh_depth = self.state.seh_stack.len();
         self.state.note_frame(FrameBirth {
+            completion: None,
             geometry: None,
             pc: location,
             func_id: func_id,
@@ -2110,6 +2111,7 @@ impl VM {
                         // 调用点自己把**调用方**的 pc 推进一步（以前由 `Ret` 的 jump(return_pc) 做）。
                         self.state.jump_offset(1);
                                                                         self.state.note_frame(FrameBirth {
+                                                                            completion: None,
                                                                             geometry: None,
                             pc: location,
                             func_id: func_id as u32,
@@ -2196,13 +2198,14 @@ impl VM {
 
                 if let Some((idx, finally_pc)) = finally_to_execute {
                     // Mark the record as in_finally and set delayed jump target
+                    let region = self.state.seh_stack[idx].region;
                     if let Some(record) = self.state.seh_stack.get_mut(idx) {
                         record.in_finally = true;
-                        record.delayed_jump_target = Some(offset);
                         // break/continue 也是受保护体的一种正常完成 ⇒ catch 的
                         // 机会用掉了（同上：finally 体里抛出的异常向外传播）。
                         record.catch_closed = true;
                     }
+                    self.set_completion(crate::vm::object::FrameCompletion::Jump(region, offset));
                     self.state.jump(finally_pc);
                     return Ok(true);
                 }
@@ -3620,11 +3623,7 @@ impl VM {
                     handler_pc: catch_pc,
                     finally_pc,
                     in_finally: false,
-                    pending_exception: None,
                     catch_closed: false,
-                    delayed_jump_target: None,
-                    delayed_return: false,
-                    delayed_return_value: None,
                     saved_closure_depth: self.state.closure_var_stack.len(),
                     saved_frame_depth: self.state.frames.len(),
                     // 区域身份 = 这条 `Try` 自己的 pc。`EndTry` / `ResumeExc`
@@ -3849,6 +3848,7 @@ impl VM {
                         // 调用点自己把**调用方**的 pc 推进一步（以前由 `Ret` 的 jump(return_pc) 做）。
                         self.state.jump_offset(1);
                                                                         self.state.note_frame(FrameBirth {
+                                                                            completion: None,
                                                                             geometry: None,
                             pc: location,
                             func_id: func_id,
@@ -4087,25 +4087,30 @@ impl VM {
                 // 的记录**一定**还在栈上（`EndTry` 保留它），所以身份是唯一可靠的
                 // 判据。找不到记录 ⇒ 这是一次普通控制流的延续，安静落到下一条。
                 let region = pc_immd(region.try_immd(), "ResumeExc region")?.max(0) as usize;
+                // 完成方式归帧：SEH 记录只回答"哪个区域正在跑 finally"。
+                let completion_kind = match self
+                    .state
+                    .frames
+                    .last()
+                    .and_then(|frame| frame.completion.as_ref())
+                {
+                    Some(completion) if completion.region() == region => match completion {
+                        crate::vm::object::FrameCompletion::Throw(_, _) => FinallyOutcome::Rethrow,
+                        crate::vm::object::FrameCompletion::Jump(_, _) => FinallyOutcome::DelayedJump,
+                        crate::vm::object::FrameCompletion::Return(_, _) => FinallyOutcome::DelayedReturn,
+                    },
+                    _ => FinallyOutcome::Normal,
+                };
                 let outcome = self
                     .state
                     .seh_stack
                     .iter()
                     .rposition(|rec| rec.region == region)
                     .and_then(|idx| {
-                        let rec = &self.state.seh_stack[idx];
-                        if !rec.in_finally {
+                        if !self.state.seh_stack[idx].in_finally {
                             return None;
                         }
-                        if rec.pending_exception.is_some() {
-                            Some((idx, FinallyOutcome::Rethrow))
-                        } else if rec.delayed_jump_target.is_some() {
-                            Some((idx, FinallyOutcome::DelayedJump))
-                        } else if rec.delayed_return {
-                            Some((idx, FinallyOutcome::DelayedReturn))
-                        } else {
-                            Some((idx, FinallyOutcome::Normal))
-                        }
+                        Some((idx, completion_kind))
                     });
                 if let Some((idx, outcome)) = outcome {
                     match outcome {
@@ -4113,20 +4118,20 @@ impl VM {
                             // catch 已关闭或没有真 catch：异常继续向外传播。
                             // （旧实现在这里还有一条"分派进 catch"的分支 ——
                             // `handle_throw` 改成 catch 优先后它不可达。）
-                            let exc = self.state.seh_stack[idx]
-                                .pending_exception
-                                .take()
-                                .expect("Rethrow 出口必有 pending_exception");
+                            let exc = match self.take_completion() {
+                                Some(crate::vm::object::FrameCompletion::Throw(_, value)) => value,
+                                _ => return Err(RuntimeError::InternalError("Rethrow 出口缺少异常".to_string())),
+                            };
                             self.state.seh_stack.remove(idx);
                             return self.handle_throw(exc).map(|_| true);
                         }
                         FinallyOutcome::DelayedJump => {
                             // break/continue 的延迟跳转。`target_pc` 是绝对地址
                             // （见 codegen 对 DelayedJump 的回填）。
-                            let target = self.state.seh_stack[idx]
-                                .delayed_jump_target
-                                .take()
-                                .expect("DelayedJump 出口必有目标");
+                            let target = match self.take_completion() {
+                                Some(crate::vm::object::FrameCompletion::Jump(_, target)) => target,
+                                _ => return Err(RuntimeError::InternalError("DelayedJump 出口缺少目标".to_string())),
+                            };
                             self.state.seh_stack.remove(idx);
                             self.state.jump(target.max(0) as usize);
                             return Ok(true);
@@ -4136,10 +4141,10 @@ impl VM {
                             // 返回值，再落到本函数的尾 `Ret`。不能落到下一条指令
                             // —— 那是正常完成的延续，会把 return 跳过的语句又跑
                             // 一遍（`return_in_try_finally`）。
-                            let value = self.state.seh_stack[idx]
-                                .delayed_return_value
-                                .take()
-                                .expect("DelayedReturn 出口必有寄存的返回值");
+                            let value = match self.take_completion() {
+                                Some(crate::vm::object::FrameCompletion::Return(_, value)) => value,
+                                _ => return Err(RuntimeError::InternalError("DelayedReturn 出口缺少返回值".to_string())),
+                            };
                             self.state.seh_stack.remove(idx);
                             self.state.set_register(Register::Rv, value)?;
                             if let Some(pc) = self
