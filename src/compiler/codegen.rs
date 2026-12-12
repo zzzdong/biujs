@@ -507,7 +507,7 @@ impl Codegen {
 
                         self.codes.push(Instr::Ret {});
                     }
-                    Instruction::Jump { dst, args } => {
+                    Instruction::Jump { dst, args: _args } => {
                         // Hand each block parameter over through its stack slot
                         // (see `store_jump_args` for why it must not travel in a
                         // register only).
@@ -515,7 +515,11 @@ impl Codegen {
                             .get_block(dst.to_block())
                             .map(|b| b.params())
                             .unwrap_or_default();
-                        self.store_jump_args(params, &args);
+                        let edge_args = cfg
+                            .edge(block.id(), dst.to_block())
+                            .map(|edge| edge.arguments.clone())
+                            .unwrap_or_default();
+                        self.store_jump_args(params, &edge_args);
 
                         let dst = self.gen_operand(dst);
 
@@ -538,21 +542,29 @@ impl Codegen {
                         condition,
                         true_blk,
                         false_blk,
-                        true_args,
-                        false_args,
+                        true_args: _true_args,
+                        false_args: _false_args,
                     } => {
                         // Hand both branches' parameters over through memory.
                         let true_params = cfg
                             .get_block(true_blk.to_block())
                             .map(|b| b.params())
                             .unwrap_or_default();
-                        self.store_jump_args(true_params, &true_args);
+                        let true_edge_args = cfg
+                            .edge(block.id(), true_blk.to_block())
+                            .map(|edge| edge.arguments.clone())
+                            .unwrap_or_default();
+                        self.store_jump_args(true_params, &true_edge_args);
 
                         let false_params = cfg
                             .get_block(false_blk.to_block())
                             .map(|b| b.params())
                             .unwrap_or_default();
-                        self.store_jump_args(false_params, &false_args);
+                        let false_edge_args = cfg
+                            .edge(block.id(), false_blk.to_block())
+                            .map(|edge| edge.arguments.clone())
+                            .unwrap_or_default();
+                        self.store_jump_args(false_params, &false_edge_args);
 
                         let condition = self.gen_operand(condition);
                         let true_blk = self.gen_operand(true_blk);
@@ -638,7 +650,7 @@ impl Codegen {
                             .push((region.as_usize() as isize, self.codes.len() as isize));
                         self.codes.push(Instr::EndTry {});
                     }
-                    Instruction::Throw { value, args } => {
+                    Instruction::Throw { value, args: _args } => {
                         // 为异常handler的phi参数生成mov指令
                         // 仅处理异常handler后继块，忽略正常跳转目标（死代码）
                         let handlers: Vec<BlockId> = self
@@ -656,8 +668,12 @@ impl Codegen {
                                 if params.is_empty() {
                                     continue;
                                 }
-                                // 这个后继块是catch handler，传递phi参数
-                                self.store_jump_args(params, &args);
+                                // 这个后继块是catch handler，phi 实参按边取。
+                                let edge_args = cfg
+                                    .edge(block.id(), succ_id)
+                                    .map(|edge| edge.arguments.clone())
+                                    .unwrap_or_default();
+                                self.store_jump_args(params, &edge_args);
                             }
                         }
                         let val = self.gen_operand(value);
@@ -668,7 +684,7 @@ impl Codegen {
                         self.codes
                             .push(Instr::LoadException { dst: reg });
                     }
-                    Instruction::ResumeException { args, region } => {
+                    Instruction::ResumeException { args: _args, region } => {
                         let handlers: Vec<BlockId> = self
                             .throw_to_handlers
                             .get(&block.id())
@@ -683,7 +699,11 @@ impl Codegen {
                                 if params.is_empty() {
                                     continue;
                                 }
-                                self.store_jump_args(params, &args);
+                                let edge_args = cfg
+                                    .edge(block.id(), succ_id)
+                                    .map(|edge| edge.arguments.clone())
+                                    .unwrap_or_default();
+                                self.store_jump_args(params, &edge_args);
                             }
                         }
                         // 区域身份先写块 id，回填时解析成该区域的 `Try` 指令 pc

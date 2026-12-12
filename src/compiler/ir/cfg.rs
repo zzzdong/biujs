@@ -286,10 +286,19 @@ impl ControlFlowGraph {
         );
     }
 
-    /// 按边取 phi 实参（当前仍为空，后续批次把指令里的实参迁到这里）。
+    /// 按边取 phi 实参。
     pub(crate) fn edge(&self, from: BlockId, to: BlockId) -> Option<&Edge> {
         let e = self.graph.find_edge(self.block_node_map[&from], self.block_node_map[&to])?;
         self.graph.edge_weight(e)
+    }
+
+    /// 写 phi 实参到指定的边（逐边唯一，不再按前驱块共享一份）。
+    pub(crate) fn set_edge_arguments(&mut self, from: BlockId, to: BlockId, args: Vec<Value>) {
+        let e = self
+            .graph
+            .find_edge(self.block_node_map[&from], self.block_node_map[&to])
+            .expect("edge must exist before assigning phi arguments");
+        self.graph.edge_weight_mut(e).expect("edge index").arguments = args;
     }
 
     pub(crate) fn dominators(&self) -> Dominators<NodeIndex> {

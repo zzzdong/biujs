@@ -425,69 +425,18 @@ impl<'a> SSABuilder<'a> {
         }
     }
 
-    /// 为指定前驱块的跳转到目标块的指令添加参数
+    /// 为指定前驱块到目标块的**边**写入 phi 实参。
+    ///
+    /// 实参按边归属：同一前驱的两条边（如 BrIf 的两个分支指向同一块）各有
+    /// 自己的实参，不再共享指令里的 `args`。
     fn add_jump_arguments(
         &mut self,
         pred_block_id: BlockId,
         target_block_id: BlockId,
         arg_values: &[Value],
     ) {
-        // 预先获取后继信息，避免与后续可变借用冲突
-        let successors: Vec<BlockId> = self.cfg.get_successors(pred_block_id).clone();
-        let is_successor = successors.contains(&target_block_id);
-
-        if let Some(pred_block) = self.cfg.get_block_mut(pred_block_id) {
-            for inst in pred_block.instructions_mut().iter_mut() {
-                match inst {
-                    Instruction::Jump { dst, args } if dst.to_block() == target_block_id => {
-                        // 同一前驱可能通过多条边指向同一块（precedences 按边记录），
-                        // 只填一次；否则 phi 实参重复，codegen 的 zip 会静默截断。
-                        if args.is_empty() {
-                            args.extend(arg_values.iter().copied());
-                        }
-                    }
-                    Instruction::BrIf {
-                        true_blk,
-                        false_blk,
-                        true_args,
-                        false_args,
-                        ..
-                    } => {
-                        let to_true = true_blk.to_block() == target_block_id;
-                        let to_false = false_blk.to_block() == target_block_id;
-                        // `precedences` 按**边**记录：同一 BrIf 的两个分支指向同一块时
-                        // 这里会来两次。只填一次，并且两条边都要拿到实参，否则第二遍
-                        // 会把实参重复追加到 true_args（codegen 随后静默 zip 截断）。
-                        if to_true && to_false {
-                            if true_args.is_empty() {
-                                true_args.extend(arg_values.iter().copied());
-                                false_args.extend(arg_values.iter().copied());
-                            }
-                        } else if to_true && true_args.is_empty() {
-                            true_args.extend(arg_values.iter().copied());
-                        } else if to_false && false_args.is_empty() {
-                            false_args.extend(arg_values.iter().copied());
-                        }
-                    }
-                    Instruction::Throw { args, .. } => {
-                        // Every successor of a `throw` is an exception handler
-                        // (catch and/or finally), whether the edge was recorded
-                        // by the CFG scan or added explicitly while lowering.
-                        if is_successor && args.is_empty() {
-                            args.extend(arg_values.iter().copied());
-                        }
-                    }
-                    Instruction::ResumeException { args, .. } => {
-                        // Same reasoning as `throw`: a finally block re-throwing
-                        // propagates to every enclosing handler edge.
-                        if is_successor && args.is_empty() {
-                            args.extend(arg_values.iter().copied());
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        self.cfg
+            .set_edge_arguments(pred_block_id, target_block_id, arg_values.to_vec());
     }
 
     /// 获取块的前驱
@@ -1043,11 +992,11 @@ impl<'a> SSABuilder<'a> {
                         .get_block(target)
                         .map(|b| b.params().len())
                         .ok_or_else(|| format!("{}: jump to missing {}", label(block.id()), label(target)))?;
-                    if args.len() != expected {
+                    let edge_args = cfg.edge(block.id(), target).map(|e| e.arguments.len()).unwrap_or(0);
+                    if edge_args != expected {
                         return Err(format!(
-                            "{}: jump to {} passes {} args for {expected} phi params (args={args:?}, params={:?})",
-                            label(block.id()), label(target), args.len(),
-                            cfg.get_block(target).map(|b| b.params())
+                            "{}: jump edge to {} passes {edge_args} args for {expected} phi params (inst args={args:?})",
+                            label(block.id()), label(target)
                         ));
                     }
                     if !successors.contains(&target) {
@@ -1057,19 +1006,18 @@ impl<'a> SSABuilder<'a> {
                 Instruction::BrIf {
                     true_blk,
                     false_blk,
-                    true_args,
-                    false_args,
                     ..
                 } => {
-                    for (target, args) in [(true_blk.to_block(), true_args), (false_blk.to_block(), false_args)] {
+                    for target in [true_blk.to_block(), false_blk.to_block()] {
                         let expected = cfg
                             .get_block(target)
                             .map(|b| b.params().len())
                             .ok_or_else(|| format!("{}: branch to missing {}", label(block.id()), label(target)))?;
-                        if args.len() != expected {
+                        let edge_args = cfg.edge(block.id(), target).map(|e| e.arguments.len()).unwrap_or(0);
+                        if edge_args != expected {
                             return Err(format!(
-                                "{}: branch to {} passes {} args for {expected} phi params",
-                                label(block.id()), label(target), args.len()
+                                "{}: branch edge to {} passes {edge_args} args for {expected} phi params",
+                                label(block.id()), label(target)
                             ));
                         }
                         if !successors.contains(&target) {

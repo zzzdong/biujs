@@ -431,6 +431,14 @@ phi 实参仍留在指令里（迁移留后续批次）；新增边种类单测�
 三次与基线逐 test ID 均无回退 / 逐 test ID 无回退 / 未完成项：
 把 phi 实参从指令迁到 Edge.arguments、frame-owned EH/completion、P6 Host。
 
+P5（第五批，2026-12-12）：phi 实参从跳转指令迁到 Edge.arguments —— SSA
+写边、codegen 读边、verify_ssa 验边；Jump/BrIf/Throw/ResumeException 四条
+路径同步；指令里的 args 暂时保留为未用镜像（后续删除）。依赖计数保持 1 /
+三级 lib 276、features 683（1 ignored）、guards 9、golden 1，全绿 / 全量
+17938-10655-405，护栏 0/0/3，runner 墙钟 85.6s
+（制品 target/qa/p5-r7.jsonl）/ 逐 test ID 无回退 / 未完成项：
+删除指令中的 args 镜像、frame-owned EH/completion、P6 Host 边界。
+
 ## 每批验收
 
 ```powershell
