@@ -247,10 +247,6 @@ pub struct VM {
     /// Iterators opened by `yield*` in the frames currently running, innermost
     /// last. An abrupt completion of a generator closes everything it opened.
     delegate_stack: Vec<Value>,
-    /// 是否安装 test262 宿主对象 `$262`（默认关；只有 runner 打开）。
-    /// 存在 VM 上而不是直接写进 `state.globals`，是因为 `run()` 每次都换
-    /// realm（`State::new`），装早了会被整个丢掉。
-    test_hosts: bool,
     /// 本次运行所用模块的**每函数描述**（`FunctionCode` 的副本）。
     ///
     /// 存在的理由：`make_capturing_function_object` / 函数源码查询需要
@@ -567,7 +563,6 @@ impl VM {
             generator_yielded: None,
             generator_yield_pc: 0,
             delegate_stack: Vec::new(),
-            test_hosts: false,
             current_code: None,
             function_sources: HashMap::new(),
             step_limit: Some(DEFAULT_STEP_LIMIT),
@@ -587,10 +582,9 @@ impl VM {
         }
     }
 
-    /// test262 runner 专用：每次 `run()` 换新 realm 后重装 `$262`。
-    pub fn with_test_hosts(mut self) -> Self {
-        self.test_hosts = true;
-        self
+    /// test262 runner 专用：换用会安装 `$262` 的测试宿主。
+    pub fn with_test_hosts(self) -> Self {
+        self.with_host(Box::new(crate::host::Test262Host))
     }
 
     /// Builder-style override of the instruction budget.
@@ -670,9 +664,12 @@ impl VM {
                 crate::vm::convert::method_descriptor(self.state.global_object.clone()),
             );
         self.state.set_global_prototype(self.builtin_proto("Object"));
-        if self.test_hosts {
-            self.install_test_hosts();
-        }
+        let object_proto = self.builtin_proto("Object");
+        self.host.as_ref().install_test_globals(
+            &mut self.heap,
+            &mut self.state.globals.borrow_mut(),
+            object_proto,
+        );
 
         // **顶层脚本也是一个帧**（`architecture-redesign.md` §4.3 陷阱 5）。
         // 这条不是锦上添花：`pc` 现在住在 `Frame` 里，如果脚本没有帧，`pc` 就没有
@@ -719,33 +716,7 @@ impl VM {
             .map(|descriptor| descriptor.value.clone())
     }
 
-    /// 安装 test262 的宿主对象 `$262`（仅供 runner 使用）。
-    ///
-    /// `$262` 不是语言的一部分，所以默认引擎里**没有**它；`test262_runner`
-    /// 显式调用这个方法。宿主能力按名字走 `call_native_by_name`，与普通
-    /// 内建函数同一条分派路径，不需要在 VM 里存 Rust 闭包。
-    pub fn install_test_hosts(&mut self) {
-        use crate::vm::object::NativeFunctionObject;
-        let detach = Value::Object(self.heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("$262.detachArrayBuffer", crate::vm::native::VmSlot::DetachArrayBufferHost.entry(), 0, "detachArrayBuffer"),
-        )));
-        let mut host = crate::vm::object::OrdinaryObject::with_optional_prototype(Some(
-            self.builtin_proto("Object"),
-        ));
-        let key = PropertyKey::intern(&mut self.heap, "detachArrayBuffer");
-        let _ = host.define_property(
-            &mut self.heap,
-            key,
-            crate::vm::property::PropertyDescriptor::data_descriptor(detach),
-        );
-        let host_val = Value::Object(self.heap.alloc(Object::Ordinary(host)));
-        self.state.globals.borrow_mut().insert(
-            PropertyKey::intern(&mut self.heap, "$262"),
-            crate::vm::convert::method_descriptor(host_val),
-        );
-    }
-
-    /// Drain the cells pushed by `ClosureVar` for the function object being
+/// Drain the cells pushed by `ClosureVar` for the function object being
     /// created, in the order the lowering emitted them.
     ///
     /// The pending stack is **separate** from the environment: draining it never

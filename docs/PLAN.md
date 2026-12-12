@@ -472,6 +472,14 @@ golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟 81.0s
 （制品 target/qa/p6-r1.jsonl）/ 逐 test ID 无回退 / 未完成项：
 $262 迁出 VM、module loader 显式 NotImplemented、CLI 统一走 Host。
 
+P6（第二批，2026-12-12）：$262 从 VM 迁到 host::Test262Host，
+Host::install_test_globals 每次 run 在 realm 换新后重装；VM 删除 test_hosts
+布尔与 install_test_hosts，with_test_hosts 改为换宿主；module loader 空壳改为
+显式 NotImplemented。依赖计数保持 1 / 三级 lib 276、features 683（1 ignored）、
+guards 9、golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟
+81.6s（制品 target/qa/p6-r2.jsonl）/ 逐 test ID 无回退 / 未完成项：
+CLI 统一走 Host（AST 直出评估按计划不做，除非有明确收益）。
+
 ## 每批验收
 
 ```powershell
