@@ -6087,13 +6087,29 @@ pub(crate) fn promise_static_any(
         let Some(iterator) = iterator else {
             return Ok(());
         };
-        let return_fn = self
-            .get_member(&iterator, &PropertyKey::well_known("return").expect("well-known name"), module)
-            .unwrap_or(Value::Undefined);
-        if !return_fn.is_undefined() {
-            // ES 7.4.6 step 4.b: a `return` that is neither `undefined` nor
-            // callable is a TypeError.
+        // B2: GetMethod(iterator, "return") — getter 抛错必须传播，不能再
+        // `unwrap_or(Undefined)` 静默吞掉（审查 §3.2）。over_abrupt 表示外层
+        // 完成值已经是 Throw，此时任何新异常都不能替换原错误。
+        let return_fn = match self.get_member(
+            &iterator,
+            &PropertyKey::well_known("return").expect("well-known name"),
+            module,
+        ) {
+            Ok(value) => value,
+            Err(err) if over_abrupt => return Ok(()),
+            Err(err) => return Err(err),
+        };
+        // ES 7.4.6 step 4.a: `undefined` 和 `null` 都表示没有 return 方法。
+        if !return_fn.is_undefined() && !return_fn.is_null() {
+            // ES 7.4.6 step 4.b: a `return` that is neither `undefined`/`null`
+            // nor callable is a TypeError.
             if !return_fn.is_callable() {
+                // 外层完成值已是 Throw 时，GetMethod 自身的 TypeError 也不能
+                // 替换原错误（ES 7.4.6 step 5.c）—— 与下面 `return()` 抛错的
+                // 处理保持一致。
+                if over_abrupt {
+                    return Ok(());
+                }
                 return Err(RuntimeError::TypeError(
                     "iterator.return is not a function".to_string(),
                 ));

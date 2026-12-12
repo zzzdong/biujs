@@ -930,13 +930,13 @@ define_instrs! {
         LoadNewTarget { dst: w },
         LoadCurrentFunction { dst: w },
         Arguments { dst: w },
-        IterClose { iter: r },
         RequireObjectCoercible { src: r },
         MakeCell { name: n },
         PopEnvCell { name: n },
         DeclareGlobalVar { name: n }
     ;
 // ── arity 2 ──
+        IterClose { iter: r, mode: n },
         LoadConst { dst: w, index: n },
         MakeTemplate { dst: w, site: n },
         InitLexical { name: n, value: r },

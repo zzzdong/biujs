@@ -327,9 +327,12 @@ impl Codegen {
                         self.codes
                             .push(Instr::MakeIter { dst: dst, src: src });
                     }
-                    Instruction::IteratorClose { iter } => {
+                    Instruction::IteratorClose { iter, over_abrupt } => {
                         let iter = self.gen_operand(iter);
-                        self.codes.push(Instr::IterClose { iter: iter });
+                        self.codes.push(Instr::IterClose {
+                            iter,
+                            mode: Operand::Immd(isize::from(over_abrupt)),
+                        });
                     }
                     Instruction::RequireObjectCoercible { src } => {
                         let src = self.gen_operand(src);

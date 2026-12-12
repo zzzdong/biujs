@@ -718,7 +718,7 @@ impl<'a> SSABuilder<'a> {
             Instruction::DelegateOpen { iter } | Instruction::DelegateClose { iter } => {
                 SSABuilder::rename_use(iter, stacks);
             }
-            Instruction::IteratorClose { iter } => {
+            Instruction::IteratorClose { iter, .. } => {
                 SSABuilder::rename_use(iter, stacks);
             }
             Instruction::RequireObjectCoercible { src } => {

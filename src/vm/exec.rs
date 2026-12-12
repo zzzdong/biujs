@@ -2846,9 +2846,13 @@ impl VM {
                 self.set_value(dst, item)?;
                 self.set_value(has_next, Value::Bool(!done))?;
             }
-            Instr::IterClose { iter } => {
+            Instr::IterClose { iter, mode } => {
                 let iter_val = self.get_value(iter)?;
-                self.iterator_close(iter_val, None, false, module)?;
+                let over_abrupt = match mode {
+                    Operand::Immd(n) => n != 0,
+                    _ => false,
+                };
+                self.iterator_close(iter_val, None, over_abrupt, module)?;
             }
             Instr::RequireObjectCoercible { src } => {
                 let src = self.get_value(src)?;

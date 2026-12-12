@@ -94,6 +94,9 @@ struct SehFrameInfo {
     exit_edges: Vec<(BlockId, BlockId)>,
     /// 正在降低本区域的 `finally` 体（出口边因此不再绕道 `finally_blk`）。
     in_finally_body: bool,
+    /// 本区域有 `catch` 能就地吞掉异常（只有 `finally` 的 try 不能）。
+    /// B2：`throw` 是否关闭外层 for-of 迭代器取决于异常会不会逃出循环体。
+    has_catch: bool,
 }
 
 /// Context for break/continue inside loops.
@@ -673,6 +676,10 @@ pub struct JSASTLower<'a> {
     /// even when a nested function's environment is a different frame.
     bindings: std::rc::Rc<std::cell::RefCell<crate::compiler::binding::BindingTable>>,
     loop_contexts: Vec<LoopContext>,
+    /// Protocol iterators whose `for-of` body is currently being lowered.
+    /// A `return` / `throw` inside the body owes each of them an
+    /// `IteratorClose` (ES 15.5.5.9 / 13.14.2), innermost first.
+    active_iterators: Vec<(Value, usize)>,
     /// Open `label:` targets, innermost last.
     labels: Vec<LabelContext>,
     /// Labels that have been seen but not yet bound to a jump target.
@@ -767,6 +774,7 @@ impl<'a> JSASTLower<'a> {
             symbols,
             bindings,
             loop_contexts: Vec::new(),
+            active_iterators: Vec::new(),
             labels: Vec::new(),
             pending_labels: Vec::new(),
             seh_depth: 0,
@@ -2103,6 +2111,18 @@ impl<'a> JSASTLower<'a> {
             .argument
             .as_ref()
             .map(|expr| self.lower_expression(expr));
+        // A `return` out of a for-of body is an abrupt completion: close every
+        // live protocol iterator innermost first (ES 15.5.5.9). `over_abrupt`
+        // keeps a fresh exception from `return()` from replacing the return.
+        let live: Vec<Value> = self
+            .active_iterators
+            .iter()
+            .rev()
+            .map(|(iter, _)| *iter)
+            .collect();
+        for iter in live {
+            self.builder.iterator_close_abrupt(iter);
+        }
         self.builder.return_(value);
     }
 
@@ -2241,11 +2261,15 @@ impl<'a> JSASTLower<'a> {
 
         // break must pass through IteratorClose; continue goes to cond.
         self.enter_loop_context(close_blk, cond_blk);
+        self.active_iterators.push((it, self.seh_depth));
 
         self.builder.jump(cond_blk);
         self.builder.switch_to_block(cond_blk);
         let (item, has_next) = self.builder.iterate_next(it);
-        self.builder.br_if(has_next, body_blk, close_blk);
+        // ES 15.5.5.9: 正常耗尽（`done`）不调用 IteratorClose；只有 break /
+        // return / throw 这类 abrupt 完成才需要。之前把 done 也接到 close_blk，
+        // 导致 `continue` 到自然结束的循环多关一次（iter.js: cont 1 vs Node 0）。
+        self.builder.br_if(has_next, body_blk, after_blk);
 
         self.builder.switch_to_block(body_blk);
         self.bind_for_of_left(&for_of.left, item);
@@ -2255,6 +2279,7 @@ impl<'a> JSASTLower<'a> {
             self.builder.jump(cond_blk);
         }
 
+        self.active_iterators.pop();
         self.leave_loop_context();
         self.builder.switch_to_block(close_blk);
         self.builder.iterator_close(it);
@@ -2880,6 +2905,31 @@ impl<'a> JSASTLower<'a> {
             Expression::NullLiteral(_) => Value::Primitive(Primitive::Null),
             _ => self.lower_expression(&throw.argument),
         };
+        // A `throw` closes a for-of iterator iff it escapes that loop body.
+        // It escapes unless the innermost try was opened *inside* the loop and
+        // has a `catch` to swallow it (`try { throw } catch { continue }` would
+        // otherwise kill the iterator before the loop resumes). A `finally`
+        // alone does not catch, and a try opened before the loop cannot keep
+        // the exception from leaving the loop body.
+        let locally_caught = self
+            .seh_frames
+            .last()
+            .is_some_and(|f| f.has_catch && !f.in_finally_body)
+            && self
+                .active_iterators
+                .last()
+                .is_some_and(|(_, depth)| self.seh_depth > *depth);
+        if !locally_caught {
+            let live: Vec<Value> = self
+                .active_iterators
+                .iter()
+                .rev()
+                .map(|(iter, _)| *iter)
+                .collect();
+            for iter in live {
+                self.builder.iterator_close_abrupt(iter);
+            }
+        }
         self.builder.throw_value(val);
         self.builder.seal_block(self.builder.current_block());
     }
@@ -2913,6 +2963,7 @@ impl<'a> JSASTLower<'a> {
             pending_exits: Vec::new(),
             exit_edges: Vec::new(),
             in_finally_body: false,
+            has_catch,
         });
 
         // `try_body` 既是受保护区域的入口，也是这条区域的身份：它随 `PushSeh` 一起进 IR，

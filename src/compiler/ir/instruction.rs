@@ -390,6 +390,8 @@ pub enum Instruction {
     /// `iterator.return()` if present. No-op for native iterators.
     IteratorClose {
         iter: Value,
+        /// 完成值已经是 Throw：保留原错误，不让 `return()` 的新异常替换它。
+        over_abrupt: bool,
     },
     /// ES `RequireObjectCoercible(src)`: reject `undefined` / `null` before an
     /// object destructuring pattern reads anything.
@@ -695,7 +697,7 @@ impl Instruction {
                 item,
                 has_next,
             } => (vec![*item, *has_next], vec![*iter]),
-            Instruction::IteratorClose { iter } => (vec![], vec![*iter]),
+            Instruction::IteratorClose { iter, .. } => (vec![], vec![*iter]),
             Instruction::RequireObjectCoercible { src } => (vec![], vec![*src]),
             Instruction::Yield { dst, src } => (vec![*dst], src.iter().copied().collect()),
             Instruction::Await { dst, src } => (vec![*dst], src.iter().copied().collect()),
@@ -896,8 +898,10 @@ impl std::fmt::Display for Instruction {
             }
             Instruction::DelegateOpen { iter } => write!(f, "delegate_open {iter}"),
             Instruction::DelegateClose { iter } => write!(f, "delegate_close {iter}"),
-            Instruction::IteratorClose { iter } => {
-                write!(f, "iterator_close {iter}")
+            Instruction::IteratorClose { iter, over_abrupt } => {
+                write!(f, "iterator_close{}{}", if *over_abrupt { "_abrupt" } else { "" }, {
+                    format!(" {iter}")
+                })
             }
             Instruction::RequireObjectCoercible { src } => {
                 write!(f, "require_object_coercible {src}")

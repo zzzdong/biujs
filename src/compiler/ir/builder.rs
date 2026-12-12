@@ -349,7 +349,20 @@ pub trait InstBuilder {
     }
 
     fn iterator_close(&mut self, iter: Value) {
-        self.emit(Instruction::IteratorClose { iter });
+        self.emit(Instruction::IteratorClose {
+            iter,
+            over_abrupt: false,
+        });
+    }
+
+    /// `IteratorClose` for a completion that is already a `return` / `throw`:
+    /// `iterator.return()` runs, but a new exception must not replace the
+    /// original abrupt completion (ES 7.4.6 step 5.c).
+    fn iterator_close_abrupt(&mut self, iter: Value) {
+        self.emit(Instruction::IteratorClose {
+            iter,
+            over_abrupt: true,
+        });
     }
 
     /// `yield expr` inside a generator: `src` is what `next()` reports, `dst`

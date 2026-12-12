@@ -27,7 +27,7 @@
 | P6 | Host 与编译器决策 | 完成 | Host trait + StdHost/Test262Host；console 与 $262 迁出语言层；module loader 显式 NotImplemented；CLI 与 test262 共用 VM 核心；AST 直出按计划不做 |
 | B0 | 覆盖护栏 + 文档纠偏 | 完成（2026-12-12） | manifest 三态决策与目录全覆盖断言；3 个 ES5 目录入册；ARCHITECTURE/PLAN/PROJECT 按源码纠偏 |
 | B1 | 可重入转换单入口 | 完成（2026-12-12） | 旧名直连归零 + 原语契约；Math/parseInt 族探针通过；Number.parseInt/parseFloat 身份统一 |
-| B2 | 迭代器关闭与完成 | 待开始 | `iter.js` 与 Node 一致；for-of/assignment 定向无回退 |
+| B2 | 迭代器关闭与完成 | 完成（2026-12-12） | `iter.js` 与 Node 一致；GetMethod 语义与 abrupt 完成优先级；for-of 4 条改善 |
 | B3 | `slice` 的 `end === undefined` | 待开始 | 2 条探针 + String/Array 各 1 条 feature |
 | B4 | class 绑定与描述符 | 待开始 | 3 条探针；class 定向改善 |
 | B5 | catch 作用域捕获 | 待开始 | 5 条 `language/statements/try` |
@@ -533,6 +533,22 @@ parseInt`、`Number.parseFloat === parseFloat` 通过共享同一函数对象实
 全量两轮 18225-10974-424（97.73%，护栏 0/0/3，墙钟 84.9s / 84.7s），
 逐 test ID 无回退、2 条 failed→passed（`Number/parseInt.js` / `parseFloat.js`），
 逐套件 `built-ins/Number` 296→298；基线已刷新。
+
+B2（2026-12-12）：`iterator_close` 改用 GetMethod 语义 —— `null`/`undefined`
+视为无方法，getter 异常可传播（Throw 完成保留原错误），非可调用与 `return()`
+返回值检查遵守 ES 7.4.6；`Instr::IterClose` 增加 `mode` 操作数携带
+`over_abrupt`，IR/lowering 同步。for-of 正常耗尽不再误调 `IteratorClose`
+（此前 `continue` 到自然结束会多关一次）；`return` 与逃出循环体的 `throw`
+从内到外关闭活跃迭代器，而循环体内 `try{catch}` 能就地捕获的 throw 不关闭
+（否则会把迭代器提前关掉，曾造成 4 条 EH/循环回退，按逐 test ID 定位后修正）。
+审查 §3.2 的"每步 Get(next) 要缓存"与 ES `IteratorNext` 规范冲突
+（`Invoke` 每次都取 `Get`），**未实施**。新增
+`tests/features/b2_iterator_close.rs`（8 组探针）与 bytecode golden 重生成。
+三级 lib 276 / features 697（1 ignored）/ guards 10 / golden 1，全绿；
+`iter.js` 与 Node 逐位一致（break 1 / throw 1 / return 0 / cont 0）。
+全量两轮 18230-10974-419（97.75%，护栏 0/0/3，墙钟 84.3s / 84.2s），
+逐 test ID 无回退、5 条 failed→passed（for-of 4 条 + class 1 条），
+逐套件 for-of 609→613、class 1194→1195；基线已刷新。
 
 ## 每批验收
 
