@@ -262,3 +262,32 @@ fn p3_function_identity_probes() {
         assert_eq!(eval_bool(source), expected, "probe failed: {source}");
     }
 }
+
+/// P6 — 嵌入方可以用自定义 Host 注册宿主全局，走的是同一个 VM 核心。
+#[test]
+fn p6_custom_host_installs_embedding_globals() {
+    use biujs::host::Host;
+    use biujs::vm::Heap;
+    use biujs::vm::property::{PropertyDescriptor, PropertyKey};
+    use biujs::vm::value::Value;
+    use std::collections::HashMap;
+
+    struct MarkerHost;
+    impl Host for MarkerHost {
+        fn install_globals(
+            &self,
+            heap: &mut Heap,
+            globals: &mut HashMap<PropertyKey, PropertyDescriptor>,
+        ) {
+            globals.insert(
+                PropertyKey::intern(heap, "host_marker"),
+                PropertyDescriptor::data_descriptor(Value::Number(7.0)),
+            );
+        }
+    }
+
+    let mut compiler = biujs::Compiler::new();
+    let module = compiler.compile("host_marker").expect("compile");
+    let mut vm = VM::new().with_host(Box::new(MarkerHost));
+    assert_eq!(vm.run(&module).expect("run"), Value::Number(7.0));
+}

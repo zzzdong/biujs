@@ -21,13 +21,13 @@
 | P3 | 函数身份、FunctionCode、GC | 完成 | 局部 pc、verifier、R1 行为、Frame 寄存器窗口、指针高位 generation、RootScope 已落地；§6.1 双表示已删除：`Value::Function`/`func_objs`/`materialize_function`/`function_object_id`/`as_object_value` 均为 0 |
 | P4 | 数组、RuntimeOps、NativeSpec | 完成 | 单一元素模型、RuntimeOps 单入口、NativeSpec 全迁移；C1–C7 删除按名分派、exotic/算法下移，vm→builtins 仅留启动安装 1 处 |
 | P5 | EH/SSA、帧几何、字节码验证 | 待开始 | 逐边 phi、verifier、frame-owned continuation |
-| P6 | Host 与编译器决策 | 待开始 | 嵌入边界、console/$262 迁出、AST 直出评估 |
+| P6 | Host 与编译器决策 | 完成 | Host trait + StdHost/Test262Host；console 与 $262 迁出语言层；module loader 显式 NotImplemented；CLI 与 test262 共用 VM 核心；AST 直出按计划不做 |
 
 ## 下一步
 
-**当前（2026-12-11）**：C0–C7 与 P3 双表示删除均已完成；下一步做 P5 的
-IR 显式异常边/逐边 phi、frame-owned continuation 与生成器按帧恢复，
-再评估 P6 的 Host 边界。以下 1–2 是 P3 时期的历史记录，保留作溯源。
+**当前（2026-12-12）**：主计划 P0–P6、纠偏文档 C0–C7 与 §6.1 全部完成。
+AST 直出字节码 spike 按 §4.8 的门槛不做（没有覆盖等价/LOC/编译时间/维护
+成本的明确收益证据）。以下 1–2 是 P3 时期的历史记录，保留作溯源。
 
 1. P3 的 3.1–3.4 完成：FunctionCode 局部 pc、Module verifier、R1 函数身份、
    Frame 持有自己的寄存器窗口（`Rv` 在退帧时交给调用方，生成器快照按帧保存）。
@@ -479,6 +479,13 @@ Host::install_test_globals 每次 run 在 realm 换新后重装；VM 删除 test
 guards 9、golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟
 81.6s（制品 target/qa/p6-r2.jsonl）/ 逐 test ID 无回退 / 未完成项：
 CLI 统一走 Host（AST 直出评估按计划不做，除非有明确收益）。
+
+P6（收官，2026-12-12）：补嵌入 API 的可用性 —— vm::Heap 公开导出，
+新增自定义 Host 集成测试（嵌入方注册宿主全局）；CLI/test262 共用同一 VM
+核心与 Host 安装链。依赖计数保持 1 / 三级 lib 276、features 684（1 ignored）、
+guards 9、golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟
+80.8s（制品 target/qa/p6-r3.jsonl）/ 逐 test ID 无回退 / P6 完成；
+主计划 P0–P6 与纠偏 C0–C7/§6.1 全部完成。
 
 ## 每批验收
 

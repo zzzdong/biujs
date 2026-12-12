@@ -2,6 +2,7 @@ pub mod iterator;
 pub(crate) mod native_hosts;
 pub(crate) mod exec;
 pub(crate) mod gc;
+pub use gc::Heap;
 pub(crate) mod runtime_ops;
 pub(crate) mod convert;
 pub(crate) mod algorithms;
@@ -26,7 +27,7 @@ pub use object::{
 pub use property::{ObjectKind, PropertyDescriptor, PropertyKey};
 pub use value::Value;
 
-use crate::vm::gc::{Gc, Heap, Object};
+use crate::vm::gc::{Gc, Object};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
