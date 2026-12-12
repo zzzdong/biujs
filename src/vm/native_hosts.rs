@@ -732,6 +732,13 @@ impl VM {
             }
             let hint = if role == 's' { "string" } else { "number" };
             let primitive = RuntimeOps::new(self, module).to_primitive(value, hint)?;
+            // B3：与 String coercion 同口径 —— 对象 ToPrimitive 若为 `undefined`，
+            // 数字角色要规范成 NaN，避免内建层把它误判为参数省略。
+            let primitive = if role == 'n' && primitive.is_undefined() {
+                Value::Number(f64::NAN)
+            } else {
+                primitive
+            };
             out.get_or_insert_with(|| args.to_vec())[index] = primitive;
         }
         Ok(out)
@@ -811,6 +818,18 @@ impl VM {
             }
             let hint = if role == 's' { "string" } else { "number" };
             let primitive = RuntimeOps::new(self, module).to_primitive(value, hint)?;
+            // B3：对象 ToPrimitive 得到 `undefined` 时不能当成"参数省略"——
+            // 内建层用 `is_undefined` 判缺省（`slice(2, undefined)` ⇒ len），
+            // 原本的对象参数却应继续走 ToIntegerOrInfinity(undefined) = 0。
+            // 数字角色规范成 NaN，内建层自会归零；字符串角色保持原样。
+            // 只有 slice 族用 `is_undefined` 判"参数省略"；lastIndexOf 对
+            // NaN 另有 +∞ 语义，不能把对象的 undefined 结果规范成 NaN。
+            let needs_nan = matches!(method, "slice" | "substring" | "substr");
+            let primitive = if needs_nan && role == 'n' && primitive.is_undefined() {
+                Value::Number(f64::NAN)
+            } else {
+                primitive
+            };
             out.get_or_insert_with(|| args.to_vec())[index] = primitive;
         }
         Ok(out)
@@ -4086,6 +4105,12 @@ impl VM {
         missing: i64,
     ) -> Result<i64, RuntimeError> {
         let Some(v) = arg else { return Ok(missing) };
+        // B3: 显式 `undefined` 与参数缺省同义。此前 `to_number_throwing(Undefined)`
+        // 得到 NaN，再被当成 0，导致 `[1,2,3].slice(1, undefined)` 返回 `[]`；
+        // `at` / `includes` 的 missing 也是 0，所以统一走缺省不会改变它们。
+        if v.is_undefined() {
+            return Ok(missing);
+        }
         // `ToIntegerOrInfinity` starts with `ToNumber`, which throws for a Symbol
         // (`[1, 2].at(Symbol())` is a TypeError, not index 0).
         let n = crate::vm::convert::to_number_throwing(v)?;

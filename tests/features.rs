@@ -19,6 +19,8 @@ mod array_species;
 mod b1_reentrant_conversion;
 #[path = "features/b2_iterator_close.rs"]
 mod b2_iterator_close;
+#[path = "features/b3_slice_undefined.rs"]
+mod b3_slice_undefined;
 #[path = "features/arrow_functions.rs"]
 mod arrow_functions;
 #[path = "features/arrow_functions_return.rs"]

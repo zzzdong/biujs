@@ -28,7 +28,7 @@
 | B0 | 覆盖护栏 + 文档纠偏 | 完成（2026-12-12） | manifest 三态决策与目录全覆盖断言；3 个 ES5 目录入册；ARCHITECTURE/PLAN/PROJECT 按源码纠偏 |
 | B1 | 可重入转换单入口 | 完成（2026-12-12） | 旧名直连归零 + 原语契约；Math/parseInt 族探针通过；Number.parseInt/parseFloat 身份统一 |
 | B2 | 迭代器关闭与完成 | 完成（2026-12-12） | `iter.js` 与 Node 一致；GetMethod 语义与 abrupt 完成优先级；for-of 4 条改善 |
-| B3 | `slice` 的 `end === undefined` | 待开始 | 2 条探针 + String/Array 各 1 条 feature |
+| B3 | `slice` 的 `end === undefined` | 完成（2026-12-12） | 显式 undefined 按 len；三处分派统一；5 条 test262 改善 |
 | B4 | class 绑定与描述符 | 待开始 | 3 条探针；class 定向改善 |
 | B5 | catch 作用域捕获 | 待开始 | 5 条 `language/statements/try` |
 | B6 | 字符串 WTF-8 化 | 待开始 | 孤立代理位往返；`length`/`charCodeAt`/`sort` 正确 |
@@ -549,6 +549,18 @@ B2（2026-12-12）：`iterator_close` 改用 GetMethod 语义 —— `null`/`und
 全量两轮 18230-10974-419（97.75%，护栏 0/0/3，墙钟 84.3s / 84.2s），
 逐 test ID 无回退、5 条 failed→passed（for-of 4 条 + class 1 条），
 逐套件 for-of 609→613、class 1194→1195；基线已刷新。
+
+B3（2026-12-12）：Array/String `slice` 的 `end === undefined` 改为按 `len`
+处理。实际有三处分派需要对齐：内建快路径、泛型路径、以及
+`native_hosts::try_array_read_method` 的第三份实现（后者经 `relative_index`
+把 `Some(undefined)` 走 `ToNumber` → NaN → 0，是"探针改不动"的真正根因）。
+宿主 coercion 阶段对象 `ToPrimitive` 得到 `undefined` 时会抹掉"参数原本是
+对象"的信息，已对 slice 族的数字参数规范成 NaN（保留 `lastIndexOf` 的
+NaN ⇒ +∞ 语义，避免新回退）。新增 `tests/features/b3_slice_undefined.rs`
+（5 组断言，含泛型路径与显式 0）。三级 lib 276 / features 702（1 ignored）/
+guards 10 / golden 1，全绿；全量两轮 18235-10974-414（97.78%，护栏 0/0/3，
+墙钟 91.4s / 93.3s），逐 test ID 无回退、5 条 failed→passed（Array 2 条、
+String 3 条），基线已刷新。
 
 ## 每批验收
 

@@ -388,7 +388,8 @@ pub fn string_slice(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError> 
     let units = crate::vm::utf16::units(&s);
     let len = units.len();
     let start = slice_bound(args.first(), len)?;
-    let end = if args.len() < 2 {
+    // ES 21.1.3.25: 显式 `undefined` 与省略 end 一样取 len（同 substring 的写法）。
+    let end = if args.get(1).map_or(true, Value::is_undefined) {
         len
     } else {
         slice_bound(args.get(1), len)?

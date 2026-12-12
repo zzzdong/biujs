@@ -862,7 +862,9 @@ pub fn array_slice(heap: &mut Heap, obj: &Value, args: &[Value]) -> Result<Value
         if let Some(array_obj) = arr.as_array() {
             let len = array_obj.len();
             let start = clamped_index(args.first(), len)?;
-            let end = if args.len() < 2 {
+            // ES 22.1.3.22: `end === undefined` ⇒ `len`，无论参数是省略还是
+            // 显式传入 `undefined`（与下面的泛型路径同语义）。
+            let end = if args.get(1).map_or(true, Value::is_undefined) {
                 len
             } else {
                 clamped_index(args.get(1), len)?
