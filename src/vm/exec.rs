@@ -3619,8 +3619,6 @@ impl VM {
                 let record = SehRecord {
                     handler_pc: catch_pc,
                     finally_pc,
-                    saved_rsp: self.state.rsp,
-                    saved_rbp: self.state.rbp,
                     in_finally: false,
                     pending_exception: None,
                     catch_closed: false,

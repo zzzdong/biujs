@@ -3948,13 +3948,6 @@ pub(crate) fn promise_static_any(
                     // 现在的长度（不再额外截）。
                     self.state.seh_stack.len(),
                 );
-                // 快照**压过** `unwind_frames_to` 刚定好的派生值（§44.2）：`SehRecord`
-                // 跟着生成器一起挂起（`restore_generator_frame` 把 `frame.seh` 整份带回来），
-                // 而恢复时帧的几何已经挪到新的栈底 —— 这里的值属于**挂起前**那一次。
-                // 全量 test262 上 8 处与派生值不等（全部 `language/expressions/yield/*`）。
-                self.state.rbp = record.saved_rbp;
-                // `rsp` 同理：这份快照也是在 `try` 处记的，属于**挂起前**那一次几何。
-                self.state.rsp = record.saved_rsp;
                 let finally_pc = record.finally_pc;
                 let handler_pc = record.handler_pc;
 
@@ -7362,8 +7355,6 @@ struct SehRecord {
     handler_pc: usize,
     /// finally handler PC (0 if no finally)
     finally_pc: usize,
-    saved_rsp: usize,
-    saved_rbp: usize,
     /// whether we're currently executing finally
     in_finally: bool,
     /// pending exception value when entering finally from throw

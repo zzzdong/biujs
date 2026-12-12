@@ -447,6 +447,14 @@ golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟 81.1s
 （制品 target/qa/p5-r8.jsonl）/ 逐 test ID 无回退 / 未完成项：
 frame-owned EH/completion、P6 Host 边界。
 
+P5（第七批，2026-12-12）：SehRecord 删除 saved_rbp/saved_rsp，EH 回退
+只信 unwind_frames_to 从帧几何派生出的 rbp/rsp；生成器挂起/恢复后 EH 快照
+不再携带旧栈地址。依赖计数保持 1 / 三级 lib 276、features 683（1 ignored）、
+guards 9、golden 1，全绿 / 全量 17938-10655-405，护栏 0/0/3，runner 墙钟
+83.0s（制品 target/qa/p5-r9.jsonl）；yield 套件定向 42/2/19 与基线一致 /
+逐 test ID 无回退 / 未完成项：frame-owned completion（delayed_return /
+pending_exception 等仍寄存在 SehRecord）、P6 Host 边界。
+
 ## 每批验收
 
 ```powershell
