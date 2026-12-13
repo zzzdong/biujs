@@ -178,6 +178,16 @@ impl From<BlockId> for Value {
     }
 }
 
+/// `IteratorClose` 的四种模式：0/1 调用 `iterator.return()`；2/3 只维护
+/// 数组解构的运行时迭代器登记，不执行用户代码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IterCloseMode {
+    Normal = 0,
+    Abrupt = 1,
+    DstrOpen = 2,
+    DstrClose = 3,
+}
+
 #[derive(Debug, Clone)]
 pub enum Instruction {
     // Load and Move Instructions
@@ -399,8 +409,8 @@ pub enum Instruction {
     /// `iterator.return()` if present. No-op for native iterators.
     IteratorClose {
         iter: Value,
-        /// 完成值已经是 Throw：保留原错误，不让 `return()` 的新异常替换它。
-        over_abrupt: bool,
+        /// normal / abrupt 调用 `return()`；dstr open/close 只登记/撤销。
+        mode: IterCloseMode,
     },
     /// ES `RequireObjectCoercible(src)`: reject `undefined` / `null` before an
     /// object destructuring pattern reads anything.
@@ -931,10 +941,14 @@ impl std::fmt::Display for Instruction {
             }
             Instruction::DelegateOpen { iter } => write!(f, "delegate_open {iter}"),
             Instruction::DelegateClose { iter } => write!(f, "delegate_close {iter}"),
-            Instruction::IteratorClose { iter, over_abrupt } => {
-                write!(f, "iterator_close{}{}", if *over_abrupt { "_abrupt" } else { "" }, {
-                    format!(" {iter}")
-                })
+            Instruction::IteratorClose { iter, mode } => {
+                let suffix = match mode {
+                    IterCloseMode::Normal => "",
+                    IterCloseMode::Abrupt => "_abrupt",
+                    IterCloseMode::DstrOpen => "_dstr_open",
+                    IterCloseMode::DstrClose => "_dstr_close",
+                };
+                write!(f, "iterator_close{suffix} {iter}")
             }
             Instruction::RequireObjectCoercible { src } => {
                 write!(f, "require_object_coercible {src}")

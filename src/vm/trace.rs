@@ -30,6 +30,7 @@ impl Trace for Frame {
         self.new_target.trace(out);
         // P3 §3.4：寄存器窗口跟着帧走，是活跃 JS 值的一等根。
         self.registers.trace(out);
+        self.dstr_iterators.trace(out);
         if let Some(completion) = &self.completion {
             match completion {
                 crate::vm::object::FrameCompletion::Return(_, value)
@@ -232,6 +233,7 @@ mod tests {
             closure_depth: 0,
             seh_depth: 0,
             registers: std::array::from_fn(|_| Value::Undefined),
+            dstr_iterators: Vec::new(),
         });
         assert!(traced_contains(&vm, &g));
     }

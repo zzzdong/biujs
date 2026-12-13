@@ -5303,6 +5303,7 @@ pub(crate) fn promise_static_any(
                     }
                     Ok(DelegateReturnOutcome::Complete(value)) => value,
                     Err(err) => {
+                        self.close_dstr_iterators_in(&mut frame.dstr_iterators, true, module)?;
                         frame.delegates.clear();
                         return self.resume_generator_after_error(
                             &gen_value,
@@ -5314,6 +5315,13 @@ pub(crate) fn promise_static_any(
                         );
                     }
                 };
+                if let Err(err) =
+                    self.close_dstr_iterators_in(&mut frame.dstr_iterators, false, module)
+                {
+                    return self.resume_generator_after_error(
+                        &gen_value, frame, err, &saved, delegate_depth, module,
+                    );
+                }
                 frame.delegates.clear();
                 self.restore_generator_frame(&frame, module)?;
                 self.state.set_register(Register::Rv, value.clone())?;
@@ -5347,6 +5355,7 @@ pub(crate) fn promise_static_any(
                 }
             }
             Err(RuntimeError::Thrown(reason)) => {
+                self.close_dstr_iterators_in(&mut frame.dstr_iterators, true, module)?;
                 // ES 14.4.14 step 5.b: a delegate with its own `throw`
                 // consumes the completion; without one, `IteratorClose` runs
                 // before the protocol-violation TypeError.
@@ -5450,7 +5459,10 @@ pub(crate) fn promise_static_any(
                     module,
                 )
             }
-            Err(other) => Err(other),
+            Err(other) => {
+                self.close_dstr_iterators_in(&mut frame.dstr_iterators, true, module)?;
+                Err(other)
+            }
         }
     }
 
@@ -5785,6 +5797,7 @@ pub(crate) fn promise_static_any(
         // 恢复生成器快照里的寄存器窗口到刚建好的帧（P3 §3.4）。
         if let Some(active) = self.state.frames.last_mut() {
             active.registers = frame.registers.clone();
+            active.dstr_iterators = frame.dstr_iterators.clone();
         }
         Ok(())
     }
@@ -5938,6 +5951,12 @@ pub(crate) fn promise_static_any(
                 .get(delegate_depth..)
                 .unwrap_or_default()
                 .to_vec(),
+            dstr_iterators: self
+                .state
+                .frames
+                .last()
+                .map(|frame| frame.dstr_iterators.clone())
+                .unwrap_or_default(),
             seh: self
                 .state
                 .seh_stack
@@ -6534,6 +6553,51 @@ pub(crate) fn promise_static_any(
             }
         }
         Ok(())
+    }
+
+    /// 数组解构打开一个迭代器；正常路径由 `dstr_iter_close` 撤销，骤然完成
+    /// 时由下面两个 helper 以 over_abrupt 关闭。
+    fn dstr_iter_open(&mut self, iter: Value) -> Result<(), RuntimeError> {
+        let Some(frame) = self.state.frames.last_mut() else {
+            return Err(RuntimeError::InternalError(
+                "array destructuring iterator opened without a frame".to_string(),
+            ));
+        };
+        frame.dstr_iterators.push(iter);
+        Ok(())
+    }
+
+    fn dstr_iter_close(&mut self) -> Result<(), RuntimeError> {
+        let Some(frame) = self.state.frames.last_mut() else {
+            return Ok(());
+        };
+        frame.dstr_iterators.pop();
+        Ok(())
+    }
+
+    fn close_dstr_iterators_in(
+        &mut self,
+        iterators: &mut Vec<Value>,
+        over_abrupt: bool,
+        module: &Module,
+    ) -> Result<(), RuntimeError> {
+        let pending = std::mem::take(iterators);
+        for iter in pending.into_iter().rev() {
+            self.iterator_close(iter, None, over_abrupt, module)?;
+        }
+        Ok(())
+    }
+
+    fn close_current_dstr_iterators(
+        &mut self,
+        over_abrupt: bool,
+        module: &Module,
+    ) -> Result<(), RuntimeError> {
+        let mut pending = match self.state.frames.last_mut() {
+            Some(frame) => std::mem::take(&mut frame.dstr_iterators),
+            None => return Ok(()),
+        };
+        self.close_dstr_iterators_in(&mut pending, over_abrupt, module)
     }
 
     /// `[[Construct]]` variant of `invoke`: same frame mechanics, but the
@@ -7235,6 +7299,9 @@ struct Frame {
     registers: [Value; 19],
     /// 跨 finally 传播的完成值；由帧而非 SEH 记录持有。
     completion: Option<crate::vm::object::FrameCompletion>,
+    /// 数组解构已打开、尚未正常关闭的迭代器。骤然完成（return / throw /
+    /// getter 抛错）时由 VM 从内到外关闭；正常路径由 `DstrIterClose` 撤销。
+    dstr_iterators: Vec<Value>,
 }
 
 /// VM execution state
@@ -7575,6 +7642,7 @@ impl State {
             seh_depth: birth.seh_depth,
             registers: std::array::from_fn(|_| Value::Undefined),
             completion: birth.completion,
+            dstr_iterators: Vec::new(),
         });
     }
 

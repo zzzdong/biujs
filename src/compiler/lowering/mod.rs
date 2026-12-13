@@ -5136,6 +5136,7 @@ impl<'a> JSASTLower<'a> {
             }
             BindingPattern::ArrayPattern(ap) => {
                 let it = self.builder.make_iterator(value);
+                self.builder.dstr_iter_open(it);
 
                 // `has_next` of the last element stepped. ES 8.5.1 closes the
                 // iterator when the pattern stops before the source is
@@ -5163,11 +5164,16 @@ impl<'a> JSASTLower<'a> {
                     let rest_arr = self.builder.make_array();
                     self.emit_rest_collect(rest_arr, it);
                     self.bind_pattern(&rest.argument, rest_arr, publish_global);
+                    self.builder.dstr_iter_close(it);
                 } else if let Some(has_next) = last_has_next {
+                    // Drop the abrupt-completion registration *before* calling
+                    // `return()`: if that call throws, it is already the close.
+                    self.builder.dstr_iter_close(it);
                     self.emit_iterator_close_if(has_next, it);
                 } else {
                     // Empty array pattern: no `IterateNext` happened, but the
                     // source still owes an unconditional `IteratorClose`.
+                    self.builder.dstr_iter_close(it);
                     self.builder.iterator_close(it);
                 }
             }
@@ -5396,6 +5402,7 @@ impl<'a> JSASTLower<'a> {
         value: Value,
     ) {
         let it = self.builder.make_iterator(value);
+        self.builder.dstr_iter_open(it);
         // Same obligation as the binding form: an `ArrayAssignmentPattern` that
         // stops before the source is exhausted closes the iterator.
         let mut last_has_next: Option<Value> = None;
@@ -5417,10 +5424,13 @@ impl<'a> JSASTLower<'a> {
             let rest_arr = self.builder.make_array();
             self.emit_rest_collect(rest_arr, it);
             self.bind_assignment_target(&rest.target, rest_arr);
+            self.builder.dstr_iter_close(it);
         } else if let Some(has_next) = last_has_next {
+            self.builder.dstr_iter_close(it);
             self.emit_iterator_close_if(has_next, it);
         } else {
             // An empty `[] = value` still calls `iterator.return()`.
+            self.builder.dstr_iter_close(it);
             self.builder.iterator_close(it);
         }
     }

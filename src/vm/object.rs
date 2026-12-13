@@ -4156,6 +4156,9 @@ pub struct SuspendedFrame {
     /// Iterators this frame's `yield*` left open. An abrupt completion has to
     /// close them (ES 14.4.14 step 5.c).
     pub delegates: Vec<Value>,
+    /// Array destructuring iterators opened but not yet normally closed. An
+    /// injected `return` / `throw` while suspended has to close them.
+    pub dstr_iterators: Vec<Value>,
     /// Exception handlers that were live at the `yield`. Without them a
     /// `try`/`finally` around the suspension point would be forgotten — the
     /// `finally` would never run.
@@ -4553,6 +4556,7 @@ impl Trace for SuspendedFrame {
         }
         self.registers.trace(out);
         self.delegates.trace(out);
+        self.dstr_iterators.trace(out);
         // `Vec<SehRecord>`：`Trace for SehRecord` 在 `vm::trace`。
         self.seh.trace(out);
         if let Some(completion) = &self.completion {

@@ -1417,6 +1417,13 @@ impl fmt::Display for Opcode {
     }
 }
 
+/// `iter_close` 的 mode 立即数。0/1 是既有 normal/abrupt；2/3 只登记或
+/// 撤销一次数组解构的迭代器，不调用 `return()`。
+pub const ITER_CLOSE_NORMAL: isize = 0;
+pub const ITER_CLOSE_ABRUPT: isize = 1;
+pub const ITER_CLOSE_DSTR_OPEN: isize = 2;
+pub const ITER_CLOSE_DSTR_CLOSE: isize = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Eq, Hash)]
 pub enum Operand {
     Primitive(Primitive),

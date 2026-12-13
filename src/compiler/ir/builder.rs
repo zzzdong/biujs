@@ -351,7 +351,7 @@ pub trait InstBuilder {
     fn iterator_close(&mut self, iter: Value) {
         self.emit(Instruction::IteratorClose {
             iter,
-            over_abrupt: false,
+            mode: IterCloseMode::Normal,
         });
     }
 
@@ -361,7 +361,22 @@ pub trait InstBuilder {
     fn iterator_close_abrupt(&mut self, iter: Value) {
         self.emit(Instruction::IteratorClose {
             iter,
-            over_abrupt: true,
+            mode: IterCloseMode::Abrupt,
+        });
+    }
+
+    /// 登记/撤销一个数组解构迭代器，供 VM 在骤然完成时关闭。
+    fn dstr_iter_open(&mut self, iter: Value) {
+        self.emit(Instruction::IteratorClose {
+            iter,
+            mode: IterCloseMode::DstrOpen,
+        });
+    }
+
+    fn dstr_iter_close(&mut self, iter: Value) {
+        self.emit(Instruction::IteratorClose {
+            iter,
+            mode: IterCloseMode::DstrClose,
         });
     }
 

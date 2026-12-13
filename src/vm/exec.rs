@@ -134,6 +134,10 @@ impl VM {
                 return Ok(false);
             }
             Instr::Ret {} => {
+                // A `return` completion leaves any array destructuring still in
+                // progress; close its iterators before the epilogue tears frames
+                // down. Normally the pattern already popped its registration.
+                self.close_current_dstr_iterators(false, module)?;
                 // Check if we need to execute any finally blocks before returning.
                 //
                 // The *innermost* pending one goes first, which is both what the
@@ -2868,11 +2872,18 @@ impl VM {
             }
             Instr::IterClose { iter, mode } => {
                 let iter_val = self.get_value(iter)?;
-                let over_abrupt = match mode {
-                    Operand::Immd(n) => n != 0,
-                    _ => false,
+                let code = match mode {
+                    Operand::Immd(n) => n,
+                    _ => crate::bytecode::ITER_CLOSE_NORMAL,
                 };
-                self.iterator_close(iter_val, None, over_abrupt, module)?;
+                match code {
+                    crate::bytecode::ITER_CLOSE_DSTR_OPEN => self.dstr_iter_open(iter_val)?,
+                    crate::bytecode::ITER_CLOSE_DSTR_CLOSE => self.dstr_iter_close()?,
+                    crate::bytecode::ITER_CLOSE_ABRUPT => {
+                        self.iterator_close(iter_val, None, true, module)?
+                    }
+                    _ => self.iterator_close(iter_val, None, false, module)?,
+                }
             }
             Instr::RequireObjectCoercible { src } => {
                 let src = self.get_value(src)?;
