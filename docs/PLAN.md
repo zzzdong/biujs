@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 7 + TypedArray 33 + Proxy 3 条改善；TA 剩余 24 / yield* / Promise / Symbol / class 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 7 + TypedArray 33 + Proxy 3 + Symbol 1 条改善；TA 24 / yield* 19 / Promise 16 / class 16 待续 |
 
 ## 下一步
 
@@ -681,6 +681,15 @@ B9-TypedArray-3（2026-12-13）：`relative_index` 的 NaN 不再当参数缺省
 中途全局改宿主层造成 1 条 lastIndexOf 回退，按逐 test ID 定位后局部化。
 全量 18345-11137-379（97.98%，护栏 0/0/3，墙钟 82.3s / 82.0s），
 无回退、4 条改善，TypedArray 646→650，基线已刷新。B9 累计 43 条改善。
+
+B9-Symbol（2026-12-13）：`CallMethod` 的 Symbol 键分支原来只对
+`Value::Object` 查方法，原语接收者（`Symbol.toPrimitive[Symbol.toPrimitive]()`）
+直接给 undefined → "not a function"。改为对 Symbol/string/number/bool
+原语走 `get_member` 原型链查找，`this` 仍传原语。另两条 @@toPrimitive 被
+改 null 的 OrdinaryToPrimitive 用例未解（需按 ES 7.1.1 区分 hint 的
+Symbol 处理），尝试的跳过逻辑无效已回退。全量 18346-11137-378
+（97.98%，护栏 0/0/3，墙钟 86.0s / 83.6s），无回退、1 条改善，
+Symbol 57→58，基线已刷新。B9 累计 44 条改善。
 
 ## 每批验收
 

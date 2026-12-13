@@ -3372,6 +3372,9 @@ impl VM {
                     .collect();
 
                 if let Some(key) = symbol_key {
+                    // Symbol/string/number/bool 原语也能用符号键调用原型方法
+                    // （`Symbol.toPrimitive[Symbol.toPrimitive]()`）——走与
+                    // `IndexGet` 相同的原型链查找，而不是只认对象。
                     let method_val = match &obj_val {
                         Value::Object(obj_ref) => {
                             match crate::vm::prototype::find_descriptor(
@@ -3383,6 +3386,9 @@ impl VM {
                                 Some((_owner, desc)) => desc.value,
                                 None => Value::Undefined,
                             }
+                        }
+                        Value::Symbol(_) | Value::String(_) | Value::Number(_) | Value::Bool(_) => {
+                            self.get_member(&obj_val, &key, module)?
                         }
                         _ => Value::Undefined,
                     };
