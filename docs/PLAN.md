@@ -33,7 +33,7 @@
 | B5 | catch 作用域捕获 | 部分完成（2026-12-12） | 核心闭包捕获已修；同名边界受 binding id 按名字分配限制，5 条 try 用例仍未转通过 |
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
-| B8 | 数字格式化精确化 | 待开始 | `toExponential/toFixed/toPrecision` 探针矩阵 |
+| B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
 | B9 | 剩余内建语义 | 待开始 | Symbol/ToObject/unscopables/Proxy 不变量等 |
 
 ## 下一步
@@ -620,6 +620,19 @@ Deferred 并在 manifest 写明原因，待逐用例跳过机制或预算调整�
 （1 ignored）/ guards 10 / golden 1，全绿；全量 18301-11137-423（97.74%，
 护栏 0/0/3，墙钟 81.9s / 85.8s），逐 test ID 无回退、3 条改善，
 238 条新入册用例；基线已刷新。
+
+B8（2026-12-13）：删掉 f64 上的 `half_up`（`(x*f+0.5).floor()/f`），改为
+从 f64 位模式 `(mantissa, exp2)` 生成精确十进制（base-1e9 小整数乘 2 或 5，
+不引 BigInt），`toFixed` / `toExponential` / `toPrecision` 共用同一系数。
+`toExponential` / `toPrecision` 的指数按 ES「k 最小」取**最短往返表示**的
+指数，舍入仍用精确值；`toFixed(0)` 不再短路成 `ToString`（`0.toFixed(2)`
+正确给 `0.00`）；`d=0` / `p=1` 不再多输出小数点。新增 4 组单测钉住
+`0.5` / `1.005` / `2.5` / `1e21` / `5e-324` 与 0/100 位边界；与 Node 的
+13 组浮点格式化矩阵逐行一致（仅 CLI 尾行差异）。按逐 test ID 定位并修复
+6 条回退（指数格式的空小数部分、toFixed(0) 短路、精度 0 边界）。
+三级 lib 301 / features 718（1 ignored）/ guards 10 / golden 1，全绿；
+全量两轮 18302-11137-422（97.75%，护栏 0/0/3，墙钟 83.6s / 83.0s），
+逐 test ID 无回退、1 条改善（`toPrecision/range`），基线已刷新。
 
 ## 每批验收
 

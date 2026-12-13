@@ -536,9 +536,147 @@ impl ErrorType {
     }
 }
 
-fn half_up(value: f64, digits: i64) -> f64 {
-    let factor = 10f64.powi(digits as i32);
-    (value.abs() * factor + 0.5).floor() / factor
+// ── 精确十进制（B8）──────────────────────────────────────────
+//
+// f64 的二进制值 mantissa * 2^exp 总能写成精确的有限十进制：
+// exp >= 0 时乘 2^exp，exp < 0 时乘 5^(-exp) 并把小数点左移 -exp 位。
+// 乘数用 base-1e9 的小整数数组完成，不引 BigInt 依赖。
+
+struct BigDec {
+    limbs: Vec<u32>, // little-endian, base 1_000_000_000
+}
+
+impl BigDec {
+    fn from_u64(mut v: u64) -> Self {
+        let mut limbs = Vec::new();
+        while v > 0 {
+            limbs.push((v % 1_000_000_000) as u32);
+            v /= 1_000_000_000;
+        }
+        if limbs.is_empty() {
+            limbs.push(0);
+        }
+        Self { limbs }
+    }
+
+    fn mul_small(&mut self, m: u32) {
+        let mut carry = 0u64;
+        for limb in &mut self.limbs {
+            let v = *limb as u64 * m as u64 + carry;
+            *limb = (v % 1_000_000_000) as u32;
+            carry = v / 1_000_000_000;
+        }
+        if carry > 0 {
+            self.limbs.push(carry as u32);
+        }
+    }
+
+    fn digits(&self) -> Vec<u8> {
+        let mut out = String::new();
+        for (i, limb) in self.limbs.iter().rev().enumerate() {
+            if i == 0 {
+                out.push_str(&limb.to_string());
+            } else {
+                out.push_str(&format!("{limb:09}"));
+            }
+        }
+        out.bytes().map(|b| b - b'0').collect()
+    }
+}
+
+/// 精确十进制：`(negative, coefficient digits, exponent)`，
+/// 值为 `(-1)^negative * digits * 10^exponent`。
+fn exact_decimal(n: f64) -> (bool, Vec<u8>, i32) {
+    let negative = n.is_sign_negative();
+    let bits = n.abs().to_bits();
+    let exp_bits = ((bits >> 52) & 0x7FF) as i32;
+    let frac = bits & 0x000F_FFFF_FFFF_FFFF;
+    let (mantissa, exp2) = if exp_bits == 0 {
+        (frac, -1074)
+    } else {
+        (frac | (1u64 << 52), exp_bits - 1023 - 52)
+    };
+    let mut big = BigDec::from_u64(mantissa);
+    let mut exponent = 0i32;
+    if exp2 >= 0 {
+        for _ in 0..exp2 {
+            big.mul_small(2);
+        }
+    } else {
+        for _ in 0..(-exp2) {
+            big.mul_small(5);
+        }
+        exponent = exp2;
+    }
+    let mut digits = big.digits();
+    while digits.len() > 1 && digits.last() == Some(&0) {
+        digits.pop();
+        exponent += 1;
+    }
+    (negative, digits, exponent)
+}
+
+fn decimal_increment(q: &mut Vec<u8>) {
+    for d in q.iter_mut().rev() {
+        if *d < 9 {
+            *d += 1;
+            return;
+        }
+        *d = 0;
+    }
+    q.insert(0, 1);
+}
+
+/// `round(digits * 10^shift)`，half-up（两候选取较大 n）。
+fn round_scaled(digits: &[u8], shift: i32) -> Vec<u8> {
+    if shift >= 0 {
+        let mut q = digits.to_vec();
+        q.extend(std::iter::repeat_n(0, shift as usize));
+        return q;
+    }
+    let k = (-shift) as usize;
+    if k >= digits.len() {
+        // 值 < 0.1（或恰为 0.5 当 k == len 且首位 >= 5）。
+        if k == digits.len() && digits[0] >= 5 {
+            vec![1]
+        } else {
+            vec![0]
+        }
+    } else {
+        let split = digits.len() - k;
+        let mut q = digits[..split].to_vec();
+        if digits[split] >= 5 {
+            decimal_increment(&mut q);
+        }
+        q
+    }
+}
+
+/// ES 要求科学记数法用**最短往返表示**确定指数（"k is as small as possible"）。
+fn shortest_exponent(n: f64) -> i32 {
+    let s = format!("{:e}", n.abs());
+    s.split_once('e')
+        .and_then(|(_, e)| e.parse().ok())
+        .unwrap_or(0)
+}
+
+fn digits_string(digits: &[u8]) -> String {
+    digits.iter().map(|d| (b'0' + *d) as char).collect()
+}
+
+fn fixed_from_scaled(mut q: Vec<u8>, fraction_digits: usize) -> String {
+    while q.len() > 1 && q[0] == 0 {
+        q.remove(0);
+    }
+    if fraction_digits == 0 {
+        return digits_string(&q);
+    }
+    if q.len() <= fraction_digits {
+        format!("0.{}{}", "0".repeat(fraction_digits - q.len()), digits_string(&q))
+    } else {
+        let split = q.len() - fraction_digits;
+        format!("{}.{}", digits_string(&q[..split]), digits_string(&q[split..]))
+    }
 }
 
 pub fn number_to_fixed_ready(n: f64, digits: Option<i64>) -> Result<Value, RuntimeError> {
@@ -557,32 +695,30 @@ pub fn number_to_fixed_ready(n: f64, digits: Option<i64>) -> Result<Value, Runti
     if n.abs() >= 1e21 {
         return Ok(Value::string(&number_to_string(n)));
     }
-    let rounded = half_up(n, d);
-    let text = format!("{:.*}", d as usize, rounded);
-    Ok(Value::string(&if n < 0.0 && rounded != 0.0 {
-        format!("-{text}")
-    } else {
-        text
-    }))
+    if n == 0.0 {
+        return Ok(Value::string(&fixed_from_scaled(vec![0], d as usize)));
+    }
+    let (negative, coeff, exponent) = exact_decimal(n);
+    let scaled = round_scaled(&coeff, exponent + d as i32);
+    let text = fixed_from_scaled(scaled, d as usize);
+    Ok(Value::string(&if negative { format!("-{text}") } else { text }))
 }
 
 pub fn number_to_exponential_ready(n: f64, digits: Option<i64>) -> Result<Value, RuntimeError> {
-    // NaN / Infinity 在范围检查之前返回（参数仍已由 VM 转换过）。
     if n.is_nan() {
         return Ok(Value::string("NaN"));
     }
     if n.is_infinite() {
         return Ok(Value::string(if n > 0.0 { "Infinity" } else { "-Infinity" }));
     }
-    if let Some(d) = digits {
-        if !(0..=100).contains(&d) {
-            return Err(RuntimeError::RangeError(
-                "toExponential: fractionDigits out of range".to_string(),
-            ));
-        }
+    if let Some(d) = digits
+        && !(0..=100).contains(&d)
+    {
+        return Err(RuntimeError::RangeError(
+            "toExponential: fractionDigits out of range".to_string(),
+        ));
     }
     let Some(d) = digits else {
-        // Rust 的 `{:e}` 给最短十进制数字，对应 ES 的 undefined 分支。
         let s = format!("{n:e}");
         return Ok(Value::string(&if let Some((m, e)) = s.split_once('e') {
             let exp = e.parse::<i64>().unwrap_or(0);
@@ -598,19 +734,23 @@ pub fn number_to_exponential_ready(n: f64, digits: Option<i64>) -> Result<Value,
             format!("0.{}e+0", "0".repeat(d as usize))
         }));
     }
-    let mut exponent = n.abs().log10().floor() as i64;
-    let mut mantissa = half_up(n / 10f64.powi(exponent as i32), d);
-    if mantissa >= 10.0 {
-        mantissa /= 10.0;
-        exponent += 1;
+    let (negative, coeff, exponent) = exact_decimal(n);
+    let exp10 = shortest_exponent(n) as i64;
+    // mantissa = x / 10^exp10 ∈ [1,10)；q = round(mantissa * 10^d)。
+    let mut scaled = round_scaled(&coeff, exponent + d as i32 - exp10 as i32);
+    while scaled.len() < (d + 1) as usize {
+        scaled.push(0);
     }
-    let sign = if n < 0.0 { "-" } else { "" };
+    let mantissa = if d == 0 {
+        format!("{}", scaled[0])
+    } else {
+        format!("{}.{}", scaled[0], digits_string(&scaled[1..]))
+    };
+    let sign = if negative { "-" } else { "" };
     Ok(Value::string(&format!(
-        "{sign}{:.*}e{}{}",
-        d as usize,
-        mantissa,
-        if exponent < 0 { "-" } else { "+" },
-        exponent.abs()
+        "{sign}{mantissa}e{}{}",
+        if exp10 < 0 { "-" } else { "+" },
+        exp10.abs()
     )))
 }
 
@@ -621,28 +761,75 @@ pub fn number_to_precision_ready(n: f64, prec: Option<i64>) -> Result<Value, Run
     if n.is_infinite() {
         return Ok(Value::string(if n > 0.0 { "Infinity" } else { "-Infinity" }));
     }
-    if let Some(p) = prec {
-        if !(1..=100).contains(&p) {
-            return Err(RuntimeError::RangeError(
-                "toPrecision: precision out of range".to_string(),
-            ));
-        }
+    if let Some(p) = prec
+        && !(1..=100).contains(&p)
+    {
+        return Err(RuntimeError::RangeError(
+            "toPrecision: precision out of range".to_string(),
+        ));
     }
     let Some(p) = prec else {
         return Ok(Value::string(&number_to_string(n)));
     };
     if n == 0.0 {
-        return Ok(Value::string(&format!("{:.*}", (p - 1) as usize, 0.0)));
+        return Ok(Value::string(&if p == 1 {
+            "0".to_string()
+        } else {
+            format!("0.{}", "0".repeat((p - 1) as usize))
+        }));
     }
-    let exponent = n.abs().log10().floor() as i64;
-    let sign = if n < 0.0 { "-" } else { "" };
-    if exponent < -6 || exponent >= p {
+    let (negative, coeff, exponent) = exact_decimal(n);
+    let exp10 = shortest_exponent(n) as i64;
+    let sign = if negative { "-" } else { "" };
+    if exp10 < -6 || exp10 >= p {
         let v = number_to_exponential_ready(n, Some(p - 1))?;
         return Ok(v);
     }
-    let digits = (p - 1 - exponent).max(0);
-    let rounded = half_up(n, digits);
-    Ok(Value::string(&format!("{sign}{:.*}", digits as usize, rounded)))
+    let fraction_digits = (p - 1 - exp10).max(0);
+    let scaled = round_scaled(&coeff, exponent + fraction_digits as i32);
+    let text = fixed_from_scaled(scaled, fraction_digits as usize);
+    Ok(Value::string(&format!("{sign}{text}")))
+}
+
+#[cfg(test)]
+mod exact_decimal_tests {
+    use super::*;
+
+    #[test]
+    fn exact_decimal_is_exact() {
+        let (neg, digits, exp) = exact_decimal(0.5);
+        assert!(!neg);
+        assert_eq!(digits_string(&digits), "5");
+        assert_eq!(exp, -1);
+        let (_, digits, exp) = exact_decimal(5e-324);
+        assert_eq!(digits_string(&digits).len(), 751);
+        assert_eq!(exp, -1074);
+    }
+
+    #[test]
+    fn fixed_half_up_and_exact_rounding() {
+        assert_eq!(number_to_fixed_ready(0.5, Some(0)).unwrap(), Value::string("1"));
+        assert_eq!(number_to_fixed_ready(2.5, Some(0)).unwrap(), Value::string("3"));
+        assert_eq!(number_to_fixed_ready(1.005, Some(2)).unwrap(), Value::string("1.00"));
+        assert_eq!(number_to_fixed_ready(1e21, Some(0)).unwrap(), Value::string("1e+21"));
+        assert_eq!(number_to_fixed_ready(-0.0, Some(2)).unwrap(), Value::string("0.00"));
+        assert_eq!(number_to_fixed_ready(5e-324, Some(100)).unwrap(), Value::string(&format!("0.{}", "0".repeat(100))));
+    }
+
+    #[test]
+    fn exponential_and_precision() {
+        let s = number_to_exponential_ready(1.23456, Some(17)).unwrap();
+        assert_eq!(s, Value::string("1.23456000000000010e+0"));
+        assert_eq!(number_to_precision_ready(123.456, Some(2)).unwrap(), Value::string("1.2e+2"));
+        assert_eq!(number_to_precision_ready(0.0000123456, Some(3)).unwrap(), Value::string("0.0000123"));
+    }
+
+    #[test]
+    fn out_of_range_is_range_error() {
+        assert!(number_to_fixed_ready(1.0, Some(101)).is_err());
+        assert!(number_to_exponential_ready(1.0, Some(101)).is_err());
+        assert!(number_to_precision_ready(1.0, Some(0)).is_err());
+    }
 }
 
 pub fn global_encode_uri(args: &[Value], whole_uri: bool) -> Result<Value, RuntimeError> {
