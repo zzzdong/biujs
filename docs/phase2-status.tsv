@@ -51,7 +51,7 @@ language/literals/string	53	20	0
 language/function-code	94	123	0
 built-ins/Boolean	48	3	0
 built-ins/Map	153	51	0
-built-ins/TypedArray	646	772	28
+built-ins/TypedArray	650	772	24
 built-ins/Object	3231	152	28
 built-ins/String	1009	190	24
 language/expressions/generators	244	40	6

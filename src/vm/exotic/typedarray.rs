@@ -1025,10 +1025,12 @@ fn relative_index(
     // ToIntegerOrInfinity：Symbol 抛 TypeError（用户 alueOf 已在 VM 侧
     // 的 coerce_index_method_args 里跑过，见 copyWithin/return-abrupt-from-*）。
     let value = match argument {
-        None => default as f64,
+        None | Some(Value::Undefined) => default as f64,
         Some(v) => crate::vm::convert::to_number_throwing(v)?,
     };
-    let index = if value.is_nan() { default as f64 } else { value };
+    // ToIntegerOrInfinity(NaN) = +0：只有**参数省略**才用 default，NaN
+    // 是显式传入的值，不能当缺省（fill(1,0,NaN) 的 end 必须是 0）。
+    let index = if value.is_nan() { 0.0 } else { value };
     let index = index.trunc();
     let index = if index < 0.0 {
         (length as f64 + index).max(0.0)

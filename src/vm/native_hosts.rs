@@ -1980,8 +1980,12 @@ impl VM {
                     (v as usize).min(len)
                 }
             };
-            let begin = self.to_integer_or_infinity_arg(args.first(), 0, module)?;
-            let end = self.to_integer_or_infinity_arg(args.get(1), len as i64, module)?;
+            // subarray/slice 的 begin/end：显式 undefined 等价于省略；
+            // lastIndexOf 的 fromIndex 不能这样（那里 undefined 要转 0）。
+            let begin = self.to_integer_or_infinity_arg(
+                args.first().filter(|v| !v.is_undefined()), 0, module)?;
+            let end = self.to_integer_or_infinity_arg(
+                args.get(1).filter(|v| !v.is_undefined()), len as i64, module)?;
             let begin = relative(begin);
             let end = relative(end).max(begin);
             let count = end - begin;

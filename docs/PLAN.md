@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 7 + TypedArray 29 + Proxy 3 条改善；TA 剩余 28 / yield* / Promise / Symbol / class 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 7 + TypedArray 33 + Proxy 3 条改善；TA 剩余 24 / yield* / Promise / Symbol / class 待续 |
 
 ## 下一步
 
@@ -673,6 +673,14 @@ B9-TypedArray-2（2026-12-13）：又修两处根因：① SpeciesConstructor �
 的规范顺序相反（先筛选再按保留个数创建），恢复后消除。
 全量 18341-11137-383（97.95%，护栏 0/0/3，墙钟 82.9s / 82.4s），
 无回退、5 条改善，TypedArray 641→646，基线已刷新。B9 累计 39 条改善。
+
+B9-TypedArray-3（2026-12-13）：`relative_index` 的 NaN 不再当参数缺省
+（ToIntegerOrInfinity(NaN)=0），`undefined` 才视为省略；宿主层
+`to_integer_or_infinity_arg` 保持通用语义（`lastIndexOf(x, undefined)`
+的 fromIndex 必须是 0），只在 subarray/slice 的调用点过滤 undefined。
+中途全局改宿主层造成 1 条 lastIndexOf 回退，按逐 test ID 定位后局部化。
+全量 18345-11137-379（97.98%，护栏 0/0/3，墙钟 82.3s / 82.0s），
+无回退、4 条改善，TypedArray 646→650，基线已刷新。B9 累计 43 条改善。
 
 ## 每批验收
 
