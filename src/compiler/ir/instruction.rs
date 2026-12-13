@@ -386,6 +386,15 @@ pub enum Instruction {
         has_next: Value,
         iter: Value,
     },
+    /// `yield*` only: call the delegate's `next(sent)` and keep the raw
+    /// iterator result object. `IterateNext` splits it into `(item, done)`
+    /// for `for-of`, which would erase `done: undefined` and eagerly read
+    /// `value`.
+    DelegateNext {
+        result: Value,
+        iter: Value,
+        sent: Value,
+    },
     /// Signal early exit (break) to a protocol iterator: calls
     /// `iterator.return()` if present. No-op for native iterators.
     IteratorClose {
@@ -406,6 +415,14 @@ pub enum Instruction {
     Yield {
         dst: Value,
         src: Option<Value>,
+    },
+    /// The `yield` inside `yield*`: `src` is an iterator result object and is
+    /// reported unchanged by `next()` (ES 14.4.14 `? Yield(innerResult)`).
+    /// Sharing `dst`/resume semantics with `Yield` keeps sent values on the
+    /// single existing path.
+    YieldDelegate {
+        dst: Value,
+        src: Value,
     },
     /// `await expr`: run `expr`, wait for it to settle, and yield its
     /// fulfilment value (or rethrow its reason). Only valid inside an `async`
@@ -697,9 +714,13 @@ impl Instruction {
                 item,
                 has_next,
             } => (vec![*item, *has_next], vec![*iter]),
+            Instruction::DelegateNext { result, iter, sent } => {
+                (vec![*result], vec![*iter, *sent])
+            }
             Instruction::IteratorClose { iter, .. } => (vec![], vec![*iter]),
             Instruction::RequireObjectCoercible { src } => (vec![], vec![*src]),
             Instruction::Yield { dst, src } => (vec![*dst], src.iter().copied().collect()),
+            Instruction::YieldDelegate { dst, src } => (vec![*dst], vec![*src]),
             Instruction::Await { dst, src } => (vec![*dst], src.iter().copied().collect()),
             Instruction::ToString { dst, src } => (vec![*dst], vec![*src]),
             Instruction::MakeRest { dst, .. } => (vec![*dst], vec![]),
@@ -910,6 +931,7 @@ impl std::fmt::Display for Instruction {
                 Some(src) => write!(f, "{dst} = yield {src}"),
                 None => write!(f, "{dst} = yield"),
             },
+            Instruction::YieldDelegate { dst, src } => write!(f, "{dst} = yield* {src}"),
             Instruction::Await { dst, src } => match src {
                 Some(src) => write!(f, "{dst} = await {src}"),
                 None => write!(f, "{dst} = await"),
@@ -949,6 +971,9 @@ impl std::fmt::Display for Instruction {
                 has_next,
             } => {
                 write!(f, "{item}, {has_next} = iterate_next {iter}")
+            }
+            Instruction::DelegateNext { result, iter, sent } => {
+                write!(f, "{result} = delegate_next {iter}, {sent}")
             }
             Instruction::MakeArray { dst: array } => {
                 write!(f, "{array} = make_array")

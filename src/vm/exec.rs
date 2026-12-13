@@ -1988,7 +1988,7 @@ impl VM {
         // 与搬移前落到 `match` 之后的行为一致。
         let handled = match *inst {
             Instr::PrologueEnd { .. } | Instr::Yield { .. } |
-              Instr::Await { .. } => self.run_suspend(inst, module)?,
+              Instr::YieldDelegate { .. } | Instr::Await { .. } => self.run_suspend(inst, module)?,
             Instr::Call { .. } | Instr::CallEx { .. } => self.run_call(inst, module)?,
             Instr::Jump { .. } | Instr::DelayedJump { .. } | Instr::BrIf { .. } => self.run_jump(inst, module)?,
             Instr::Mov { .. } | Instr::Push { .. } | Instr::Pop { .. } | Instr::AddC { .. } | Instr::SubC { .. } => self.run_stack(inst, module)?,
@@ -2006,7 +2006,7 @@ impl VM {
               Instr::StrictNotEqual { .. } => self.run_compare(inst, module)?,
             Instr::TypeOf { .. } | Instr::TypeOfEnv { .. } | Instr::InstanceOf { .. } | Instr::In { .. } => self.run_type(inst, module)?,
             Instr::DelegateOpen { .. } | Instr::DelegateClose { .. } | Instr::MakeIter { .. } |
-              Instr::IterNext { .. } | Instr::IterClose { .. } |
+              Instr::IterNext { .. } | Instr::DelegateNext { .. } | Instr::IterClose { .. } |
               Instr::RequireObjectCoercible { .. } | Instr::MakeRest { .. } => self.run_iteration(inst, module)?,
             Instr::CallSpread { .. } | Instr::CallSuperSpread { .. } | Instr::NewSpread { .. } => self.run_call_spread(inst, module)?,
             Instr::ToString { .. } | Instr::ToNumber { .. } => self.run_convert(inst, module)?,
@@ -2063,6 +2063,16 @@ impl VM {
                 };
                 // `yield expr` evaluates to the value the resumer supplied.
                 self.generator_yielded = Some(value);
+                self.generator_yield_pc = self.state.pc();
+                let len = module.functions[self.current_func_id() as usize].instructions.len();
+                self.state.jump(len);
+            }
+            Instr::YieldDelegate { value, .. } => {
+                // The delegate next() result is already the object `next(v)`
+                // must report; the outer `{value,done}` wrapper would invent a
+                // `done:false` the inner result may not have.
+                self.generator_yielded = Some(self.get_value(value)?);
+                self.generator_yielded_raw = true;
                 self.generator_yield_pc = self.state.pc();
                 let len = module.functions[self.current_func_id() as usize].instructions.len();
                 self.state.jump(len);
@@ -2849,6 +2859,12 @@ impl VM {
                 let (item, done) = self.iterator_next(iter_val, None, module)?;
                 self.set_value(dst, item)?;
                 self.set_value(has_next, Value::Bool(!done))?;
+            }
+            Instr::DelegateNext { dst, iter, sent } => {
+                let iter_val = self.get_value(iter)?;
+                let sent = self.get_value(sent)?;
+                let result = self.delegate_next(iter_val, sent, module)?;
+                self.set_value(dst, result)?;
             }
             Instr::IterClose { iter, mode } => {
                 let iter_val = self.get_value(iter)?;

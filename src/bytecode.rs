@@ -961,6 +961,7 @@ define_instrs! {
         New { callee: r, argc: n } @Call,
         MakeFuncObj { dst: w, func: n },
         Yield { dst: w, value: r } @Suspend,
+        YieldDelegate { dst: w, value: r } @Suspend,
         Await { dst: w, src: r } @Suspend,
         ToString { dst: w, src: r },
         ToNumber { dst: w, src: r },
@@ -998,6 +999,7 @@ define_instrs! {
         InstanceOf { dst: w, lhs: r, rhs: r },
         In { dst: w, lhs: r, rhs: r },
         IterNext { dst: w, has_next: w, src: r },
+        DelegateNext { dst: w, iter: r, sent: r },
         IndexGet { dst: w, object: r, index: r },
         IndexSet { object: r, index: r, value: r },
         DefineOwn { object: r, key: r, value: r },
@@ -1140,6 +1142,11 @@ pub enum Opcode {
     MakeIter,
     /// iter_next dst, has_next, src
     IterNext,
+    /// delegate_next dst, iter, sent — call the delegate's `next(sent)` and
+    /// return its raw iterator result object (ES 14.4.14). Unlike `IterNext`
+    /// this does not split `{value,done}` apart: `yield*` must report the
+    /// object itself and must observe `value` only on the `done` branch.
+    DelegateNext,
     /// make_array dst
     MakeArray,
     /// array_push dst, src
@@ -1227,6 +1234,11 @@ pub enum Opcode {
     /// nested execution loop (the VM jumps past the last instruction, which is
     /// what terminates a nested `step` loop).
     Yield,
+    /// yield_delegate dst, value — the `yield` inside `yield*`: `value` is an
+    /// iterator result object and must be reported **as-is** (ES 14.4.14 step
+    /// 5.a.iv: `? Yield(innerResult)`), not re-wrapped as `{value,done:false}`.
+    /// `dst` still receives the resumer's `next(v)` argument.
+    YieldDelegate,
     /// prologue_end — end of a generator's parameter prologue. A generator
     /// function binds its parameters when it is *called*; the VM parks the
     /// frame here until the first `next()` continues past it. Emitted only for
@@ -1307,6 +1319,7 @@ impl fmt::Display for Opcode {
             Opcode::DelegateClose => write!(f, "delegate_close"),
             Opcode::MakeIter => write!(f, "make_iter"),
             Opcode::IterNext => write!(f, "iter_next"),
+            Opcode::DelegateNext => write!(f, "delegate_next"),
             Opcode::MakeArray => write!(f, "make_array"),
             Opcode::MarkHole => write!(f, "mark_hole"),
             Opcode::ArrayPush => write!(f, "array_push"),
@@ -1343,6 +1356,7 @@ impl fmt::Display for Opcode {
             Opcode::IterClose => write!(f, "iter_close"),
             Opcode::RequireObjectCoercible => write!(f, "require_object_coercible"),
             Opcode::Yield => write!(f, "yield"),
+            Opcode::YieldDelegate => write!(f, "yield_delegate"),
             Opcode::PrologueEnd => write!(f, "prologue_end"),
             Opcode::Await => write!(f, "await"),
             Opcode::ToString => write!(f, "to_string"),
@@ -1976,13 +1990,18 @@ mod tests {
         // `DefineOwn`（对象字面量的 `CreateDataPropertyOrThrow`）再 +1；
         // `SetFunctionNamePrefixed`（计算键访问器的 `get `/`set ` 前缀）再 +1；
         // `PopEnvCell`（块退出时回收共享 cell）再 +1；
-        // `DeclareGlobalVar`（var 声明与赋值分离）再 +1。
-        assert_eq!(Instr::ALL.len(), 96, "表里的指令条数");
+        // `DeclareGlobalVar`（var 声明与赋值分离）再 +1；
+        // `YieldDelegate` / `DelegateNext`（yield* 原样透传 inner result）再 +2。
+        assert_eq!(Instr::ALL.len(), 98, "表里的指令条数");
         assert_eq!(count_of(Kind::Call), 8, "Call* / New*");
         assert_eq!(count_of(Kind::Jump), 4, "Jump / BrIf / DelayedJump / ResumeExc");
         assert_eq!(count_of(Kind::Return), 2, "Ret / Halt");
         assert_eq!(count_of(Kind::Throw), 1, "ThrowExc");
-        assert_eq!(count_of(Kind::Suspend), 3, "Yield / Await / PrologueEnd");
+        assert_eq!(
+            count_of(Kind::Suspend),
+            4,
+            "Yield / YieldDelegate / Await / PrologueEnd"
+        );
         assert_eq!(count_of(Kind::Bookkeeping), 2, "AddC / SubC");
         // 其余全是 Normal；没有兜底分支的 kind() 保证"没标"就是 Normal。
         let marked = count_of(Kind::Call)

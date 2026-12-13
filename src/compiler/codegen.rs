@@ -347,6 +347,11 @@ impl Codegen {
                         };
                         self.codes.push(Instr::Yield { dst: dst, value: src });
                     }
+                    Instruction::YieldDelegate { dst, src } => {
+                        let dst = self.gen_operand(dst);
+                        let src = self.gen_operand(src);
+                        self.codes.push(Instr::YieldDelegate { dst, value: src });
+                    }
                     Instruction::PrologueEnd => {
                         self.codes.push(Instr::PrologueEnd {});
                     }
@@ -420,6 +425,13 @@ impl Codegen {
                         let has_next = self.gen_operand(has_next);
                         self.codes
                             .push(Instr::IterNext { dst: dst, has_next: has_next, src: src });
+                    }
+                    Instruction::DelegateNext { result, iter, sent } => {
+                        let dst = self.gen_operand(result);
+                        let iter = self.gen_operand(iter);
+                        let sent = self.gen_operand(sent);
+                        self.codes
+                            .push(Instr::DelegateNext { dst, iter, sent });
                     }
 
                     // JS-specific Instructions

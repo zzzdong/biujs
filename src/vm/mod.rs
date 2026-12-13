@@ -243,6 +243,9 @@ pub struct VM {
     /// Set while a nested generator loop runs: `None` until the body suspends,
     /// then `Some(yielded value)`.
     generator_yielded: Option<Value>,
+    /// Whether `generator_yielded` came from `YieldDelegate` and must be
+    /// reported as an iterator result object instead of being re-wrapped.
+    generator_yielded_raw: bool,
     /// Index of the `Yield` instruction that suspended the frame. Captured
     /// before the handler jumps past the last instruction, so the resume path
     /// can continue at `pc + 1`.
@@ -564,6 +567,7 @@ impl VM {
             next_generator_id: 0,
             generator_send: Value::Undefined,
             generator_yielded: None,
+            generator_yielded_raw: false,
             generator_yield_pc: 0,
             delegate_stack: Vec::new(),
             current_code: None,
@@ -639,6 +643,7 @@ impl VM {
         self.next_generator_id = 0;
         self.generator_send = Value::Undefined;
         self.generator_yielded = None;
+        self.generator_yielded_raw = false;
         self.generator_yield_pc = 0;
         self.delegate_stack.clear();
         // A prologue that was interrupted left this set; the next program's
@@ -4993,8 +4998,11 @@ pub(crate) fn promise_static_any(
             if let Some(inst) = inst {
                 // 命名字段解构：目的寄存器是 `Yield` 声明的第一个操作数，
                 // 不再依赖"槽位 0"这个位置约定。
-                if let Instr::Yield { dst, .. } = inst {
-                    self.set_value(*dst, send)?;
+                match inst {
+                    Instr::Yield { dst, .. } | Instr::YieldDelegate { dst, .. } => {
+                        self.set_value(*dst, send)?;
+                    }
+                    _ => {}
                 }
             }
             self.state.jump(resume_pc + 1);
@@ -5296,6 +5304,7 @@ pub(crate) fn promise_static_any(
         // unwind control-stack entries the nested loop still has to pop.
         let outcome = self.with_invoke_boundary(saved.frame_depth, |vm| {
             vm.generator_yielded = None;
+            vm.generator_yielded_raw = false;
             // 出口改成"回到 resumer 那一帧"：生成器**返回**时 `Ret` 把它收掉；
             // 而 `yield` / `PrologueEnd` 泊车时帧**还在**，靠 `step` 返回 `false`
             // （它们把**自己那帧**的 pc 停在哨兵上）退出循环 —— 帧留着是刻意的，
@@ -5320,6 +5329,7 @@ pub(crate) fn promise_static_any(
         // A `yield` left the frame on the value stack: lift it out before the
         // resumer's context is restored (which would rewind `rsp` below it).
         let yielded = self.generator_yielded.take();
+        let yielded_raw = std::mem::take(&mut self.generator_yielded_raw);
         let frame = if yielded.is_some() {
             Some(self.extract_generator_frame(closure_depth, delegate_depth, saved.seh))
         } else {
@@ -5331,7 +5341,7 @@ pub(crate) fn promise_static_any(
         }
         self.restore_execution_state(saved);
         outcome?;
-        Ok(GeneratorRunOutcome { yielded, frame, rv })
+        Ok(GeneratorRunOutcome { yielded, yielded_raw, frame, rv })
     }
 
     /// Unwind the bookkeeping of a frame that suspended: `Ret` never ran, so its
@@ -5391,7 +5401,11 @@ pub(crate) fn promise_static_any(
                     frame,
                     crate::vm::object::GeneratorState::SuspendedYield,
                 );
-                Self::iterator_result(&mut self.heap, value, false)
+                if run.yielded_raw {
+                    value
+                } else {
+                    Self::iterator_result(&mut self.heap, value, false)
+                }
             }
             _ => {
                 self.mark_generator_completed(gen_value);
@@ -6084,6 +6098,65 @@ pub(crate) fn promise_static_any(
                 Some(item) => Ok((item, false)),
                 None => Ok((Value::Undefined, true)),
             }
+        }
+    }
+
+    /// `IteratorNext` for `yield*` (ES 14.4.14): keep the raw result object.
+    ///
+    /// `iterator_next` normalizes a JS iterator's result into `(value, done)`;
+    /// that is right for `for-of` but wrong here — `yield*` must report the
+    /// object itself and must not read `value` until the `done` branch.
+    fn delegate_next(
+        &mut self,
+        iter_val: Value,
+        sent: Value,
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        use crate::vm::iterator::NativeIteratorState;
+        let Value::Object(iter_obj) = iter_val else {
+            return Err(RuntimeError::TypeError(
+                "IteratorNext on non-iterator".to_string(),
+            ));
+        };
+        let is_js_iterator = {
+            let borrowed = iter_obj.borrow();
+            let Some(it) = borrowed.as_native_iterator() else {
+                return Err(RuntimeError::TypeError(
+                    "IteratorNext on non-iterator".to_string(),
+                ));
+            };
+            matches!(&*it.state().borrow(), NativeIteratorState::Js { .. })
+        };
+
+        if is_js_iterator {
+            let iterator = {
+                let borrowed = iter_obj.borrow();
+                let it = borrowed.as_native_iterator().unwrap();
+                match &*it.state().borrow() {
+                    NativeIteratorState::Js { iterator } => iterator.clone(),
+                    _ => unreachable!(),
+                }
+            };
+            let next = self.get_member(
+                &iterator,
+                &PropertyKey::well_known("next").expect("well-known name"),
+                module,
+            )?;
+            if !next.is_callable() {
+                return Err(RuntimeError::TypeError(
+                    "iterator.next is not callable".to_string(),
+                ));
+            }
+            let result = self.invoke(&next, iterator, &[sent], module)?;
+            if !result.is_object() {
+                return Err(RuntimeError::TypeError(
+                    "iterator.next() returned a non-object value".to_string(),
+                ));
+            }
+            Ok(result)
+        } else {
+            let (value, done) = self.iterator_next(iter_val, Some(sent), module)?;
+            Ok(Self::iterator_result(&mut self.heap, value, done))
         }
     }
 
@@ -7486,6 +7559,9 @@ const THIS_DERIVED_BOUND: u8 = 2;
 /// inside a `finally` that a return completion is running).
 struct GeneratorRunOutcome {
     yielded: Option<Value>,
+    /// True when the yielded value is already a complete iterator result
+    /// object (the `yield` inside `yield*`); `finish_generator` must not wrap it.
+    yielded_raw: bool,
     frame: Option<crate::vm::object::SuspendedFrame>,
     rv: Value,
 }

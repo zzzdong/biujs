@@ -709,6 +709,10 @@ impl<'a> SSABuilder<'a> {
                     SSABuilder::rename_use(src, stacks);
                 }
             }
+            Instruction::YieldDelegate { dst, src } => {
+                SSABuilder::rename_definition(dst, new_versions);
+                SSABuilder::rename_use(src, stacks);
+            }
             Instruction::Await { dst, src } => {
                 SSABuilder::rename_definition(dst, new_versions);
                 if let Some(src) = src {
@@ -811,6 +815,11 @@ impl<'a> SSABuilder<'a> {
                 SSABuilder::rename_definition(item, new_versions);
                 SSABuilder::rename_definition(has_next, new_versions);
                 SSABuilder::rename_use(iter, stacks);
+            }
+            Instruction::DelegateNext { result, iter, sent } => {
+                SSABuilder::rename_definition(result, new_versions);
+                SSABuilder::rename_use(iter, stacks);
+                SSABuilder::rename_use(sent, stacks);
             }
             Instruction::MakeArray { dst } => {
                 SSABuilder::rename_definition(dst, new_versions);

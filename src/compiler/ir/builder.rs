@@ -373,6 +373,13 @@ pub trait InstBuilder {
         dst
     }
 
+    /// The inner `yield` of `yield*`: report an iterator result object as-is.
+    fn yield_delegate(&mut self, src: Value) -> Value {
+        let dst = self.alloc();
+        self.emit(Instruction::YieldDelegate { dst, src });
+        dst
+    }
+
     /// `await expr` inside an `async` function: waits for `src` to settle.
     fn await_(&mut self, src: Option<Value>) -> Value {
         let dst = self.alloc();
@@ -389,6 +396,17 @@ pub trait InstBuilder {
             has_next,
         });
         (next, has_next)
+    }
+
+    /// `yield*` step: keep the iterator result object intact.
+    fn delegate_next(&mut self, iter: Value, sent: Value) -> Value {
+        let result = self.alloc();
+        self.emit(Instruction::DelegateNext {
+            result,
+            iter,
+            sent,
+        });
+        result
     }
 
     fn make_array(&mut self) -> Value {

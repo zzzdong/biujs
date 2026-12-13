@@ -2253,13 +2253,15 @@ impl<'a> JSASTLower<'a> {
     /// iter = GetIterator(expr); sent = undefined
     /// cond: r = iter.next(sent)
     ///       if (r.done) → done
-    /// body: sent = yield r.value → cond
-    /// done: result = r.value; IteratorClose(iter) → after
+    /// body: sent = yield r (the whole result object) → cond
+    /// done: result = r.value → after
     /// ```
     ///
     /// The desugaring is what makes the sent value reach the delegate: it is
     /// the value of the `yield` inside the loop, so `next(v)` supplies exactly
-    /// the argument the inner iterator's `next` should see.
+    /// the argument the inner iterator's `next` should see. The result object
+    /// itself is reported unchanged (`? Yield(innerResult)`), so a delegate
+    /// may omit `done` and a `value` getter must not run while still delegating.
     fn lower_yield_delegate(&mut self, expr: &Expression<'_>) -> Value {
         let src = self.lower_expression(expr);
         let iter = self.builder.make_iterator(src);
@@ -2281,21 +2283,24 @@ impl<'a> JSASTLower<'a> {
 
         self.builder.jump(cond_blk);
         self.builder.switch_to_block(cond_blk);
-        let step = self.builder.call_property(iter, "next", vec![sent]);
+        // The `MakeIter` wrapper's `next()` reports a normalized `{value,done}`;
+        // `yield*` needs the raw result object, so it goes through the
+        // delegation-specific primitive instead (ES 14.4.14 `IteratorNext`).
+        let step = self.builder.delegate_next(iter, sent);
         let is_done = self.builder.get_property(step, "done");
         self.builder.br_if(is_done, done_blk, body_blk);
 
         self.builder.switch_to_block(body_blk);
-        let value = self.builder.get_property(step, "value");
-        let next_sent = self.builder.yield_(Some(value));
+        let next_sent = self.builder.yield_delegate(step);
         self.builder.assign(sent, next_sent);
         self.builder.jump(cond_blk);
 
         self.builder.switch_to_block(done_blk);
+        // ES 14.4.14 step 5.a.iii.1: normal exhaustion returns
+        // `IteratorValue(innerResult)` without calling IteratorClose.
         let returned = self.builder.get_property(step, "value");
         self.builder.assign(result, returned);
         self.builder.delegate_close(iter);
-        self.builder.iterator_close(iter);
         self.builder.jump(after_blk);
 
         self.builder.switch_to_block(after_blk);
