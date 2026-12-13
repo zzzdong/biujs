@@ -3215,6 +3215,7 @@ pub(crate) fn promise_static_any(
                 // 1 = the loop's own share (27.2.4.1.1 step 4: `[[Value]]: 1`).
                 remaining: 1,
                 values: Vec::new(),
+                called: Vec::new(),
                 done: false,
             },
         );
@@ -3480,6 +3481,20 @@ pub(crate) fn promise_static_any(
             // （`all/call-resolve-element-after-return` 就是这条）。
             return Some(Ok(Value::Undefined));
         };
+        if kind != AggregateKind::Race {
+            let agg = self
+                .state
+                .aggregations
+                .get_mut(&id)
+                .expect("checked above");
+            if agg.called.len() <= index {
+                agg.called.resize(index + 1, false);
+            }
+            if agg.called[index] {
+                return Some(Ok(Value::Undefined));
+            }
+            agg.called[index] = true;
+        }
         // 结算路径统一走这里，省掉四份重复的 "取 result → remove → settle"。
         let settle = |vm: &mut Self, ok: bool, value: Value| -> Option<Result<Value, RuntimeError>> {
             Some(vm.settle_aggregate(id, ok, value, module).map(|()| Value::Undefined))
@@ -7895,6 +7910,10 @@ pub struct PromiseAggregation {
     /// Grows as the iterator produces elements — never pre-sized, because the
     /// element count is not known until the iterator is exhausted.
     values: Vec<Value>,
+    /// `[[AlreadyCalled]]` per element resolve function for `all` /
+    /// `allSettled` / `any`. `race` deliberately has no such guard: its
+    /// capability resolve may be invoked repeatedly (ES 27.2.4.2 vs 27.2.4.1).
+    called: Vec<bool>,
     /// `race` / `any` settle on the first match; once true later ones are noise.
     done: bool,
 }
