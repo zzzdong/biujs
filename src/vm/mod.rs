@@ -6929,6 +6929,21 @@ pub(crate) fn promise_static_any(
         // (ES 21.4.2.1 vs 21.4.3.1).
         if matches!(construct, NativeConstruct::Date) {
             let proto = self.prototype_from_constructor(constructor_val, new_target);
+            // ES 21.4.2.1：单个参数先 ToPrimitive(default)（可重入），但单个
+            // Date 对象例外——直接复制其 [[DateValue]]，不能退化成日期字符串。
+            let converted_args;
+            let args = if args.len() == 1
+                && !matches!(&args[0], Value::Object(obj) if obj.borrow().kind() == ObjectKind::Date)
+            {
+                let primitive = match &args[0] {
+                    Value::Object(_) => self.to_primitive(&args[0], "default", module)?,
+                    other => other.clone(),
+                };
+                converted_args = vec![primitive];
+                &converted_args[..]
+            } else {
+                args
+            };
             return crate::vm::exotic::date::date_construct_value(&mut self.heap, args, proto);
         }
         // `new Promise(executor)`: the executor has to be *called* with the two
