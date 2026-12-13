@@ -23,7 +23,7 @@ language/statements/return	15	1	0
 language/statements/variable	134	44	0
 language/literals/numeric	91	66	0
 language/computed-property-names	45	0	3
-built-ins/Array	2586	459	36
+built-ins/Array	2588	459	34
 built-ins/JSON	132	29	4
 built-ins/WeakSet	77	8	0
 built-ins/Number	299	38	3
@@ -52,7 +52,7 @@ language/function-code	94	123	0
 built-ins/Boolean	48	3	0
 built-ins/Map	153	51	0
 built-ins/TypedArray	617	772	57
-built-ins/Object	3226	152	33
+built-ins/Object	3231	152	28
 built-ins/String	1009	190	24
 language/expressions/generators	244	40	6
 language/rest-parameters	11	0	0

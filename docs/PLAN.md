@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 待开始 | Symbol/ToObject/unscopables/Proxy 不变量等 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 已做 unscopables/ToObject/gOPD（7 条改善）；Symbol/Proxy/Promise/yield*/TypedArray/class 待续 |
 
 ## 下一步
 
@@ -633,6 +633,18 @@ B8（2026-12-13）：删掉 f64 上的 `half_up`（`(x*f+0.5).floor()/f`），�
 三级 lib 301 / features 718（1 ignored）/ guards 10 / golden 1，全绿；
 全量两轮 18302-11137-422（97.75%，护栏 0/0/3，墙钟 83.6s / 83.0s），
 逐 test ID 无回退、1 条改善（`toPrecision/range`），基线已刷新。
+
+B9（2026-12-13，进行中）：按根因拆成独立提交，已落三项：
+① `Array.prototype[Symbol.unscopables]` 补对象与描述符（新增
+`UNSCOPABLES_SYMBOL_ID`，2 条改善）；② `to_property_descriptors` 的
+Properties 参数先 ToObject（4 条改善）；③ `Object.getOwnPropertyDescriptors`
+返回对象改为继承 `Object.prototype`（1 条改善）。中途 `well_known()` 拿不到
+symbol key 导致 Array 套件全崩，按逐 test ID 定位后改用 `PropertyKey::Symbol`
+显式 id。三级 lib 301 / features 718 / guards 10 / golden 1，全绿；
+全量 18309-11137-415（97.78%，护栏 0/0/3，墙钟 81.3s / 80.5s），
+逐 test ID 无回退、7 条改善，基线已刷新。
+剩余子项按失败规模排序：TypedArray 57 / Proxy 32 / yield* 21 /
+class super 16 / Promise 16 / Symbol 3。
 
 ## 每批验收
 
