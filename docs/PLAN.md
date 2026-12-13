@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 1 条改善；TA 24 / class 16 / Symbol 2 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 条改善；TA 24 / class 16 待续 |
 
 ## 下一步
 
@@ -754,6 +754,19 @@ resolve/reject 改为携带一对独立的 `AlreadyResolved` 记录；`then` 抛
 自身的锁定吸收）。Promise 套件 373/0/304 全绿。全量
 18385-11137-339（98.19%，护栏 0/0/3，墙钟 83.2s / 82.1s），无回退、
 3 条改善，Promise 370→373，基线已刷新。B9 累计 83 条改善。
+
+B9-Symbol-final（2026-12-13）：把 Symbol 套件剩余 7 条按根因拆成五批提交：
+① `RegExp[Symbol.species]` 补回与 Array/Map/Set/Promise 同构的取值器（2 条）；
+② `Symbol(description)` / `Symbol.for` 的 ToString 改走 `RuntimeOps::to_string`，
+`format_number` 旧通道随之删除（2 条）；
+③ `new Date(obj)` 单参数先做 `ToPrimitive(default)`，Date 对象仍复制
+`[[DateValue]]`（1 条）；
+④ `Instr::ToNumber` 与关系比较收口到 ToNumeric 的 Symbol 拒绝，并补上
+`Value::abstract_eq` 漏掉的 `Symbol == Symbol` 分支（3 条，含 equals 2 条）；
+⑤ 用独立的 `NativeConstruct::Symbol` 表达“有 [[Construct]] 但构造时抛错”
+（1 条）。Symbol 套件 65/0/33 全绿。全量
+18394-11137-330（98.24%，护栏 0/0/3，墙钟 92.4s / 85.0s），无回退、9 条改善，
+Symbol 58→65、equals 33→35，基线已刷新。B9 累计 92 条改善。
 
 ## 每批验收
 

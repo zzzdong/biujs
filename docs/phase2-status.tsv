@@ -7,7 +7,7 @@ language/statements/for-in	73	34	8
 language/expressions/assignment	340	116	29
 language/expressions/bitwise-xor	22	8	0
 language/expressions/conditional	18	4	0
-language/expressions/equals	33	11	3
+language/expressions/equals	35	11	1
 language/expressions/grouping	6	3	0
 language/expressions/less-than	35	10	0
 language/expressions/logical-or	15	3	0
@@ -79,7 +79,7 @@ built-ins/Error	42	51	0
 built-ins/Set	193	190	0
 built-ins/Math	312	15	0
 built-ins/Promise	373	304	0
-built-ins/Symbol	58	33	7
+built-ins/Symbol	65	33	0
 language/expressions/yield	61	2	0
 language/expressions/addition	40	8	0
 language/expressions/bitwise-or	22	8	0
