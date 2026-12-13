@@ -3381,7 +3381,24 @@ pub(crate) fn promise_static_any(
                 return Ok(());
             }
         };
-        self.settle_aggregate(id, fulfilled, value, module)
+        // ES 25.4.1.1.1 `IfAbruptRejectPromise`: an abrupt completion from the
+        // capability's `resolve` rejects that same capability instead of
+        // escaping to the caller.
+        let capability = self
+            .state
+            .aggregations
+            .get(&id)
+            .map(|agg| agg.capability.clone());
+        match self.settle_aggregate(id, fulfilled, value, module) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                if let Some(capability) = capability {
+                    let reason = self.error_value(err);
+                    self.invoke(&capability.reject, Value::Undefined, &[reason], module)?;
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Settle an aggregation through its capability's `resolve` / `reject`.
@@ -6871,7 +6888,16 @@ pub(crate) fn promise_static_any(
                     "Promise resolver undefined is not a function".to_string(),
                 ));
             }
-            let proto = self.prototype_from_constructor(constructor_val, new_target);
+            // Spec 9.1.14 reads `newTarget.prototype` through [[Get]], so a
+            // throwing getter must abort construction.
+            let proto = match new_target {
+                Some(target) => Some(self.get_member(
+                    target,
+                    &PropertyKey::well_known("prototype").expect("well-known name"),
+                    module,
+                )?),
+                None => self.prototype_from_constructor(constructor_val, None),
+            };
             return self.promise_construct(&executor, proto, module);
         }
         // `new Proxy(target, handler)`: the object is exotic (its operations are
