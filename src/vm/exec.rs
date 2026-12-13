@@ -1244,7 +1244,11 @@ impl VM {
         props: &Value,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        let Value::Object(props_ref) = props else {
+        // ES 19.1.2.3 step 2：Properties 先 ToObject —— 字符串等原语带索引属性，
+        // 只有 null/undefined 抛 TypeError。内建层虽有同样一步，但 VM 的这条
+        // 宿主路径（带可观察的 [[Get]]）会绕过它。
+        let boxed = crate::vm::convert::to_object(&mut self.heap, props)?;
+        let Value::Object(props_ref) = &boxed else {
             return Err(RuntimeError::TypeError(
                 "Properties must be an object".to_string(),
             ));

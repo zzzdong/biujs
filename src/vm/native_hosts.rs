@@ -1308,6 +1308,11 @@ impl VM {
             }
             _ => {
                 let mut result = crate::vm::object::OrdinaryObject::new();
+                // ES 19.1.2.6：返回的是普通对象，继承 Object.prototype
+                // （不是 ObjectCreate(null)）—— normal-object.js 钉住这一点。
+                if let Some(object_proto) = self.heap.realm().prototype("Object") {
+                    result.set_prototype(Some(object_proto));
+                }
                 for (key, desc) in descriptors {
                     let _ = result.define_property(
                         &mut self.heap,

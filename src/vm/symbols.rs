@@ -34,6 +34,8 @@ pub const IS_CONCAT_SPREADABLE_SYMBOL_ID: u64 = 0xFFFF_FFFF_FFFF_0003;
 pub const TO_PRIMITIVE_SYMBOL_ID: u64 = 0xFFFF_FFFF_FFFF_0004;
 pub const TO_STRING_TAG_SYMBOL_ID: u64 = 0xFFFF_FFFF_FFFF_0005;
 pub const SPECIES_SYMBOL_ID: u64 = 0xFFFF_FFFF_FFFF_0006;
+/// `Symbol.unscopables`（Array.prototype 上的 @@unscopables）。
+pub const UNSCOPABLES_SYMBOL_ID: u64 = 0xFFFF_FFFF_FFFF_0007;
 /// `Symbol.match` / `Symbol.replace` / `Symbol.search` / `Symbol.split`
 /// (`0x…0009` 是 `Symbol.matchAll`，定义在 `regexp.rs`)。
 ///
@@ -83,6 +85,10 @@ pub fn has_instance_symbol_key() -> PropertyKey {
 }
 
 /// `Symbol.species` as a property key (ES 19.4.2.13).
+pub fn unscopables_symbol_key() -> PropertyKey {
+    PropertyKey::Symbol(UNSCOPABLES_SYMBOL_ID)
+}
+
 pub fn species_symbol_key() -> PropertyKey {
     PropertyKey::Symbol(SPECIES_SYMBOL_ID)
 }

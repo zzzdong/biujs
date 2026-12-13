@@ -69,6 +69,36 @@ pub fn register_array_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     ] {
         super::set_prototype_method_impl(proto, heap, name, slot.entry(), length, name);
     }
+
+    // ES 22.1.3.30 `Array.prototype[@@unscopables]`：普通对象，属性全部为
+    // `true`；自身描述符 {W:false, E:false, C:true}。
+    let unscopables = heap.alloc(crate::vm::gc::Object::Ordinary(
+        crate::vm::object::OrdinaryObject::new(),
+    ));
+    for name in [
+        "copyWithin", "entries", "fill", "find", "findIndex",
+        "flat", "flatMap", "includes", "keys", "values",
+    ] {
+        let key = crate::vm::property::PropertyKey::intern(heap, name);
+        let _ = unscopables.borrow_mut().define_property(
+            heap,
+            key,
+            crate::vm::property::PropertyDescriptor::data_descriptor(Value::Bool(true)),
+        );
+    }
+    let key = crate::vm::symbols::unscopables_symbol_key();
+    let _ = proto.borrow_mut().define_property(
+        heap,
+        key,
+        crate::vm::property::PropertyDescriptor {
+            value: Value::Object(unscopables),
+            writable: false,
+            enumerable: false,
+            configurable: true,
+            getter: None,
+            setter: None,
+        },
+    );
 }
 
 /// Register `Array` constructor statics.
