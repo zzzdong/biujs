@@ -5433,8 +5433,10 @@ impl<'a> JSASTLower<'a> {
         if let Some(rest) = &target.rest {
             let rest_arr = self.builder.make_array();
             self.emit_rest_collect(rest_arr, it);
-            self.bind_assignment_target(&rest.target, rest_arr);
+            // PutValue for the rest target is not covered by IteratorClose;
+            // drop the abrupt-completion registration before writing.
             self.builder.dstr_iter_close(it);
+            self.bind_assignment_target(&rest.target, rest_arr);
         } else if let Some(has_next) = last_has_next {
             self.builder.dstr_iter_close(it);
             self.emit_iterator_close_if(has_next, it);

@@ -202,7 +202,7 @@ impl VM {
                     if self.state.frames.last().map(|f| f.this_state) == Some(THIS_DERIVED_UNBOUND) {
                         let err = self.this_not_initialized();
                         if let Some(exc) = self.as_js_exception(&err) {
-                            self.handle_throw(exc)?;
+                            self.handle_throw(exc, module)?;
                             return Ok(true);
                         }
                         return Err(err);
@@ -262,7 +262,7 @@ impl VM {
                                 .to_string(),
                         );
                         if let Some(exc) = self.as_js_exception(&err) {
-                            self.handle_throw(exc)?;
+                            self.handle_throw(exc, module)?;
                             return Ok(true);
                         }
                         return Err(err);
@@ -279,7 +279,7 @@ impl VM {
                     // through the structured-exception machinery instead of
                     // aborting the whole program.
                     if let Some(exc) = self.as_js_exception(&err) {
-                        self.handle_throw(exc)?;
+                        self.handle_throw(exc, module)?;
                         return Ok(true);
                     }
                     return Err(err);
@@ -3738,7 +3738,7 @@ impl VM {
                     }
                     _ => self.get_value(value)?,
                 };
-                return self.handle_throw(exc_val).map(|_| true);
+                return self.handle_throw(exc_val, module).map(|_| true);
             }
             Instr::LoadException { dst } => {
                 let exc_val = self.state.get_register(Register::Rv)?;
@@ -4169,7 +4169,7 @@ impl VM {
                                 _ => return Err(RuntimeError::InternalError("Rethrow 出口缺少异常".to_string())),
                             };
                             self.state.seh_stack.remove(idx);
-                            return self.handle_throw(exc).map(|_| true);
+                            return self.handle_throw(exc, module).map(|_| true);
                         }
                         FinallyOutcome::DelayedJump => {
                             // break/continue 的延迟跳转。`target_pc` 是绝对地址

@@ -4019,7 +4019,13 @@ pub(crate) fn promise_static_any(
         }
     }
 
-    fn handle_throw(&mut self, exc_val: Value) -> Result<(), RuntimeError> {
+    fn handle_throw(&mut self, exc_val: Value, module: &Module) -> Result<(), RuntimeError> {
+        // A throw leaves any array destructuring still in progress, whether
+        // or not a surrounding `try` will catch it. Close with `over_abrupt`
+        // so `return()` cannot replace the original error. An abrupt
+        // IteratorStep is exempt because `iterator_next` temporarily removes
+        // the iterator from this frame before calling `next()`.
+        self.close_current_dstr_iterators(true, module)?;
         // An exception raised inside a Rust-driven call frame must not be
         // dispatched to a handler *outside* that frame from here: the native
         // that asked for the call (a callback loop, `new` from a builtin, …)
@@ -4074,7 +4080,7 @@ pub(crate) fn promise_static_any(
                     self.state.jump(finally_pc);
                     Ok(())
                 } else {
-                    self.handle_throw(exc_val)
+                    self.handle_throw(exc_val, module)
                 }
             }
             None => Err(RuntimeError::Thrown(exc_val)),
@@ -5218,7 +5224,7 @@ pub(crate) fn promise_static_any(
         module: &Module,
     ) -> Result<Value, RuntimeError> {
         self.restore_generator_frame(&frame, module)?;
-        match self.deliver_into_frame(err, saved.frame_depth) {
+        match self.deliver_into_frame(err, saved.frame_depth, module) {
             Ok(()) => {
                 let closure_depth = self.state.closure_var_stack.len();
                 let run = self.run_generator_frame_or_complete(
@@ -5528,11 +5534,16 @@ pub(crate) fn promise_static_any(
     /// `boundary` is the resumer's control-stack depth: the frame's own handlers
     /// sit above it and win, anything below is left to the caller (returned as
     /// `Err`), which is what keeps the nested loop's bookkeeping sound.
-    fn deliver_into_frame(&mut self, err: RuntimeError, boundary: usize) -> Result<(), RuntimeError> {
+    fn deliver_into_frame(
+        &mut self,
+        err: RuntimeError,
+        boundary: usize,
+        module: &Module,
+    ) -> Result<(), RuntimeError> {
         let Some(exc) = self.as_js_exception(&err) else {
             return Err(err);
         };
-        self.with_invoke_boundary(boundary, |vm| vm.handle_throw(exc))
+        self.with_invoke_boundary(boundary, |vm| vm.handle_throw(exc, module))
     }
 
     /// Drive the generator frame that is currently installed until it yields or
@@ -6321,7 +6332,8 @@ pub(crate) fn promise_static_any(
         };
 
         if is_js_iterator {
-            // Slow path: `it.next()`, then read { value, done }.
+            // Slow path: `it.next()`, then read { value, done }. Mark the
+            // caller frame: an abrupt IteratorStep does not run IteratorClose.
             let iterator = {
                 let borrowed = iter_obj.borrow();
                 let it = borrowed.as_native_iterator()
@@ -6331,21 +6343,22 @@ pub(crate) fn promise_static_any(
                     _ => unreachable!(),
                 }
             };
-            let next = self.get_member(&iterator, &PropertyKey::well_known("next").expect("well-known name"), module)?;
-            let args = match &send {
-                Some(v) => vec![v.clone()],
-                None => Vec::new(),
-            };
-            let result = self.invoke(&next, iterator.clone(), &args, module)?;
-            let done = match self.get_member(&result, &PropertyKey::well_known("done").expect("well-known name"), module)? {
-                Value::Undefined => false,
-                v => v.to_boolean(),
-            };
-            // The completion value is part of the result even when `done` is
-            // true — `yield*` returns it (`function* i(){ return "R" }` gives
-            // `yield* i()` the value `"R"`), and `IteratorResult` exposes it.
-            let item = self.get_member(&result, &PropertyKey::well_known("value").expect("well-known name"), module)?;
-            Ok((item, done))
+            // 暂时摘下当前解构迭代器：IteratorStep 自身抛错不进入
+            // IteratorClose，只有成功返回才恢复登记，供后续骤然完成关闭。
+            let pending = self
+                .state
+                .frames
+                .last_mut()
+                .and_then(|frame| frame.dstr_iterators.pop());
+            let outcome = self.iterator_next_js(iterator, send, module);
+            if outcome.is_ok() {
+                if let Some(iter) = pending {
+                    if let Some(frame) = self.state.frames.last_mut() {
+                        frame.dstr_iterators.push(iter);
+                    }
+                }
+            }
+            outcome
         } else {
             let mut borrowed = iter_obj.borrow_mut();
             let it = borrowed.as_native_iterator_mut()
@@ -6355,6 +6368,42 @@ pub(crate) fn promise_static_any(
                 None => Ok((Value::Undefined, true)),
             }
         }
+    }
+
+    /// JS iterator slow path, factored out so `iterator_next` can mark the
+    /// caller frame for the duration of `next()` and always clear the mark.
+    fn iterator_next_js(
+        &mut self,
+        iterator: Value,
+        send: Option<Value>,
+        module: &Module,
+    ) -> Result<(Value, bool), RuntimeError> {
+        let next = self.get_member(
+            &iterator,
+            &PropertyKey::well_known("next").expect("well-known name"),
+            module,
+        )?;
+        let args = match &send {
+            Some(v) => vec![v.clone()],
+            None => Vec::new(),
+        };
+        let result = self.invoke(&next, iterator, &args, module)?;
+        let done = match self.get_member(
+            &result,
+            &PropertyKey::well_known("done").expect("well-known name"),
+            module,
+        )? {
+            Value::Undefined => false,
+            v => v.to_boolean(),
+        };
+        // The completion value is part of the result even when `done` is true:
+        // `yield*` returns it and `IteratorResult` exposes it.
+        let item = self.get_member(
+            &result,
+            &PropertyKey::well_known("value").expect("well-known name"),
+            module,
+        )?;
+        Ok((item, done))
     }
 
     /// `IteratorNext` for `yield*` (ES 14.4.14): keep the raw result object.
