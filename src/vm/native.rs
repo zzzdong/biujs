@@ -296,6 +296,9 @@ pub(crate) enum NativeConstruct {
     Number,
     String,
     Function,
+    /// `Symbol` 有 [[Construct]]（所以 IsConstructor(Symbol) 为真），但其内部
+    /// 方法无条件抛 TypeError；与 `None`（根本没有 [[Construct]]）不同。
+    Symbol,
     Error(crate::vm::convert::ErrorType),
     Map,
     Set,

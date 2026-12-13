@@ -395,8 +395,8 @@ impl Builtins {
                 PropertyKey::well_known("prototype").expect("well-known name"),
                 desc,
             );
-            // 走到这里的都是构造器，标记 [[Construct]]。`Symbol` 是唯一例外
-            // （它也有 `prototype` 属性却不是构造器），注册处会显式取消。
+            // 走到这里的都是构造器，标记 [[Construct]]。Symbol 也在这里登记：
+            // 它的 [[Construct]] 存在但直接抛 TypeError（见 NativeConstruct::Symbol）。
             if let Object::NativeFunction(nf) = &mut *borrowed {
                 nf.set_constructible(true);
                 nf.set_construct(construct);
@@ -637,14 +637,10 @@ impl Builtins {
         )));
         symbol::register_symbol_statics(&symbol_fn_val, &self.symbol_prototype, heap);
         symbol::register_symbol_prototype(&self.symbol_prototype, heap);
-        Self::link_constructor_prototype(heap, &symbol_fn_val, &self.symbol_prototype, NativeConstruct::None);
-        // ES 19.4.1：`Symbol` **不是构造器**（`new Symbol()` 是 TypeError），
-        // 但它有 `Symbol.prototype`。
-        if let Value::Object(obj_ref) = &symbol_fn_val {
-            if let Object::NativeFunction(nf) = &mut *obj_ref.borrow_mut() {
-                nf.set_constructible(false);
-            }
-        }
+        // ES 19.4.1：Symbol 有 [[Construct]]（IsConstructor 为真，也可作为
+        // `extends` 目标），但该内部方法无条件 TypeError。用独立的
+        // `NativeConstruct::Symbol` 把它与“根本没有 [[Construct]] 的 None”区分开。
+        Self::link_constructor_prototype(heap, &symbol_fn_val, &self.symbol_prototype, NativeConstruct::Symbol);
 
         // `ArrayBuffer` and the TypedArray views (ES 25.1 / 23.2). The
         // constructors are dispatched by the VM: `new Uint8Array(buf)` builds a

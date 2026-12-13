@@ -6813,9 +6813,10 @@ pub(crate) fn promise_static_any(
             return self.construct(&target, &all, module);
         }
         // ES 9.1.13：内建函数只有构造器才有 `[[Construct]]`。
-        // `new Math.max()` / `new (function(){}).call()` / `new Symbol()` 都是
-        // TypeError —— 以前这里对所有 native 一视同仁地放行，于是每个内建目录
-        // 里的 `not-a-constructor.js` 全失败。bound function 走上面的分支，
+        // `new Math.max()` / `new (function(){}).call()` 都是 TypeError ——
+        // 以前这里对所有 native 一视同仁地放行，于是每个内建目录里的
+        // `not-a-constructor.js` 全失败。Symbol 有 [[Construct]]，由下面的
+        // `NativeConstruct::Symbol` 分支直接抛错。bound function 走上面的分支，
         // 它的可构造性由 target 决定。
         if let Value::Object(obj_ref) = constructor_val {
             if let Object::NativeFunction(nf) = &*obj_ref.borrow() {
@@ -6825,6 +6826,14 @@ pub(crate) fn promise_static_any(
                     )));
                 }
             }
+        }
+        // ES 19.4.1.1：Symbol 的 [[Construct]] 不做任何分配，直接 throw。
+        // 保留独立的 construct 身份而不是 `None`，是为了让 IsConstructor(Symbol)
+        // 为真（同时 `new Symbol()` 仍抛 TypeError）。
+        if matches!(construct, NativeConstruct::Symbol) {
+            return Err(RuntimeError::TypeError(
+                "Symbol is not a constructor".to_string(),
+            ));
         }
         // `new Map(iterable)` / `new Set(iterable)`: the argument is consumed
         // through the iteration protocol, which only the VM can drive.

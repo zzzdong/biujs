@@ -2316,10 +2316,11 @@ pub struct NativeFunctionObject {
     base: OrdinaryObject,
     /// 是否有 `[[Construct]]`（ES 9.1.13）。
     ///
-    /// 内建函数里**只有构造器**可构造：`new Math.max()`、`new (f.call)()`、
-    /// `new Symbol()` 都必须抛 TypeError，而 `not-a-constructor.js` 在每个内建
-    /// 目录里都有一份。默认 false，构造器注册时（`link_constructor_prototype`
-    /// 与 `Proxy`）显式标 true —— 反过来做（默认可构造、逐个禁）会漏。
+    /// 内建函数里**只有构造器**可构造：`new Math.max()`、`new (f.call)()` 必须
+    /// 抛 TypeError，而 `not-a-constructor.js` 在每个内建目录里都有一份。Symbol
+    /// 有 [[Construct]]（IsConstructor 为真），但由构造路径专门抛错，而非靠这个
+    /// 标志。默认 false，构造器注册时（`link_constructor_prototype` 与 `Proxy`）
+    /// 显式标 true —— 反过来做（默认可构造、逐个禁）会漏。
     constructible: bool,
     /// 这个内建的**完整 spec**（见 [`crate::vm::native::NativeSpec`]）。
     spec: crate::vm::native::NativeSpec,
