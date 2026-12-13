@@ -28,6 +28,10 @@ use crate::vm::value::Value;
 /// `call_native_by_name` 按前缀分派到 [`regexp_prototype_getter`]。
 pub const REGEXP_GETTER_PREFIX: &str = "__regexp_get__";
 
+/// Native name of `get RegExp[Symbol.species]` (ES 22.2.2.2). The VM answers
+/// `NativeEntry::VmSpecial(SpecialOp::Species)` by returning the receiver.
+pub const REGEXP_SPECIES_NATIVE: &str = "__regexp_species__";
+
 
 
 

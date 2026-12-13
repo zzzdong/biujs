@@ -43,8 +43,8 @@ pub use array::{
 pub use date::{date_as_function, date_construct_value};
 pub use regexp::match_all_matches;
 pub use regexp::{
-    REGEXP_GETTER_PREFIX, is_regexp_receiver, regexp_match, regexp_prototype_getter,
-    regexp_replace, regexp_search, regexp_split,
+    REGEXP_GETTER_PREFIX, REGEXP_SPECIES_NATIVE, is_regexp_receiver, regexp_match,
+    regexp_prototype_getter, regexp_replace, regexp_search, regexp_split,
 };
 pub mod typedarray;
 pub mod reflect;
@@ -967,6 +967,24 @@ impl Builtins {
             NativeFunctionObject::new("RegExp", NativeEntry::Builtin(GlobalBuiltin::RegExp), 0, "RegExp"),
         )));
         regexp::register_regexp_prototype(&self.regexp_prototype, heap);
+        // `RegExp[Symbol.species]` (ES 22.2.2.2) is an accessor returning its
+        // receiver. Subclasses inherit it, which is what makes
+        // `class MyRegExp extends RegExp {}` answer `MyRegExp` for its species.
+        let regexp_species_getter = Value::Object(heap.alloc(Object::NativeFunction(
+            NativeFunctionObject::new(REGEXP_SPECIES_NATIVE, crate::vm::native::NativeEntry::VmSpecial(crate::vm::native::SpecialOp::Species), 0, "get [Symbol.species]"),
+        )));
+        if let Value::Object(regexp_obj) = &regexp_fn_val {
+            let _ = regexp_obj.borrow_mut().define_property(heap, species_symbol_key(),
+                PropertyDescriptor {
+                    value: Value::Undefined,
+                    writable: false,
+                    enumerable: false,
+                    configurable: true,
+                    getter: Some(regexp_species_getter),
+                    setter: None,
+                },
+            );
+        }
         Self::link_constructor_prototype(heap, &regexp_fn_val, &self.regexp_prototype, NativeConstruct::RegExp);
         register_wrapper_prototype(heap, "RegExp", self.regexp_prototype);
         globals.insert(PropertyKey::intern(heap, "RegExp"), method_descriptor(regexp_fn_val));
