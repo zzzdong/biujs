@@ -2215,7 +2215,11 @@ impl VM {
                 }
                 Ok(Some(Value::Number(-1.0)))
             }
+            // ES 23.2.3.19/20：SpeciesCreate 必须在回调之前 —— `constructor` 的
+            // getter 抛错时回调一次都不能跑（map/speciesctor-get-ctor-abrupt）。
             "map" => {
+                let result = self.typed_array_species_create(receiver, len, module)?;
+                let _r = self.root(&result);
                 let mut out = Vec::with_capacity(len);
                 for i in 0..len {
                     let e = Self::ta_element_now(receiver, i);
@@ -2228,11 +2232,11 @@ impl VM {
                     acc.push(&v);
                     out.push(v);
                 }
-                let result = self.typed_array_species_create(receiver, len, module)?;
-                let _r = self.root(&result);
                 self.write_typed_array_elements(&result, &out);
                 Ok(Some(result))
             }
+            // filter 与 map 相反：ES 23.2.3.20 先跑完回调筛选，再按保留
+            // 个数 SpeciesCreate —— callbackfn-called-before-ctor.js 钉住。
             "filter" => {
                 let mut kept = Vec::new();
                 for i in 0..len {
@@ -2489,7 +2493,9 @@ impl VM {
         // 构造器在本引擎里是函数对象 —— 以前的
         // `ctor.is_object()` 把所有真构造器都当"没有 @@species"，于是
         // `map` / `filter` / `slice` 的 species 一整族用例全失败。
-        let species = if ctor.is_undefined() || matches!(ctor, Value::Null) {
+        // ES 9.4.2.3 step 3 只有 `undefined` 落到默认构造器；`null` 与其
+        // 它原语一样 IsConstructor 为 false，必须 TypeError。
+        let species = if ctor.is_undefined() {
             default_ctor
         } else if matches!(ctor, Value::Object(_)) {
             let s = self.get_member(&ctor, &crate::vm::symbols::species_symbol_key(), module)?;

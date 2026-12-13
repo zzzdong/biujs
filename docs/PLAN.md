@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 已做小项 7 + TypedArray 24 + Proxy 3 条改善；Promise/yield*/Symbol/class 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 7 + TypedArray 29 + Proxy 3 条改善；TA 剩余 28 / yield* / Promise / Symbol / class 待续 |
 
 ## 下一步
 
@@ -665,6 +665,14 @@ settingConfigFalse 按 trap **前**状态检查，导致 Object.freeze/seal 经
 **后**复查（trap 真改了就不违规）。全量 18336-11137-388（97.93%，
 护栏 0/0/3，墙钟 83.0s / 82.2s），无回退、3 条改善，Proxy 234→237，
 基线已刷新。B9 累计 34 条改善。
+
+B9-TypedArray-2（2026-12-13）：又修两处根因：① SpeciesConstructor 对
+`constructor: null` 错误地落到默认构造器（ES 9.4.2.3 只有 `undefined`
+才这样），4 条改善；② `map` 的 SpeciesCreate 必须在回调之前（getter 抛错
+时回调一次都不能跑）。中途把 `filter` 也提前，导致 5 条回退 —— filter
+的规范顺序相反（先筛选再按保留个数创建），恢复后消除。
+全量 18341-11137-383（97.95%，护栏 0/0/3，墙钟 82.9s / 82.4s），
+无回退、5 条改善，TypedArray 641→646，基线已刷新。B9 累计 39 条改善。
 
 ## 每批验收
 
