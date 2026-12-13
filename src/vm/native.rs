@@ -347,10 +347,9 @@ pub(crate) enum NativeState {
     PromiseResolve(u64),
     PromiseReject(u64),
     /// Resolving functions created by `PromiseResolveThenableJob`: a fresh
-    /// pair whose `AlreadyResolved` record is already unset for this job,
-    /// so settlement must bypass the original pair's lock.
-    PromiseResolveJob(u64),
-    PromiseRejectJob(u64),
+    /// pair with its own `AlreadyResolved` record (`resolution`).
+    PromiseResolveJob { promise: u64, resolution: u64 },
+    PromiseRejectJob { promise: u64, resolution: u64 },
     PromiseAggregate {
         id: u64,
         index: usize,
@@ -1403,15 +1402,17 @@ impl VM {
                 }
                 Ok(Value::Undefined)
             }
-            NativeState::PromiseResolveJob(id) => {
-                if let Some(promise) = self.state.promises.get(&id).cloned() {
+            NativeState::PromiseResolveJob { promise, resolution } => {
+                if let Some(promise) = self.state.promises.get(&promise).cloned() {
                     let value = args.first().cloned().unwrap_or(Value::Undefined);
-                    self.promise_resolve_job(&promise, value, module);
+                    self.promise_resolve_job(&promise, value, resolution, module);
                 }
                 Ok(Value::Undefined)
             }
-            NativeState::PromiseRejectJob(id) => {
-                if let Some(promise) = self.state.promises.get(&id).cloned() {
+            NativeState::PromiseRejectJob { promise, resolution } => {
+                if let Some(promise) = self.state.promises.get(&promise).cloned()
+                    && self.claim_promise_job_resolution(resolution)
+                {
                     let value = args.first().cloned().unwrap_or(Value::Undefined);
                     self.promise_settle(&promise, PromiseState::Rejected, value);
                 }

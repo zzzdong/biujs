@@ -78,7 +78,7 @@ language/identifiers	202	66	0
 built-ins/Error	42	51	0
 built-ins/Set	193	190	0
 built-ins/Math	312	15	0
-built-ins/Promise	370	304	3
+built-ins/Promise	373	304	0
 built-ins/Symbol	58	33	7
 language/expressions/yield	61	2	0
 language/expressions/addition	40	8	0

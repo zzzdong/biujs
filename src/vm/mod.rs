@@ -32,7 +32,7 @@ pub use value::Value;
 use crate::vm::gc::{Gc, Object};
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -3080,13 +3080,20 @@ pub(crate) fn promise_static_any(
     /// Resolve using a fresh resolving-function pair (the one created by
     /// `PromiseResolveThenableJob`): its own `AlreadyResolved` is unset, so
     /// settlement proceeds even though the original pair was claimed.
+    pub(crate) fn claim_promise_job_resolution(&mut self, id: u64) -> bool {
+        self.state.promise_job_resolutions.insert(id)
+    }
+
     pub(crate) fn promise_resolve_job(
         &mut self,
         promise: &Gc<Object>,
         value: Value,
+        resolution: u64,
         module: &Module,
     ) {
-        self.promise_resolve_inner(promise, value, module);
+        if self.claim_promise_job_resolution(resolution) {
+            self.promise_resolve_inner(promise, value, module);
+        }
     }
 
     fn promise_resolve_inner(
@@ -3519,7 +3526,31 @@ pub(crate) fn promise_static_any(
                 }
             }
             AggregateKind::Race => {
-                return settle(self, fulfilled, argument);
+                // Unlike `all`, a race element function has no
+                // `[[AlreadyCalled]]`: every call invokes the capability's
+                // resolve/reject, even after the race has settled. Keep the
+                // aggregation alive so later calls can still find it; the
+                // intrinsic promise's own AlreadyResolved ignores duplicates.
+                let capability = self
+                    .state
+                    .aggregations
+                    .get(&id)
+                    .map(|agg| agg.capability.clone());
+                if let Some(capability) = capability {
+                    if let Some(agg) = self.state.aggregations.get_mut(&id) {
+                        agg.done = true;
+                    }
+                    let function = if fulfilled {
+                        capability.resolve
+                    } else {
+                        capability.reject
+                    };
+                    return Some(
+                        self.invoke(&function, Value::Undefined, &[argument], module)
+                            .map(|_| Value::Undefined),
+                    );
+                }
+                return Some(Ok(Value::Undefined));
             }
             AggregateKind::AllSettled => {
                 let complete = {
@@ -3762,20 +3793,26 @@ pub(crate) fn promise_static_any(
                     // ES 27.2.1.9: call `thenable.then(resolveFn, rejectFn)` with
                     // functions that resolve/reject the adopting promise.
                     let id = promise.borrow().as_promise().expect("promise").id;
+                    let resolution = self.state.next_promise_job_resolution_id;
+                    self.state.next_promise_job_resolution_id += 1;
                     let resolve =
                         Self::native_state_fn(
                             &mut self.heap,
-                            &format!("__promise_resolve__{id}"),
-                            crate::vm::native::NativeState::PromiseResolveJob(id),
+                            &format!("__promise_resolve__{id}_{resolution}"),
+                            crate::vm::native::NativeState::PromiseResolveJob { promise: id, resolution },
                         1, "");
                     let reject =
                         Self::native_state_fn(
                             &mut self.heap,
-                            &format!("__promise_reject__{id}"),
-                            crate::vm::native::NativeState::PromiseRejectJob(id),
+                            &format!("__promise_reject__{id}_{resolution}"),
+                            crate::vm::native::NativeState::PromiseRejectJob { promise: id, resolution },
                         1, "");
-                    // A throwing `then` rejects the adopting promise.
-                    if let Err(err) = self.invoke(&then, thenable, &[resolve, reject], module) {
+                    // ES 27.2.1.9 step 3 rejects through the *same* resolving
+                    // pair handed to `then`; if `then` already called resolve,
+                    // that reject is ignored by the pair's AlreadyResolved.
+                    if let Err(err) = self.invoke(&then, thenable, &[resolve, reject], module)
+                        && self.claim_promise_job_resolution(resolution)
+                    {
                         let value = self.error_value(err);
                         self.promise_settle(&promise, PromiseState::Rejected, value);
                     }
@@ -7208,6 +7245,10 @@ struct State {
     /// 后立刻取走。和 `promises` / `aggregations` 同一套"名字携带 id"的做法。
     capabilities: HashMap<u64, PromiseCapability>,
     next_capability_id: u64,
+    /// `AlreadyResolved` records for the resolving-function pairs created by
+    /// `PromiseResolveThenableJob`; separate from a promise's original pair.
+    promise_job_resolutions: HashSet<u64>,
+    next_promise_job_resolution_id: u64,
     /// Pending `finally` callbacks, keyed by the id embedded in the handler
     /// names minted by `VM::promise_proto_finally`.
     finally_handlers: HashMap<u64, Value>,
@@ -7256,6 +7297,8 @@ impl State {
             next_aggregation_id: 0,
             capabilities: HashMap::new(),
             next_capability_id: 0,
+            promise_job_resolutions: HashSet::new(),
+            next_promise_job_resolution_id: 0,
             finally_handlers: HashMap::new(),
             next_finally_id: 0,
             closure_var_stack: Vec::new(),
