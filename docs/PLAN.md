@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 条改善；TA 24 / class 16 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 + for-of/assignment 6 条改善；TA 24 / class 16 待续 |
 
 ## 下一步
 
@@ -767,6 +767,15 @@ B9-Symbol-final（2026-12-13）：把 Symbol 套件剩余 7 条按根因拆成�
 （1 条）。Symbol 套件 65/0/33 全绿。全量
 18394-11137-330（98.24%，护栏 0/0/3，墙钟 92.4s / 85.0s），无回退、9 条改善，
 Symbol 58→65、equals 33→35，基线已刷新。B9 累计 92 条改善。
+
+B9-IteratorClose-empty（2026-12-13）：聚合后 `for-of` 38 条与 `assignment`
+29 条中，`nrml-close` 族已全过，失败集中在 `empty` / `rtrn` / `thrw` 三族。
+先修最小且独立的一族：空数组模式 `[] = value` 没有 `IterateNext`，
+`last_has_next` 为 `None` 导致两条 lowering 路径都不发 `IteratorClose`；
+现在按 ES 8.5.1 / 13.14.2 无条件关闭。定向 67→61，全量
+18400-11137-324（98.27%，护栏 0/0/3，墙钟 85.2s / 91.0s），无回退、
+6 条改善，for-of 614→617、assignment 340→343，基线已刷新。B9 累计 98 条改善。
+剩余 `rtrn`/`thrw` 40 条骤然退出解构时的关闭，需要独立的 abrupt cleanup 改造。
 
 ## 每批验收
 
