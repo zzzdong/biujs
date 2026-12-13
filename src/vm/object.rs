@@ -2752,8 +2752,9 @@ pub struct RegExpObject {
     /// `lastIndex`: where a `g`/`y` search resumes. Only meaningful with those
     /// flags, but it is always readable.
     pub last_index: f64,
-    /// `None` when the pattern could not be compiled.
-    pub compiled: Option<regex::Regex>,
+    /// Compiled matcher. Construction fails with a SyntaxError instead of
+    /// leaving an unusable object (B7).
+    pub compiled: regex::Regex,
     base: OrdinaryObject,
 }
 
@@ -2762,51 +2763,17 @@ impl RegExpObject {
         source: String,
         flags: String,
         prototype: Option<Gc<Object>>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let mut base = OrdinaryObject::with_class_name("RegExp");
         base.set_prototype(prototype);
-        let compiled = Self::compile(&source, &flags);
-        Self {
+        let compiled = crate::vm::regex_translate::build(&source, &flags)?;
+        Ok(Self {
             source,
             flags,
             last_index: 0.0,
             compiled,
             base,
-        }
-    }
-
-    /// Translate the JS flags onto the Rust builder.
-    fn compile(source: &str, flags: &str) -> Option<regex::Regex> {
-        // JS 的 `\uXXXX` 与 Rust regex 的 `\u{XXXX}` 不同；test262 harness
-        // 自己也用这种转义（nativeFunctionMatcher.js），不翻译会让校验器
-        // 自己抛 TypeError。
-        let mut translated = String::with_capacity(source.len());
-        let chars: Vec<char> = source.chars().collect();
-        let mut i = 0;
-        while i < chars.len() {
-            if chars[i] == '\\'
-                && i + 5 < chars.len()
-                && chars[i + 1] == 'u'
-                && chars[i + 2..i + 6].iter().all(|c| c.is_ascii_hexdigit())
-            {
-                let hex: String = chars[i + 2..i + 6].iter().collect();
-                let value = u32::from_str_radix(&hex, 16).ok()?;
-                translated.push_str(&format!("\\u{{{value:x}}}"));
-                i += 6;
-            } else {
-                translated.push(chars[i]);
-                i += 1;
-            }
-        }
-        let mut builder = regex::RegexBuilder::new(&translated);
-        builder
-            .case_insensitive(flags.contains('i'))
-            .multi_line(flags.contains('m'))
-            .dot_matches_new_line(flags.contains('s'))
-            // Without `u` a JS pattern is a sequence of UTF-16 code units; the
-            // crate is Unicode-aware by default, so only `u` turns it on.
-            .unicode(flags.contains('u'));
-        builder.build().ok()
+        })
     }
 
     pub fn is_global(&self) -> bool {

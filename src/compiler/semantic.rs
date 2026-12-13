@@ -263,6 +263,16 @@ impl SemanticAnalyzer {
 
     fn visit_expression(&mut self, expr: &Expression<'_>) {
         match expr {
+            // B7: 正则字面量必须做 Early Error 校验 —— 不支持的语法在编译期
+            // 报 SyntaxError，而不是等运行时构造对象才失败。
+            Expression::RegExpLiteral(lit) => {
+                if let Err(message) = crate::vm::regex_translate::translate(
+                    lit.regex.pattern.text.as_str(),
+                    &lit.regex.flags.to_string(),
+                ) {
+                    self.add_error(format!("SyntaxError: {message}"), lit.span);
+                }
+            }
             Expression::AssignmentExpression(assign) => {
                 // 常量赋值**不在编译期**报错：规范的失败是运行期 TypeError
                 // （`assert.throws(TypeError, () => { c = 1 })`），而且 RHS 的副作用

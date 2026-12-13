@@ -32,7 +32,7 @@
 | B4 | class 绑定与描述符 | 完成（2026-12-12） | 声明可变、prototype 不可写、extends null 合法；3 条 test262 改善 |
 | B5 | catch 作用域捕获 | 部分完成（2026-12-12） | 核心闭包捕获已修；同名边界受 binding id 按名字分配限制，5 条 try 用例仍未转通过 |
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
-| B7 | RegExp 翻译层 + 入册 | 待开始 | 基础模式可用；构造期 SyntaxError；RegExp 套件 ≥50% |
+| B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 待开始 | `toExponential/toFixed/toPrecision` 探针矩阵 |
 | B9 | 剩余内建语义 | 待开始 | Symbol/ToObject/unscopables/Proxy 不变量等 |
 
@@ -602,6 +602,24 @@ B6（2026-12-13）：新增 `src/vm/wtf8.rs`（canonical WTF-8 容器，
 全量两轮 18239-10974-410（97.80%，护栏 0/0/3，墙钟 85.1s / 105.8s），
 逐 test ID 无回退、1 条 failed→passed（for-of/string-astral-truncated），
 基线已刷新。
+
+B7（2026-12-13）：新增 `src/vm/regex_translate.rs`（单遍扫描翻译表，
+9 组单测）：恒 `unicode(true)`，`.` / `\d\D\w\W\s\S` / `^$` / 各类转义按
+ES2015 显式表达；不引入捕获组；反向引用、前后顾、命名组、property escape、
+代理位超出资源上限一律构造期 SyntaxError，设 `size_limit` / `nest_limit`。
+`RegExpObject::new` 改 `Result`，`compiled` 去 `Option`，所有 "not supported
+by this engine" 路径删除；正则字面量在 `SemanticAnalyzer` 里做 Early Error
+校验。按逐 test ID 修复 2 条回退：`String.prototype.match/search` 的
+`RequireObjectCoercible(this)` 一直缺失，以前被 `/./` 编译失败的 TypeError
+掩盖，翻译层修好后暴露，补回规范第 1 步反而多修 3 条。
+入册：`language/literals/regexp` 从 Deferred 转 Include（59 passed / 16 failed，
+78.7%，护栏 0/0/0）。`built-ins/RegExp` 定向 508/287（63.9%）达到门槛，但其中
+2 条 generated 用例遍历全 Unicode 空间触发 step-limit 护栏，按 §5.4 保持
+Deferred 并在 manifest 写明原因，待逐用例跳过机制或预算调整后入册。
+新增 `tests/features/b7_regexp.rs`（7 组）；三级 lib 297 / features 718
+（1 ignored）/ guards 10 / golden 1，全绿；全量 18301-11137-423（97.74%，
+护栏 0/0/3，墙钟 81.9s / 85.8s），逐 test ID 无回退、3 条改善，
+238 条新入册用例；基线已刷新。
 
 ## 每批验收
 

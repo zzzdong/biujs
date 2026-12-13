@@ -19,6 +19,7 @@ pub(crate) mod realm;
 pub(crate) mod trace;
 pub(crate) mod utf16;
 pub mod wtf8;
+pub mod regex_translate;
 pub mod value;
 
 pub use object::{

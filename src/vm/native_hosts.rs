@@ -938,6 +938,10 @@ impl VM {
         // `RegExp.prototype[@@replace]` 实现）。以前四个方法都是"看参数形状"
         // 直接强转字符串，自定义对象上的 `@@replace` 完全看不到。
         use StringProtocolOp as P;
+        // ES 21.1.3.x 第 1 步：RequireObjectCoercible(this) 必须先于一切
+        // （包括 GetMethod(regexp, @@match)）。以前 /./ 编译失败会先抛
+        // TypeError，恰好掩盖了这里的缺失；翻译层修好后暴露出来。
+        crate::vm::convert::require_object_coercible(this)?;
         let symbol_key = match op {
             P::Match => crate::vm::symbols::match_symbol_key(),
             P::Search => crate::vm::symbols::search_symbol_key(),
@@ -1012,7 +1016,7 @@ impl VM {
                         .expect("ObjectKind::RegExp implies RegExpObject");
                     regex_flags = re.flags.clone();
                     global = global || regex_flags.contains('g');
-                    re.compiled.clone()
+                    Some(re.compiled.clone())
                 } else {
                     None
                 }
@@ -1154,13 +1158,7 @@ impl VM {
             let re = borrowed
                 .as_regexp()
                 .ok_or_else(|| RuntimeError::TypeError("not a RegExp".to_string()))?;
-            let Some(compiled) = re.compiled.clone() else {
-                return Err(RuntimeError::TypeError(format!(
-                    "pattern {:?} is not supported by this engine",
-                    re.source
-                )));
-            };
-            (compiled, re.flags.contains('g'))
+            (re.compiled.clone(), re.flags.contains('g'))
         };
         let _root_replacer = self.root(&replace_value);
         let _root_receiver = self.root(this);

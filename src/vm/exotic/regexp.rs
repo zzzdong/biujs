@@ -74,9 +74,9 @@ pub fn regexp_construct_value(heap: &mut Heap, args: &[Value], proto: Option<Val
         Some(Value::Object(p)) => Some(p),
         _ => wrapper_prototype(heap, "RegExp"),
     };
-    Ok(Value::Object(heap.alloc(Object::RegExp(
-        crate::vm::object::RegExpObject::new(source, flags, proto),
-    ))))
+    let compiled = crate::vm::object::RegExpObject::new(source, flags, proto)
+        .map_err(RuntimeError::SyntaxError)?;
+    Ok(Value::Object(heap.alloc(Object::RegExp(compiled))))
 }
 
 /// ES 22.2.5：`source` / `flags` / `global` / … 是 `RegExp.prototype` 上的
@@ -211,15 +211,7 @@ pub fn match_all_matches(
             "String.prototype.matchAll called with a non-global RegExp argument".to_string(),
         ));
     }
-    let matcher = match re.compiled.clone() {
-        Some(m) => m,
-        None => {
-            return Err(RuntimeError::TypeError(format!(
-                "RegExp.prototype.matchAll: pattern {:?} is not supported by this engine",
-                re.source
-            )))
-        }
-    };
+    let matcher = re.compiled.clone();
     // The iteration runs on a *clone* (step 3), so the receiver's own
     // `lastIndex` is left where it was.
     let mut from = re.last_index.max(0.0) as usize;
@@ -251,13 +243,7 @@ fn matcher_for(heap: &mut Heap, value: &Value) -> Result<(regex::Regex, String),
         let borrowed = obj_ref.borrow();
         let obj = borrowed.as_regexp()
             .expect("ObjectKind::RegExp implies RegExpObject");
-        let Some(compiled) = obj.compiled.clone() else {
-            return Err(RuntimeError::TypeError(format!(
-                "pattern {:?} is not supported by this engine",
-                obj.source
-            )));
-        };
-        Ok((compiled, obj.flags.clone()))
+        Ok((obj.compiled.clone(), obj.flags.clone()))
     } else {
         let source = value.to_js_string_primitive();
         let built = regexp_construct_value(heap, &[Value::string(&source)], None)?;

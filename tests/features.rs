@@ -25,6 +25,8 @@ mod b3_slice_undefined;
 mod b4_class_semantics;
 #[path = "features/b5_catch_scope.rs"]
 mod b5_catch_scope;
+#[path = "features/b7_regexp.rs"]
+mod b7_regexp;
 #[path = "features/arrow_functions.rs"]
 mod arrow_functions;
 #[path = "features/arrow_functions_return.rs"]

@@ -36,26 +36,17 @@ pub use crate::vm::exotic::regexp::regexp_construct_value;
 
 
 
-/// The matcher, or a TypeError for a pattern the crate cannot compile
-/// (lookaround, backreferences, …).
 fn compiled<'a>(
     this: &'a Value,
     method: &str,
 ) -> Result<RefMut<'a, crate::vm::object::RegExpObject>, RuntimeError> {
-    let re = as_regexp(this, method)?;
-    if re.compiled.is_none() {
-        return Err(RuntimeError::TypeError(format!(
-            "RegExp.prototype.{method}: pattern {:?} is not supported by this engine",
-            re.source
-        )));
-    }
-    Ok(re)
+    as_regexp(this, method)
 }
 
 pub fn regexp_test(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let text = args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default();
     let mut re = compiled(this, "test")?;
-    let matcher = re.compiled.clone().expect("checked above");
+    let matcher = re.compiled.clone();
     let from = if re.is_global() || re.is_sticky() {
         re.last_index.max(0.0) as usize
     } else {
@@ -94,7 +85,7 @@ pub fn regexp_exec(
 ) -> Result<Value, RuntimeError> {
     let text = args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default();
     let mut re = compiled(this, "exec")?;
-    let matcher = re.compiled.clone().expect("checked above");
+    let matcher = re.compiled.clone();
     let from = if re.is_global() || re.is_sticky() {
         re.last_index.max(0.0) as usize
     } else {
