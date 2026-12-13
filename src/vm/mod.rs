@@ -5213,56 +5213,43 @@ pub(crate) fn promise_static_any(
 
         match completion {
             Ok(value) => {
-                // The delegates are taken out of the frame so the resume path
-                // does not push them back onto `delegate_stack`; they are closed
-                // by hand just below.
-                let delegates = std::mem::take(&mut frame.delegates);
-                self.restore_generator_frame(&frame, module)?;
-                // ES 14.4.14 step 5.c `IteratorClose` runs *inside* the
-                // generator's resumption, so an abrupt completion from the
-                // delegate's `return` (or from the "result must be an object"
-                // check) is delivered to the body: its own `try` catches it
-                // (`star-rhs-iter-rtrn-rtrn-call-err.js`).
-                let close = self.close_delegates(&delegates, &value, module);
-                let start_pc = match close {
-                    Ok(()) => {
-                        self.state.set_register(Register::Rv, value.clone())?;
-                        // The function's trailing `Ret` is what makes
-                        // `Opcode::Ret`'s `finally` dispatch run on the way out.
-                        //
-                        // **没有尾 `Ret` 时也要把重入点显式定下来**：置哨兵 = "这次恢复
-                        // 没有代码要跑"。以前这里是 `module.func_exit_pc(func_id)` 直接返回
-                        // `None` + 下面"不 jump"，于是 `run_generator_frame` 会从**当前 pc**
-                        // 开始跑 —— 而那是**调用方**停住的地方。实测（`for-of` + `try{break}`
-                        // 里 `IteratorClose` 触发的那条路）：pc = 21 = 调用方的 `iter_close`，
-                        // 也就是把调用方的那条指令当成生成器的代码又执行了一遍。
-                        // 今天它靠"再进一次 `generator_abrupt` 会因已无挂起帧而立刻返回"
-                        // 自终止 —— 纯属巧合。显式置哨兵把这个巧合变成契约，
-                        // 也是 `pc` 进帧（`deep-arch-log.md` §11.8）的前置。
-                        Some(
-                            module
-                                .func_exit_pc(func_id)
-                                .unwrap_or_else(|| {
-                                    module.functions.get(func_id as usize)
-                                        .map_or(0, |f| f.instructions.len())
-                                }),
-                        )
+                // ES 14.4.14 step 5.c: pass the return completion through the
+                // delegates, innermost first. Keep `frame.delegates` intact for
+                // the `done:false` case — delegation is still ongoing then.
+                let delegates = frame.delegates.clone();
+                let value = match self.return_through_delegates(&delegates, value, module) {
+                    Ok(DelegateReturnOutcome::Park(result)) => {
+                        self.store_suspended_generator(
+                            &gen_value,
+                            frame,
+                            crate::vm::object::GeneratorState::SuspendedYield,
+                        );
+                        return Ok(result);
                     }
-                    Err(err) => match self.deliver_into_frame(err, saved.frame_depth) {
-                        // 异常被交付**进帧里**：`handle_throw` 已经把 pc 设到处理器上，
-                        // 所以这里**不能**覆盖它 —— 这是 `None` 唯一合法的用法。
-                        Ok(()) => None,
-                        Err(esc) => {
-                            self.discard_generator_frame();
-                            self.restore_execution_state(&saved);
-                            self.mark_generator_completed(&gen_value);
-                            return Err(esc);
-                        }
-                    },
+                    Ok(DelegateReturnOutcome::Complete(value)) => value,
+                    Err(err) => {
+                        frame.delegates.clear();
+                        return self.resume_generator_after_error(
+                            &gen_value,
+                            frame,
+                            err,
+                            &saved,
+                            delegate_depth,
+                            module,
+                        );
+                    }
                 };
-                if let Some(pc) = start_pc {
-                    self.state.jump(pc);
-                }
+                frame.delegates.clear();
+                self.restore_generator_frame(&frame, module)?;
+                self.state.set_register(Register::Rv, value.clone())?;
+                // The function's trailing `Ret` makes `Opcode::Ret`'s `finally`
+                // dispatch run on the way out. With no tail `Ret`, park at the
+                // function's sentinel instead of the caller's current pc.
+                let exit_pc = module.func_exit_pc(func_id).unwrap_or_else(|| {
+                    module.functions.get(func_id as usize)
+                        .map_or(0, |f| f.instructions.len())
+                });
+                self.state.jump(exit_pc);
                 let closure_depth = self.state.closure_var_stack.len();
                 let run = self.run_generator_frame_or_complete(
                     &saved,
@@ -6333,6 +6320,56 @@ pub(crate) fn promise_static_any(
             let (value, done) = self.iterator_next(iter_val, Some(sent), module)?;
             Ok(Self::iterator_result(&mut self.heap, value, done))
         }
+    }
+
+    /// Pass a `return` completion through every delegate opened by `yield*`
+    /// (ES 14.4.14 step 5.c), innermost first.
+    fn return_through_delegates(
+        &mut self,
+        delegates: &[Value],
+        mut value: Value,
+        module: &Module,
+    ) -> Result<DelegateReturnOutcome, RuntimeError> {
+        for wrapped in delegates.iter().rev() {
+            let iter = self.delegate_js_iterator(wrapped).unwrap_or_else(|| wrapped.clone());
+            let return_method = self.get_member(
+                &iter,
+                &PropertyKey::well_known("return").expect("well-known name"),
+                module,
+            )?;
+            if return_method.is_undefined() || return_method.is_null() {
+                continue;
+            }
+            if !return_method.is_callable() {
+                return Err(RuntimeError::TypeError(
+                    "iterator.return is not a function".to_string(),
+                ));
+            }
+            let result = self.invoke(&return_method, iter, &[value], module)?;
+            if !result.is_object() {
+                return Err(RuntimeError::TypeError(
+                    "iterator.return() returned a non-object value".to_string(),
+                ));
+            }
+            let done = self
+                .get_member(
+                    &result,
+                    &PropertyKey::well_known("done").expect("well-known name"),
+                    module,
+                )?
+                .to_boolean();
+            if !done {
+                // step 5.c.viii: `GeneratorYield(innerReturnResult)` — no
+                // `value` read while the delegation is still ongoing.
+                return Ok(DelegateReturnOutcome::Park(result));
+            }
+            value = self.get_member(
+                &result,
+                &PropertyKey::well_known("value").expect("well-known name"),
+                module,
+            )?;
+        }
+        Ok(DelegateReturnOutcome::Complete(value))
     }
 
     /// `IteratorClose` (ES6 §7.4.6): give the iterator a chance to clean up.
@@ -7727,6 +7764,15 @@ struct SehRecord {
 const THIS_NONE: u8 = 0;
 const THIS_DERIVED_UNBOUND: u8 = 1;
 const THIS_DERIVED_BOUND: u8 = 2;
+
+/// Result of passing a `return` completion through the delegates of a
+/// suspended `yield*` (ES 14.4.14 step 5.c).
+enum DelegateReturnOutcome {
+    /// A delegate result with `done:false`: re-yield the raw result object.
+    Park(Value),
+    /// All delegates finished; the generator body resumes with this value.
+    Complete(Value),
+}
 
 /// What a run of a generator body ended with.
 ///

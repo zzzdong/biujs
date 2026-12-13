@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 27 + TypedArray 33 + Proxy 3 + Symbol 1 条改善；TA 24 / yield* 3 / Promise 16 / class 16 / Symbol 2 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 30 + TypedArray 33 + Proxy 3 + Symbol 1 条改善；TA 24 / Promise 16 / class 16 / Symbol 2 待续 |
 
 ## 下一步
 
@@ -715,6 +715,14 @@ ES 14.4.14 step 5.b 的单一协议路径：无 `throw` 方法时先对 `MakeIte
 arity-4 支持，`sent` 与 `result` 不再共用 SSA 槽。全量
 18366-11137-358（98.09%，护栏 0/0/3，墙钟 83.1s / 82.1s），无回退、
 13 条改善，yield 45→58，基线已刷新。B9 累计 64 条改善。
+
+B9-yield*-return（2026-12-13）：`generator_abrupt` 的 return 分支改为
+ES 14.4.14 step 5.c 的显式协议：逐层调用 delegate 的 `return`，结果必须是
+对象；`done:false` 原样重 yield 且不读 `value`，保留委派状态；`done:true`
+才读 `value` 并以 return 完成重入函数出口，让 `finally` 运行而 `catch`
+不介入。yield 套件 61/0/2 全绿。全量 18369-11137-355（98.10%，护栏
+0/0/3，墙钟 83.7s / 82.1s），无回退、3 条改善，yield 58→61，基线已刷新。
+B9 累计 67 条改善。
 
 ## 每批验收
 
