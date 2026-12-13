@@ -374,6 +374,9 @@ impl Value {
             (Value::Bool(_), Value::Bool(_)) => self.strict_eq(other),
             (Value::Number(_), Value::Number(_)) => self.strict_eq(other),
             (Value::String(_), Value::String(_)) => self.strict_eq(other),
+            // Symbol == Symbol：同类型按 Strict Equality 比较身份；缺这一支会
+            // 落到兜底 false，连 `sym == sym` 都为假。
+            (Value::Symbol(_), Value::Symbol(_)) => self.strict_eq(other),
 
             // null == undefined
             (Value::Null, Value::Undefined) | (Value::Undefined, Value::Null) => true,

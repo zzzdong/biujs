@@ -4160,7 +4160,9 @@ pub(crate) fn promise_static_any(
     }
 
     /// Coerce both operands with ToPrimitive (hint "number") for relational
-    /// comparison, returning the coerced values.
+    /// comparison, returning the coerced values. ES 13.11.1 then applies
+    /// ToNumeric to both sides; with no BigInt that only means rejecting a
+    /// Symbol primitive. Two strings stay strings for lexicographic comparison.
     fn coerce_for_relational(
         &mut self,
         x: Value,
@@ -4169,6 +4171,11 @@ pub(crate) fn promise_static_any(
     ) -> Result<(Value, Value), RuntimeError> {
         let px = self.to_primitive(&x, "number", module)?;
         let py = self.to_primitive(&y, "number", module)?;
+        if !matches!((&px, &py), (Value::String(_), Value::String(_))) {
+            let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+            ops.to_number(&px)?;
+            ops.to_number(&py)?;
+        }
         Ok((px, py))
     }
 

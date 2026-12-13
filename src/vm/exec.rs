@@ -3017,12 +3017,12 @@ impl VM {
                 self.set_value(dst, Value::string(&prim.to_js_string_primitive()))?;
             }
             Instr::ToNumber { dst, src } => {
-                // ES 7.1.4 ToNumber: objects convert through
-                // ToPrimitive(hint "number"), which may run user code — and its
-                // abrupt completion propagates for the same reason as above.
+                // ES 7.1.4 ToNumber：对象走 ToPrimitive(hint "number")，返回
+                // Symbol 原语时必须 TypeError。直接 to_number_primitive() 会
+                // 静默得到 NaN，绕过 RuntimeOps 的 ToNumeric 拒绝。
                 let src = self.get_value(src)?;
-                let prim = self.to_primitive(&src, "number", module)?;
-                self.set_value(dst, Value::Number(prim.to_number_primitive()))?;
+                let num = self.to_numeric(&src, module)?;
+                self.set_value(dst, Value::Number(num))?;
             }
             _ => return Ok(false),
         }
