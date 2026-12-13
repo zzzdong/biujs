@@ -600,9 +600,11 @@ impl VM {
                                 .to_string(),
                         ));
                     }
-                } else if !reported_configurable {
+                } else if !extensible || !reported_configurable {
+                    // ES 10.5.5: 不可扩展且 target 没有该属性时，trap 不能
+                    // 报告它存在；新增的属性也必须 configurable:false。
                     return Err(RuntimeError::TypeError(
-                        "'getOwnPropertyDescriptor' on proxy: trap reported an absent property as non-configurable"
+                        "'getOwnPropertyDescriptor' on proxy: trap reported an absent property on a non-extensible target"
                             .to_string(),
                     ));
                 }
@@ -721,17 +723,38 @@ impl VM {
                     .invoke(
                         &trap,
                         handler,
-                        &[target.clone(), key.clone(), descriptor],
+                        &[target.clone(), key.clone(), descriptor.clone()],
                         module,
                     )?
                     .to_boolean();
                 if answer {
+                    // ES 10.5.6 step 20.b: 即便 target 属性当前可配置，Desc
+                    // 也不能把它改成不可配置（settingConfigFalse）。
+                    let cfg_key = PropertyKey::intern(&mut self.heap, "configurable");
+                    let setting_config_false = match self.get_member(&descriptor, &cfg_key, module) {
+                        Ok(v) => !v.is_undefined() && !v.to_boolean(),
+                        Err(_) => false,
+                    };
                     // ES 10.5.6: a non-configurable property cannot be
                     // redefined, and a non-extensible target gains no property.
-                    let forbidden = match &target_desc {
+                    let mut forbidden = match &target_desc {
                         Some(desc) => !desc.configurable,
                         None => !extensible,
                     };
+                    // settingConfigFalse 要按 trap **之后**的 target 状态判：
+                    // trap 若真的把属性改成了不可配置（Object.freeze/seal 的
+                    // 转发 handler），是合法操作；只有 trap 谎报成功才违规。
+                    if setting_config_false {
+                        let after = Self::proxy_target_descriptor(
+                            &target,
+                            &crate::vm::runtime_ops::RuntimeOps::new(self, module)
+                                .to_property_key(&key)?,
+                        );
+                        forbidden |= match after {
+                            Some(desc) => desc.configurable,
+                            None => true,
+                        };
+                    }
                     if forbidden {
                         return Err(RuntimeError::TypeError(
                             "'defineProperty' on proxy: trap returned truish for a non-configurable property in the proxy target"

@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 已做小项 7 条 + TypedArray 24 条改善；Proxy/Promise/yield*/Symbol/class 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 已做小项 7 + TypedArray 24 + Proxy 3 条改善；Promise/yield*/Symbol/class 待续 |
 
 ## 下一步
 
@@ -656,6 +656,15 @@ B9-TypedArray（2026-12-13）：定向 57 条失败按根因聚为 6 组并逐�
 逐 test ID 无回退、24 条改善，TypedArray 套件 617→641，基线已刷新。
 剩余 33 条集中在大缓冲区 detached 检查顺序、参数 ToInteger 可观察性、
 from/set/sort 边界，以及 yield*/Proxy/Promise/Symbol/class 子项。
+
+B9-Proxy（2026-12-13）：定向 25 条按 trap 聚类；本批补两条不变量：
+defineProperty 的 settingConfigFalse（可配置属性不能谎报改成不可配置），
+getOwnPropertyDescriptor 的不可扩展 target 不能报告新属性。第一次把
+settingConfigFalse 按 trap **前**状态检查，导致 Object.freeze/seal 经
+转发 handler 合法改属性时误报 3 条回退，按逐 test ID 定位后改为 trap
+**后**复查（trap 真改了就不违规）。全量 18336-11137-388（97.93%，
+护栏 0/0/3，墙钟 83.0s / 82.2s），无回退、3 条改善，Proxy 234→237，
+基线已刷新。B9 累计 34 条改善。
 
 ## 每批验收
 

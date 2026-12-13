@@ -27,7 +27,7 @@ built-ins/Array	2588	459	34
 built-ins/JSON	132	29	4
 built-ins/WeakSet	77	8	0
 built-ins/Number	299	38	3
-built-ins/Proxy	234	52	25
+built-ins/Proxy	237	52	22
 language/statements/generators	234	29	3
 language/destructuring	17	2	0
 language/expressions/bitwise-and	22	8	0
