@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 + for-of/assignment 16 条改善；TA 24 / class 16 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 + for-of/assignment 18 条改善；TA 24 / class 16 待续 |
 
 ## 下一步
 
@@ -786,6 +786,16 @@ open/close，把数组解构迭代器登记在 `Frame.dstr_iterators`；正常�
 18410-11137-314（98.32%，护栏 0/0/3，墙钟 92.2s / 117.6s），无回退、
 10 条改善，for-of 617→622、assignment 343→348，基线已刷新。B9 累计 108 条
 改善。剩余 `thrw` 与 `rest` 变体继续沿同一模型收口。
+
+B9-IteratorClose-eval-order（2026-12-13）：`thrw` 用例的失败点首先不是关闭，
+而是求值顺序：赋值解构的成员目标在 `IterateNext` 之后才求值 object / computed
+key，导致目标求值的 throw 多走一步迭代器（用例期望 `nextCount === 0`）。
+现在把 Static/ComputedMember（含默认值包装）的引用求值提前到步之前，写入仍在
+取值之后，标识符与嵌套模式保持原路径。定向 51→49，全量
+18412-11137-312（98.33%，护栏 0/0/3，墙钟 97.4s / 100.1s），无回退、
+2 条改善，for-of 622→623、assignment 348→349，基线已刷新。B9 累计 110 条
+改善。剩余 `thrw` 用例现在只剩“异常逃逸时关闭”，可与 `iterator.next()`
+抛错豁免一起收口。
 
 ## 每批验收
 
