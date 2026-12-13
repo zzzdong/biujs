@@ -67,6 +67,15 @@ impl Variable {
     }
 }
 
+/// 数组解构元素的成员引用：按 ES 13.14.2，object / computed key 必须在
+/// `IteratorStep` 之前求值，真正的 `[[Set]]` 则在取到元素之后。
+#[derive(Clone)]
+enum PreparedAssignRef {
+    None,
+    Static { object: Value, name: String },
+    Computed { object: Value, index: Value },
+}
+
 /// State for one open `try` statement, used to model the control-flow edges
 /// that a delayed `break`/`continue` creates through its `finally` block.
 struct SehFrameInfo {
@@ -5414,9 +5423,10 @@ impl<'a> JSASTLower<'a> {
                     last_has_next = Some(has_next);
                 }
                 Some(element) => {
+                    let prepared = self.prepare_assignment_ref_maybe(element);
                     let (item, has_next) = self.builder.iterate_next(it);
                     last_has_next = Some(has_next.clone());
-                    self.bind_element_maybe_default(element, item, has_next);
+                    self.bind_element_maybe_default(element, item, has_next, prepared);
                 }
             }
         }
@@ -5510,11 +5520,72 @@ impl<'a> JSASTLower<'a> {
     }
 
     /// Bind one array element that may carry a default value.
+    /// 在 `IterateNext` 之前求值成员赋值目标的 object / index。
+    fn prepare_assignment_ref(&mut self, target: &AssignmentTarget<'_>) -> PreparedAssignRef {
+        match target {
+            AssignmentTarget::StaticMemberExpression(member) => PreparedAssignRef::Static {
+                object: self.lower_expression(&member.object),
+                name: member.property.name.to_string(),
+            },
+            AssignmentTarget::ComputedMemberExpression(member) => PreparedAssignRef::Computed {
+                object: self.lower_expression(&member.object),
+                index: self.lower_expression(&member.expression),
+            },
+            _ => PreparedAssignRef::None,
+        }
+    }
+
+    fn prepare_assignment_ref_maybe(
+        &mut self,
+        element: &AssignmentTargetMaybeDefault<'_>,
+    ) -> PreparedAssignRef {
+        match element {
+            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => {
+                self.prepare_assignment_ref(&d.binding)
+            }
+            AssignmentTargetMaybeDefault::StaticMemberExpression(member) => {
+                PreparedAssignRef::Static {
+                    object: self.lower_expression(&member.object),
+                    name: member.property.name.to_string(),
+                }
+            }
+            AssignmentTargetMaybeDefault::ComputedMemberExpression(member) => {
+                PreparedAssignRef::Computed {
+                    object: self.lower_expression(&member.object),
+                    index: self.lower_expression(&member.expression),
+                }
+            }
+            _ => PreparedAssignRef::None,
+        }
+    }
+
+    fn bind_assignment_target_prepared(
+        &mut self,
+        target: &AssignmentTarget<'_>,
+        value: Value,
+        prepared: PreparedAssignRef,
+    ) {
+        match prepared {
+            PreparedAssignRef::Static { object, name }
+                if matches!(target, AssignmentTarget::StaticMemberExpression(_)) =>
+            {
+                self.builder.set_property(object, &name, value);
+            }
+            PreparedAssignRef::Computed { object, index }
+                if matches!(target, AssignmentTarget::ComputedMemberExpression(_)) =>
+            {
+                self.builder.index_set(object, index, value);
+            }
+            _ => self.bind_assignment_target(target, value),
+        }
+    }
+
     fn bind_element_maybe_default(
         &mut self,
         element: &AssignmentTargetMaybeDefault<'_>,
         item: Value,
         has_next: Value,
+        prepared: PreparedAssignRef,
     ) {
         match element {
             AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => {
@@ -5530,9 +5601,17 @@ impl<'a> JSASTLower<'a> {
                 let hint = self.name_hint(target_hint_name(&d.binding));
                 let default_val =
                     self.eval_default_on(&[missing], &d.init, result.clone(), hint);
-                self.bind_assignment_target(&d.binding, default_val);
+                self.bind_assignment_target_prepared(&d.binding, default_val, prepared);
             }
-            other => self.bind_assignment_target_maybe(other, item),
+            other => match prepared {
+                PreparedAssignRef::Static { object, name } => {
+                    self.builder.set_property(object, &name, item);
+                }
+                PreparedAssignRef::Computed { object, index } => {
+                    self.builder.index_set(object, index, item);
+                }
+                PreparedAssignRef::None => self.bind_assignment_target_maybe(other, item),
+            },
         }
     }
 
