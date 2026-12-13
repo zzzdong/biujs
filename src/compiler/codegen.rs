@@ -347,10 +347,47 @@ impl Codegen {
                         };
                         self.codes.push(Instr::Yield { dst: dst, value: src });
                     }
-                    Instruction::YieldDelegate { dst, src } => {
-                        let dst = self.gen_operand(dst);
+                    Instruction::YieldDelegate {
+                        result,
+                        src,
+                        sent,
+                        resume,
+                    } => {
+                        let result = self.gen_operand(result);
                         let src = self.gen_operand(src);
-                        self.codes.push(Instr::YieldDelegate { dst, value: src });
+                        let sent = self.gen_operand(sent);
+                        let resume = self.gen_operand(resume);
+                        let pos = self.codes.len();
+                        patchs.push(Box::new(move |this: &mut Self| {
+                            let target = match &this.codes[pos] {
+                                Instr::YieldDelegate { resume, .. } => resume.as_immd(),
+                                other => unreachable!("yield* patch site holds {other}"),
+                            };
+                            let absolute = this.block_map[&target];
+                            // The after block begins with the `store_env` for
+                            // the `yield*` expression's result. Its source
+                            // register is the SSA version an abrupt
+                            // `done:true` result must write, so bind it here
+                            // where the layout is finally known.
+                            let result_operand = match this.codes.get(absolute as usize) {
+                                Some(Instr::StoreEnv { value, .. }) => Some(value.clone()),
+                                _ => None,
+                            };
+                            if let Instr::YieldDelegate { result, resume, .. } =
+                                &mut this.codes[pos]
+                            {
+                                if let Some(operand) = result_operand {
+                                    *result = operand;
+                                }
+                                resume.set(absolute);
+                            }
+                        }));
+                        self.codes.push(Instr::YieldDelegate {
+                            result,
+                            value: src,
+                            sent,
+                            resume: AbsPc::new(resume),
+                        });
                     }
                     Instruction::PrologueEnd => {
                         self.codes.push(Instr::PrologueEnd {});

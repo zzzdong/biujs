@@ -374,10 +374,13 @@ pub trait InstBuilder {
     }
 
     /// The inner `yield` of `yield*`: report an iterator result object as-is.
-    fn yield_delegate(&mut self, src: Value) -> Value {
-        let dst = self.alloc();
-        self.emit(Instruction::YieldDelegate { dst, src });
-        dst
+    fn yield_delegate(&mut self, src: Value, resume: Value, result: Value, sent: Value) {
+        self.emit(Instruction::YieldDelegate {
+            result,
+            src,
+            sent,
+            resume,
+        });
     }
 
     /// `await expr` inside an `async` function: waits for `src` to settle.

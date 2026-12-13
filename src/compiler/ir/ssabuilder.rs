@@ -709,9 +709,16 @@ impl<'a> SSABuilder<'a> {
                     SSABuilder::rename_use(src, stacks);
                 }
             }
-            Instruction::YieldDelegate { dst, src } => {
-                SSABuilder::rename_definition(dst, new_versions);
+            Instruction::YieldDelegate {
+                result,
+                src,
+                sent,
+                resume,
+            } => {
+                SSABuilder::rename_definition(result, new_versions);
                 SSABuilder::rename_use(src, stacks);
+                SSABuilder::rename_use(sent, stacks);
+                SSABuilder::rename_use(resume, stacks);
             }
             Instruction::Await { dst, src } => {
                 SSABuilder::rename_definition(dst, new_versions);

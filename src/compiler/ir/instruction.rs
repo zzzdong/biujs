@@ -421,8 +421,15 @@ pub enum Instruction {
     /// Sharing `dst`/resume semantics with `Yield` keeps sent values on the
     /// single existing path.
     YieldDelegate {
-        dst: Value,
+        /// Slot receiving the completed `yield*` value (from an abrupt
+        /// `done:true` result); normal exhaustion writes it in the done block.
+        result: Value,
         src: Value,
+        /// Slot receiving `next(v)`; it becomes the next delegate `next` arg.
+        sent: Value,
+        /// Block to resume at when a delegate `return`/`throw` result has
+        /// `done:true` (the `yield*` expression is complete then).
+        resume: Value,
     },
     /// `await expr`: run `expr`, wait for it to settle, and yield its
     /// fulfilment value (or rethrow its reason). Only valid inside an `async`
@@ -720,7 +727,12 @@ impl Instruction {
             Instruction::IteratorClose { iter, .. } => (vec![], vec![*iter]),
             Instruction::RequireObjectCoercible { src } => (vec![], vec![*src]),
             Instruction::Yield { dst, src } => (vec![*dst], src.iter().copied().collect()),
-            Instruction::YieldDelegate { dst, src } => (vec![*dst], vec![*src]),
+            Instruction::YieldDelegate {
+                result,
+                src,
+                sent,
+                resume,
+            } => (vec![*result], vec![*src, *sent, *resume]),
             Instruction::Await { dst, src } => (vec![*dst], src.iter().copied().collect()),
             Instruction::ToString { dst, src } => (vec![*dst], vec![*src]),
             Instruction::MakeRest { dst, .. } => (vec![*dst], vec![]),
@@ -931,7 +943,9 @@ impl std::fmt::Display for Instruction {
                 Some(src) => write!(f, "{dst} = yield {src}"),
                 None => write!(f, "{dst} = yield"),
             },
-            Instruction::YieldDelegate { dst, src } => write!(f, "{dst} = yield* {src}"),
+            Instruction::YieldDelegate { result, src, .. } => {
+                write!(f, "{result} = yield* {src}")
+            }
             Instruction::Await { dst, src } => match src {
                 Some(src) => write!(f, "{dst} = await {src}"),
                 None => write!(f, "{dst} = await"),

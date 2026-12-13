@@ -706,7 +706,13 @@ macro_rules! define_instrs {
             $h1:ident : $h1r:ident,
             $h2:ident : $h2r:ident,
             $h3:ident : $h3r:ident
-        } $( @$k3:ident )? ),*
+        } $( @$k3:ident )? ),* ;
+        $( $o4:ident {
+            $i1:ident : $i1r:ident,
+            $i2:ident : $i2r:ident,
+            $i3:ident : $i3r:ident,
+            $i4:ident : $i4r:ident
+        } $( @$k4:ident )? ),*
     ) => {
         #[derive(Debug, Clone, Copy)]
         pub enum Instr {
@@ -718,6 +724,12 @@ macro_rules! define_instrs {
                 $h2: field_ty!($h2r),
                 $h3: field_ty!($h3r),
             }, )*
+            $( $o4 {
+                $i1: field_ty!($i1r),
+                $i2: field_ty!($i2r),
+                $i3: field_ty!($i3r),
+                $i4: field_ty!($i4r),
+            }, )*
         }
 
         impl Instr {
@@ -728,6 +740,7 @@ macro_rules! define_instrs {
                     $( Instr::$o1 { .. } => Opcode::$o1, )*
                     $( Instr::$o2 { .. } => Opcode::$o2, )*
                     $( Instr::$o3 { .. } => Opcode::$o3, )*
+                    $( Instr::$o4 { .. } => Opcode::$o4, )*
                 }
             }
 
@@ -738,6 +751,7 @@ macro_rules! define_instrs {
                     $( Instr::$o1 { .. } => 1, )*
                     $( Instr::$o2 { .. } => 2, )*
                     $( Instr::$o3 { .. } => 3, )*
+                    $( Instr::$o4 { .. } => 4, )*
                 }
             }
 
@@ -748,6 +762,7 @@ macro_rules! define_instrs {
                     $( Opcode::$o1 => 1, )*
                     $( Opcode::$o2 => 2, )*
                     $( Opcode::$o3 => 3, )*
+                    $( Opcode::$o4 => 4, )*
                 }
             }
 
@@ -762,6 +777,7 @@ macro_rules! define_instrs {
                     $( Instr::$o1 { .. } => make_kind!($( $k1 )?), )*
                     $( Instr::$o2 { .. } => make_kind!($( $k2 )?), )*
                     $( Instr::$o3 { .. } => make_kind!($( $k3 )?), )*
+                    $( Instr::$o4 { .. } => make_kind!($( $k4 )?), )*
                 }
             }
 
@@ -772,6 +788,7 @@ macro_rules! define_instrs {
                     $( Opcode::$o1 => make_kind!($( $k1 )?), )*
                     $( Opcode::$o2 => make_kind!($( $k2 )?), )*
                     $( Opcode::$o3 => make_kind!($( $k3 )?), )*
+                    $( Opcode::$o4 => make_kind!($( $k4 )?), )*
                 }
             }
 
@@ -785,6 +802,12 @@ macro_rules! define_instrs {
                         role_of!($h1r),
                         role_of!($h2r),
                         role_of!($h3r),
+                    ], )*
+                    $( Opcode::$o4 => vec![
+                        role_of!($i1r),
+                        role_of!($i2r),
+                        role_of!($i3r),
+                        role_of!($i4r),
                     ], )*
                 }
             }
@@ -803,6 +826,12 @@ macro_rules! define_instrs {
                         (stringify!($h1), role_of!($h1r)),
                         (stringify!($h2), role_of!($h2r)),
                         (stringify!($h3), role_of!($h3r)),
+                    ], )*
+                    $( Opcode::$o4 => vec![
+                        (stringify!($i1), role_of!($i1r)),
+                        (stringify!($i2), role_of!($i2r)),
+                        (stringify!($i3), role_of!($i3r)),
+                        (stringify!($i4), role_of!($i4r)),
                     ], )*
                 }
             }
@@ -829,6 +858,7 @@ macro_rules! define_instrs {
                 $( Opcode::$o1, )*
                 $( Opcode::$o2, )*
                 $( Opcode::$o3, )*
+                $( Opcode::$o4, )*
             ];
 
             /// 按 opcode 组装。`Instruction::UnaryOp` / `BinaryOp` 携带**运行时 opcode**，
@@ -846,6 +876,12 @@ macro_rules! define_instrs {
                         $h1: into_field!($h1r, a),
                         $h2: into_field!($h2r, b),
                         $h3: into_field!($h3r, c),
+                    }, )*
+                    $( Opcode::$o4 => Instr::$o4 {
+                        $i1: into_field!($i1r, a),
+                        $i2: into_field!($i2r, b),
+                        $i3: into_field!($i3r, c),
+                        $i4: into_field!($i4r, Operand::Immd(0)),
                     }, )*
                 }
             }
@@ -888,6 +924,12 @@ macro_rules! define_instrs {
                         field_operand!($h2r, *$h2),
                         field_operand!($h3r, *$h3),
                     ]), )*
+                    $( Instr::$o4 { $i1, $i2, $i3, $i4 } => [
+                        field_operand!($i1r, *$i1),
+                        field_operand!($i2r, *$i2),
+                        field_operand!($i3r, *$i3),
+                        field_operand!($i4r, *$i4),
+                    ], )*
                 }
             }
 
@@ -961,7 +1003,6 @@ define_instrs! {
         New { callee: r, argc: n } @Call,
         MakeFuncObj { dst: w, func: n },
         Yield { dst: w, value: r } @Suspend,
-        YieldDelegate { dst: w, value: r } @Suspend,
         Await { dst: w, src: r } @Suspend,
         ToString { dst: w, src: r },
         ToNumber { dst: w, src: r },
@@ -1012,6 +1053,13 @@ define_instrs! {
         CallSpread { callee: r, this: r, args: r } @Call,
         CallSuperSpread { callee: r, this: r, args: r } @Call,
         NewSpread { dst: w, ctor: r, args: r } @Call
+    ;
+// ── arity 4 ──
+        // `result` is the completed `yield*` value; `sent` is the argument for
+        // the next delegate `next`. They are distinct SSA values and need
+        // distinct slots. `resume` is the absolute pc of the block after the
+        // whole `yield*`, used when a delegate result has `done:true`.
+        YieldDelegate { result: w, value: r, sent: r, resume: ja } @Suspend
 }
 
 impl fmt::Display for Instr {
@@ -2696,8 +2744,8 @@ mod tests {
         }
         assert_eq!(
             (rel, abs),
-            (5, 2),
-            "相对 5（Jump/BrIf×2/Try×2）、绝对 2（DelayedJump/ResumeExc）"
+            (5, 3),
+            "相对 5（Jump/BrIf×2/Try×2）、绝对 3（DelayedJump/ResumeExc/YieldDelegate.resume）"
         );
 
         // 两个类型各自的读取/回填写法（也顺便钉住"读不改变调用点"这一点）。

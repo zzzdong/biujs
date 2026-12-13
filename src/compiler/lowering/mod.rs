@@ -2269,6 +2269,9 @@ impl<'a> JSASTLower<'a> {
         // or `throw()` on the generator has to close it.
         self.builder.delegate_open(iter);
 
+        // `sent` feeds the next delegate `next`; `result` is the completed
+        // `yield*` value. An abrupt `return`/`throw` result with `done:true`
+        // writes `result` and resumes at `after_blk`.
         let sent = self.builder.alloc();
         self.builder
             .assign(sent, Value::Primitive(Primitive::Undefined));
@@ -2291,8 +2294,12 @@ impl<'a> JSASTLower<'a> {
         self.builder.br_if(is_done, done_blk, body_blk);
 
         self.builder.switch_to_block(body_blk);
-        let next_sent = self.builder.yield_delegate(step);
-        self.builder.assign(sent, next_sent);
+        self.builder.yield_delegate(
+            step,
+            Value::Block(after_blk),
+            result,
+            sent,
+        );
         self.builder.jump(cond_blk);
 
         self.builder.switch_to_block(done_blk);

@@ -4999,9 +4999,8 @@ pub(crate) fn promise_static_any(
                 // 命名字段解构：目的寄存器是 `Yield` 声明的第一个操作数，
                 // 不再依赖"槽位 0"这个位置约定。
                 match inst {
-                    Instr::Yield { dst, .. } | Instr::YieldDelegate { dst, .. } => {
-                        self.set_value(*dst, send)?;
-                    }
+                    Instr::Yield { dst, .. } => self.set_value(*dst, send)?,
+                    Instr::YieldDelegate { sent, .. } => self.set_value(*sent, send)?,
                     _ => {}
                 }
             }
@@ -5034,6 +5033,137 @@ pub(crate) fn promise_static_any(
     ///
     /// A parked `yield*` intercepts the completion first (ES 14.4.14 step 5):
     /// `return(v)` closes the delegate, `throw(e)` calls its `throw` method.
+    /// Re-park a generator at its `YieldDelegate` with the value produced by
+    /// a delegate's `return`/`throw` result whose `done` is false.
+    ///
+    /// ES 14.4.14 resumes the same delegation: the value becomes the result of
+    /// the `yield*`, so it must be written into the `YieldDelegate` destination
+    /// before the frame is stored again.
+    fn park_delegate_yield(
+        &mut self,
+        gen_value: &Value,
+        mut frame: crate::vm::object::SuspendedFrame,
+        value: Value,
+        module: &Module,
+    ) -> Value {
+        let func_id = match &frame.function_val {
+            Value::Object(obj) => obj.borrow().as_function().map(|f| f.func_id),
+            _ => None,
+        };
+        if let Some(dst) = func_id
+            .and_then(|id| module.functions.get(id as usize))
+            .and_then(|f| f.instructions.get(frame.pc))
+            .and_then(|inst| match inst {
+                Instr::YieldDelegate { sent, .. } => Some(sent),
+                _ => None,
+            })
+        {
+            if let Operand::Register(reg) = dst {
+                if let Some(slot) = frame.registers.get_mut(reg.as_usize()) {
+                    *slot = value.clone();
+                }
+            }
+        }
+        self.store_suspended_generator(
+            gen_value,
+            frame,
+            crate::vm::object::GeneratorState::SuspendedYield,
+        );
+        Self::iterator_result(&mut self.heap, value, false)
+    }
+
+    /// Park at `YieldDelegate` with the raw inner result object still intact.
+    /// Used when a delegate `throw` reports `done:false`: ES 14.4.14 step
+    /// 5.b.vi re-yields `innerResult` itself and reads no `value` property.
+    fn park_delegate_raw_result(
+        &mut self,
+        gen_value: &Value,
+        frame: crate::vm::object::SuspendedFrame,
+        result: Value,
+    ) -> Value {
+        self.store_suspended_generator(
+            gen_value,
+            frame,
+            crate::vm::object::GeneratorState::SuspendedYield,
+        );
+        result
+    }
+
+    /// Resume the body after a delegate result with `done:true`: the inner
+    /// `value` is the value of the `yield*` expression, so it goes into the
+    /// `YieldDelegate` destination just like `next(v)` would.
+    fn resume_delegate_with_value(
+        &mut self,
+        gen_value: &Value,
+        frame: crate::vm::object::SuspendedFrame,
+        value: Value,
+        saved: &SavedExecutionState,
+        delegate_depth: usize,
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        let (dst, resume_pc) = match &frame.function_val {
+            Value::Object(obj) => obj.borrow().as_function().map(|f| f.func_id),
+            _ => None,
+        }
+        .and_then(|id| module.functions.get(id as usize))
+        .and_then(|f| f.instructions.get(frame.pc))
+        .and_then(|inst| match inst {
+            Instr::YieldDelegate { result, resume, .. } => Some((
+                Some(*result),
+                resume.try_immd().map(|pc| pc as usize).unwrap_or(frame.pc + 1),
+            )),
+            _ => None,
+        })
+        .unwrap_or((None, frame.pc + 1));
+        self.restore_generator_frame(&frame, module)?;
+        if let Some(dst) = dst {
+            self.set_value(dst, value)?;
+        }
+        self.state.jump(resume_pc);
+        let closure_depth = self.state.closure_var_stack.len();
+        let run = self.run_generator_frame_or_complete(
+            saved,
+            closure_depth,
+            delegate_depth,
+            gen_value,
+            module,
+        )?;
+        Ok(self.finish_generator(gen_value, run))
+    }
+
+    /// Deliver an abrupt completion from the delegate protocol into the
+    /// generator body, so the body's own `try`/`finally` observes it.
+    fn resume_generator_after_error(
+        &mut self,
+        gen_value: &Value,
+        frame: crate::vm::object::SuspendedFrame,
+        err: RuntimeError,
+        saved: &SavedExecutionState,
+        delegate_depth: usize,
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        self.restore_generator_frame(&frame, module)?;
+        match self.deliver_into_frame(err, saved.frame_depth) {
+            Ok(()) => {
+                let closure_depth = self.state.closure_var_stack.len();
+                let run = self.run_generator_frame_or_complete(
+                    saved,
+                    closure_depth,
+                    delegate_depth,
+                    gen_value,
+                    module,
+                )?;
+                Ok(self.finish_generator(gen_value, run))
+            }
+            Err(err) => {
+                self.discard_generator_frame();
+                self.restore_execution_state(saved);
+                self.mark_generator_completed(gen_value);
+                Err(err)
+            }
+        }
+    }
+
     fn generator_abrupt(
         &mut self,
         id: u64,
@@ -5155,63 +5285,108 @@ pub(crate) fn promise_static_any(
                 }
             }
             Err(RuntimeError::Thrown(reason)) => {
-                // Step 5.b: a delegate with its own `throw` consumes the
-                // completion and the generator keeps going from there.
-                if let Some(iter) = frame.delegates.last().cloned() {
-                    let iter = self.delegate_js_iterator(&iter).unwrap_or(iter);
-                    let throw_method =
-                        self.get_member(&iter, &PropertyKey::well_known("throw").expect("well-known name"), module)?;
-                    if throw_method.is_callable() {
-                        let inner = self.invoke(&throw_method, iter, &[reason], module)?;
-                        if !inner.is_object() {
-                            self.mark_generator_completed(&gen_value);
-                            return Err(RuntimeError::TypeError(
-                                "iterator.throw() returned a non-object value".to_string(),
-                            ));
-                        }
-                        let done = self
-                            .get_member(&inner, &PropertyKey::well_known("done").expect("well-known name"), module)?
-                            .to_boolean();
-                        let value =
-                            self.get_member(&inner, &PropertyKey::well_known("value").expect("well-known name"), module)?;
-                        if !done {
-                            // The delegate produced another value: the generator
-                            // stays parked on it, right where it was.
-                            self.store_suspended_generator(
-                                &gen_value,
-                                frame,
-                                crate::vm::object::GeneratorState::SuspendedYield,
-                            );
-                            return Ok(Self::iterator_result(&mut self.heap, value, false));
-                        }
-                        self.mark_generator_completed(&gen_value);
-                        return Ok(Self::iterator_result(&mut self.heap, value, true));
-                    }
-                }
-                // No delegate `throw`: the completion lands on the `yield`
-                // itself, so the frame's own `try`/`finally` gets its chance.
-                self.restore_generator_frame(&frame, module)?;
-                match self.handle_throw(reason) {
-                    Ok(()) => {
-                        let closure_depth = self.current_frame_closure_depth();
-                        let run = self.run_generator_frame_or_complete(
-                            &saved,
-                            closure_depth,
-                            delegate_depth,
-                            &gen_value,
-                            module,
-                        )?;
-                        Ok(self.finish_generator(&gen_value, run))
-                    }
+                // ES 14.4.14 step 5.b: a delegate with its own `throw`
+                // consumes the completion; without one, `IteratorClose` runs
+                // before the protocol-violation TypeError.
+                let Some(wrapped) = frame.delegates.last().cloned() else {
+                    return self.resume_generator_after_error(
+                        &gen_value,
+                        frame,
+                        RuntimeError::Thrown(reason),
+                        &saved,
+                        delegate_depth,
+                        module,
+                    );
+                };
+                let iter = self.delegate_js_iterator(&wrapped)
+                    .unwrap_or_else(|| wrapped.clone());
+                let throw_method = match self.get_member(
+                    &iter,
+                    &PropertyKey::well_known("throw").expect("well-known name"),
+                    module,
+                ) {
+                    Ok(method) => method,
                     Err(err) => {
-                        // Nothing in the body caught it: the generator is over
-                        // and the exception belongs to the caller.
-                        self.discard_generator_frame();
-                        self.restore_execution_state(&saved);
-                        self.mark_generator_completed(&gen_value);
-                        Err(err)
+                        return self.resume_generator_after_error(
+                            &gen_value, frame, err, &saved, delegate_depth, module
+                        )
                     }
+                };
+                if throw_method.is_undefined() || throw_method.is_null() {
+                    // Close first, and let a throwing `return()` replace the
+                    // protocol violation (ES 14.4.14 step 5.b.iii.2).
+                    frame.delegates.pop();
+                    let err = match self.iterator_close(wrapped, None, false, module) {
+                        Ok(()) => RuntimeError::TypeError(
+                            "iterator does not have a throw method".to_string(),
+                        ),
+                        Err(err) => err,
+                    };
+                    return self.resume_generator_after_error(
+                        &gen_value, frame, err, &saved, delegate_depth, module
+                    );
                 }
+                if !throw_method.is_callable() {
+                    let err = RuntimeError::TypeError(
+                        "iterator.throw is not a function".to_string(),
+                    );
+                    return self.resume_generator_after_error(
+                        &gen_value, frame, err, &saved, delegate_depth, module
+                    );
+                }
+                let inner = match self.invoke(&throw_method, iter, &[reason], module) {
+                    Ok(inner) => inner,
+                    Err(err) => {
+                        return self.resume_generator_after_error(
+                            &gen_value, frame, err, &saved, delegate_depth, module
+                        )
+                    }
+                };
+                if !inner.is_object() {
+                    let err = RuntimeError::TypeError(
+                        "iterator.throw() returned a non-object value".to_string(),
+                    );
+                    return self.resume_generator_after_error(
+                        &gen_value, frame, err, &saved, delegate_depth, module
+                    );
+                }
+                let done = match self.get_member(
+                    &inner,
+                    &PropertyKey::well_known("done").expect("well-known name"),
+                    module,
+                ) {
+                    Ok(done) => done.to_boolean(),
+                    Err(err) => {
+                        return self.resume_generator_after_error(
+                            &gen_value, frame, err, &saved, delegate_depth, module
+                        )
+                    }
+                };
+                if !done {
+                    // ES 14.4.14 step 5.b.vi: re-yield the whole result object.
+                    // Reading `value` here would observe a getter too early.
+                    return Ok(self.park_delegate_raw_result(&gen_value, frame, inner));
+                }
+                let value = match self.get_member(
+                    &inner,
+                    &PropertyKey::well_known("value").expect("well-known name"),
+                    module,
+                ) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        return self.resume_generator_after_error(
+                            &gen_value, frame, err, &saved, delegate_depth, module
+                        )
+                    }
+                };
+                self.resume_delegate_with_value(
+                    &gen_value,
+                    frame,
+                    value,
+                    &saved,
+                    delegate_depth,
+                    module,
+                )
             }
             Err(other) => Err(other),
         }
