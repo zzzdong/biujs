@@ -59,9 +59,14 @@ impl Trace for PromiseJob {
                 reaction.trace(out);
                 argument.trace(out);
             }
-            PromiseJob::Thenable { promise, thenable } => {
+            PromiseJob::Thenable {
+                promise,
+                thenable,
+                then,
+            } => {
                 promise.trace(out);
                 thenable.trace(out);
+                then.trace(out);
             }
         }
     }

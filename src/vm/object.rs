@@ -2933,6 +2933,10 @@ pub struct PromiseObject {
     /// it in their native name, and `then` needs it to find the target back.
     pub id: u64,
     pub state: PromiseState,
+    /// ES 27.2.1.3 `AlreadyResolved`: set as soon as either resolving
+    /// function is called, before a thenable job is enqueued. Distinct from
+    /// `state`: a resolved-but-not-yet-settled promise is still `Pending`.
+    pub already_resolved: bool,
     /// The fulfilment value, or the rejection reason. `Undefined` while pending.
     pub value: Value,
     pub reactions: Vec<PromiseReaction>,
@@ -2948,6 +2952,7 @@ impl PromiseObject {
         Self {
             id,
             state: PromiseState::Pending,
+            already_resolved: false,
             value: Value::Undefined,
             reactions: Vec::new(),
             base,

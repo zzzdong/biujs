@@ -3066,16 +3066,41 @@ pub(crate) fn promise_static_any(
     /// The promise resolution procedure (`ResolvePromise`, ES 27.2.1.3.2) as
     /// far as this engine can go: adopt a real promise, queue a job for a
     /// foreign thenable, otherwise fulfil.
-    fn promise_resolve(
+    pub(crate) fn promise_resolve(
         &mut self,
         promise: &Gc<Object>,
         value: Value,
         module: &Module,
     ) {
+        if self.claim_promise_resolution(promise) {
+            self.promise_resolve_inner(promise, value, module);
+        }
+    }
+
+    /// Resolve using a fresh resolving-function pair (the one created by
+    /// `PromiseResolveThenableJob`): its own `AlreadyResolved` is unset, so
+    /// settlement proceeds even though the original pair was claimed.
+    pub(crate) fn promise_resolve_job(
+        &mut self,
+        promise: &Gc<Object>,
+        value: Value,
+        module: &Module,
+    ) {
+        self.promise_resolve_inner(promise, value, module);
+    }
+
+    fn promise_resolve_inner(
+        &mut self,
+        promise: &Gc<Object>,
+        value: Value,
+        module: &Module,
+    ) {
+        // The Promise Resolve Function follows spec step 6 for self-resolution
+        // and then always reads `then` — even for a native promise, whose
+        // `then` may have been overridden. The `IsPromise` fast path belongs
+        // only to the `PromiseResolve` abstract operation (`Promise.resolve`).
         if let Some(existing) = self.as_promise(&value) {
             if Gc::ptr_eq(&existing, promise) {
-                // `resolve(p)` with p itself: a chaining cycle (ES 27.2.1.3.2
-                // step 6.1) is a TypeError.
                 let reason = crate::vm::realm::runtime_error_to_js_error(
                     &mut self.heap,
                     &RuntimeError::TypeError("Chaining cycle detected".to_string()),
@@ -3083,45 +3108,8 @@ pub(crate) fn promise_static_any(
                 self.promise_settle(promise, PromiseState::Rejected, reason);
                 return;
             }
-            // Adopt by forwarding: a reaction with no handlers passes the
-            // settlement straight through to `promise` (ES 27.2.2.1 step 9).
-            // The forwarding reaction settles `promise` itself, so its capability
-            // is the one built from that promise's id.
-            let forwarding = PromiseReaction {
-                on_fulfilled: None,
-                on_rejected: None,
-                capability: self.capability_for_promise(promise),
-            };
-            let settled = {
-                let borrowed = existing.borrow();
-                let p = borrowed.as_promise().expect("promise");
-                if p.is_pending() {
-                    None
-                } else {
-                    Some((p.state, p.value.clone()))
-                }
-            };
-            match settled {
-                None => existing
-                    .borrow_mut()
-                    .as_promise_mut()
-                    .expect("promise")
-                    .reactions
-                    .push(forwarding),
-                Some((state, value)) => self.state.promise_jobs.push_back(PromiseJob::Reaction {
-                    reaction: forwarding,
-                    argument: value,
-                    fulfilled: state == PromiseState::Fulfilled,
-                }),
-            }
-            return;
         }
-        // `ResolvePromise` step 8: an object (or function) with a callable
-        // `then` is adopted through a job that calls `thenable.then(...)`.
         if matches!(value, Value::Object(_)) {
-            // `Get(x, "then")` 的 abrupt completion **rejects** the promise
-            // (27.2.1.3.2 第 8 步 → 第 9 步)。以前 `if let Ok(then)` 把它吞掉，
-            // 于是 `resolve({ get then() { throw e } })` 兑现成那个对象。
             match self.get_member(
                 &value,
                 &PropertyKey::well_known("then").expect("well-known name"),
@@ -3129,9 +3117,12 @@ pub(crate) fn promise_static_any(
             ) {
                 Ok(then) => {
                     if then.is_callable() {
+                        // ES 27.2.1.9 captures `thenAction` when the job is
+                        // enqueued; changing `then` afterwards must not matter.
                         self.state.promise_jobs.push_back(PromiseJob::Thenable {
                             promise: *promise,
                             thenable: value,
+                            then,
                         });
                         return;
                     }
@@ -3546,6 +3537,26 @@ pub(crate) fn promise_static_any(
         Some(Ok(Value::Undefined))
     }
 
+    /// Claim a promise's single resolution (ES 27.2.1.3 `AlreadyResolved`).
+    /// Resolve and reject share this flag; internal settlements bypass it
+    /// because their resolving function already claimed the promise.
+    fn claim_promise_resolution(&self, promise: &Gc<Object>) -> bool {
+        let mut borrowed = promise.borrow_mut();
+        let p = borrowed.as_promise_mut().expect("promise");
+        if p.already_resolved {
+            false
+        } else {
+            p.already_resolved = true;
+            true
+        }
+    }
+
+    pub(crate) fn promise_reject(&mut self, promise: &Gc<Object>, value: Value) {
+        if self.claim_promise_resolution(promise) {
+            self.promise_settle(promise, PromiseState::Rejected, value);
+        }
+    }
+
     fn promise_settle(
         &mut self,
         promise: &Gc<Object>,
@@ -3715,7 +3726,7 @@ pub(crate) fn promise_static_any(
                     argument,
                     fulfilled,
                 } => (reaction, argument, fulfilled),
-                PromiseJob::Thenable { promise, thenable } => {
+                PromiseJob::Thenable { promise, thenable, then } => {
                     // ES 27.2.1.9: call `thenable.then(resolveFn, rejectFn)` with
                     // functions that resolve/reject the adopting promise.
                     let id = promise.borrow().as_promise().expect("promise").id;
@@ -3723,26 +3734,14 @@ pub(crate) fn promise_static_any(
                         Self::native_state_fn(
                             &mut self.heap,
                             &format!("__promise_resolve__{id}"),
-                            crate::vm::native::NativeState::PromiseResolve(id),
+                            crate::vm::native::NativeState::PromiseResolveJob(id),
                         1, "");
                     let reject =
                         Self::native_state_fn(
                             &mut self.heap,
                             &format!("__promise_reject__{id}"),
-                            crate::vm::native::NativeState::PromiseReject(id),
+                            crate::vm::native::NativeState::PromiseRejectJob(id),
                         1, "");
-                    let then = match self.get_member(
-                        &thenable,
-                        &PropertyKey::well_known("then").expect("well-known name"),
-                        module,
-                    ) {
-                        Ok(then) => then,
-                        Err(err) => {
-                            let value = self.error_value(err);
-                            self.promise_settle(&promise, PromiseState::Rejected, value);
-                            continue;
-                        }
-                    };
                     // A throwing `then` rejects the adopting promise.
                     if let Err(err) = self.invoke(&then, thenable, &[resolve, reject], module) {
                         let value = self.error_value(err);
@@ -3840,7 +3839,7 @@ pub(crate) fn promise_static_any(
             Ok(_) => {}
             Err(err) => {
                 let value = self.error_value(err);
-                self.promise_settle(&promise, PromiseState::Rejected, value);
+                self.promise_reject(&promise, value);
             }
         }
         Ok(Self::promise_value(&promise))
@@ -7815,6 +7814,8 @@ pub enum PromiseJob {
     Thenable {
         promise: Gc<Object>,
         thenable: Value,
+        /// The `then` function captured when the job was enqueued.
+        then: Value,
     },
 }
 
