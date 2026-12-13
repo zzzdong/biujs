@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 + for-of/assignment 18 条改善；TA 24 / class 16 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 + for-of/assignment 19 条改善；TA 24 / class 16 待续 |
 
 ## 下一步
 
@@ -796,6 +796,15 @@ key，导致目标求值的 throw 多走一步迭代器（用例期望 `nextCoun
 2 条改善，for-of 622→623、assignment 348→349，基线已刷新。B9 累计 110 条
 改善。剩余 `thrw` 用例现在只剩“异常逃逸时关闭”，可与 `iterator.next()`
 抛错豁免一起收口。
+
+B9-IteratorClose-throw（2026-12-13）：异常关闭的两类豁免改用“提前撤销登记”
+表达，不再需要跨帧来源标记：调用 `iterator.next()` 前先摘下当前解构迭代器，
+只有成功返回才放回（`IteratorStep` 自身抛错不关闭）；rest 目标的 PutValue
+之前也撤销登记（赋值抛错不关闭）。其余 throw 在 `handle_throw` 入口以
+`over_abrupt` 关闭当前帧仍登记的迭代器，外层 `try` 是否捕获都不影响，
+原异常不会被 `return()` 替换。定向 49→48，全量
+18413-11137-311（98.34%，护栏 0/0/3，墙钟 115.7s / 100.3s），无回退、
+1 条改善，assignment 349→350，基线已刷新。B9 累计 111 条改善。
 
 ## 每批验收
 

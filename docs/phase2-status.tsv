@@ -4,7 +4,7 @@
 # guards: timeout 0 step-limit 0 memory 3 (TEST262_TIMEOUT_MS=15000 TEST262_STEP_LIMIT=0 TEST262_MEMORY_MB=384)
 language/statements/for-of	623	99	29
 language/statements/for-in	73	34	8
-language/expressions/assignment	349	116	20
+language/expressions/assignment	350	116	19
 language/expressions/bitwise-xor	22	8	0
 language/expressions/conditional	18	4	0
 language/expressions/equals	35	11	1
