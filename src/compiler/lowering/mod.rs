@@ -5165,6 +5165,10 @@ impl<'a> JSASTLower<'a> {
                     self.bind_pattern(&rest.argument, rest_arr, publish_global);
                 } else if let Some(has_next) = last_has_next {
                     self.emit_iterator_close_if(has_next, it);
+                } else {
+                    // Empty array pattern: no `IterateNext` happened, but the
+                    // source still owes an unconditional `IteratorClose`.
+                    self.builder.iterator_close(it);
                 }
             }
             _ => {
@@ -5415,6 +5419,9 @@ impl<'a> JSASTLower<'a> {
             self.bind_assignment_target(&rest.target, rest_arr);
         } else if let Some(has_next) = last_has_next {
             self.emit_iterator_close_if(has_next, it);
+        } else {
+            // An empty `[] = value` still calls `iterator.return()`.
+            self.builder.iterator_close(it);
         }
     }
 
