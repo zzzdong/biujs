@@ -1878,6 +1878,19 @@ impl VM {
     ///
     /// 建结果的构造器走 `@@species`（`TypedArraySpeciesCreate`），所以子类化视图
     /// 也能拿到自己类型的新实例。
+    /// 回调族每次迭代**实时读**元素（ES 23.2.3.x 的 TypedArray 方法与
+    /// Array 不同：回调写入视图后，后续迭代看到的是新值）。
+    fn ta_element_now(receiver: &Value, i: usize) -> Value {
+        let Value::Object(o) = receiver else {
+            return Value::Undefined;
+        };
+        let borrowed = o.borrow();
+        borrowed
+            .as_typed_array()
+            .map(|ta| ta.get_element(i))
+            .unwrap_or(Value::Undefined)
+    }
+
     pub(crate) fn try_typedarray_callback_method(
         &mut self,
         receiver: &Value,
@@ -1951,7 +1964,9 @@ impl VM {
             };
             let from = self.to_integer_or_infinity_arg(args.get(1), default, module)?;
             let mut dispatch_args = args.to_vec();
-            if dispatch_args.len() < 2 {
+            // 无参调用（如 `a.indexOf()`）需要补到两个位置：searchElement
+            // 与 fromIndex，否则写 [1] 越界（AGENTS §5.1 崩溃优先）。
+            while dispatch_args.len() < 2 {
                 dispatch_args.push(Value::Undefined);
             }
             dispatch_args[1] = Value::Number(from as f64);
@@ -2142,7 +2157,8 @@ impl VM {
                 return Ok(Some(Value::string(&out)));
             }
             "forEach" => {
-                for (i, e) in elements.iter().enumerate() {
+                for i in 0..len {
+                    let e = Self::ta_element_now(receiver, i);
                     self.invoke(
                         &callback,
                         this_arg.clone(),
@@ -2155,7 +2171,8 @@ impl VM {
             // `some` / `every` 只差"命中即返回哪一个布尔"。
             "some" | "every" => {
                 let hit = method == "some";
-                for (i, e) in elements.iter().enumerate() {
+                for i in 0..len {
+                    let e = Self::ta_element_now(receiver, i);
                     let r = self.invoke(
                         &callback,
                         this_arg.clone(),
@@ -2169,7 +2186,8 @@ impl VM {
                 Ok(Some(Value::Bool(!hit)))
             }
             "find" => {
-                for (i, e) in elements.iter().enumerate() {
+                for i in 0..len {
+                    let e = Self::ta_element_now(receiver, i);
                     let r = self.invoke(
                         &callback,
                         this_arg.clone(),
@@ -2183,7 +2201,8 @@ impl VM {
                 Ok(Some(Value::Undefined))
             }
             "findIndex" => {
-                for (i, e) in elements.iter().enumerate() {
+                for i in 0..len {
+                    let e = Self::ta_element_now(receiver, i);
                     let r = self.invoke(
                         &callback,
                         this_arg.clone(),
@@ -2198,7 +2217,8 @@ impl VM {
             }
             "map" => {
                 let mut out = Vec::with_capacity(len);
-                for (i, e) in elements.iter().enumerate() {
+                for i in 0..len {
+                    let e = Self::ta_element_now(receiver, i);
                     let v = self.invoke(
                         &callback,
                         this_arg.clone(),
@@ -2215,7 +2235,8 @@ impl VM {
             }
             "filter" => {
                 let mut kept = Vec::new();
-                for (i, e) in elements.iter().enumerate() {
+                for i in 0..len {
+                    let e = Self::ta_element_now(receiver, i);
                     let r = self.invoke(
                         &callback,
                         this_arg.clone(),
@@ -2233,7 +2254,8 @@ impl VM {
             }
             // `findLast` / `findLastIndex`：从**末尾**往前找第一个命中的。
             "findLast" => {
-                for (i, e) in elements.iter().enumerate().rev() {
+                for i in (0..len).rev() {
+                    let e = Self::ta_element_now(receiver, i);
                     let r = self.invoke(
                         &callback,
                         this_arg.clone(),
@@ -2247,7 +2269,8 @@ impl VM {
                 Ok(Some(Value::Undefined))
             }
             "findLastIndex" => {
-                for (i, e) in elements.iter().enumerate().rev() {
+                for i in (0..len).rev() {
+                    let e = Self::ta_element_now(receiver, i);
                     let r = self.invoke(
                         &callback,
                         this_arg.clone(),
@@ -2408,12 +2431,14 @@ impl VM {
                     (elements[order[0]].clone(), 1usize)
                 };
                 for i in order.into_iter().skip(skip) {
+                    let current = Self::ta_element_now(receiver, i);
+                    acc.push(&current);
                     acc_val = self.invoke(
                         &callback,
                         Value::Undefined,
                         &[
                             acc_val.clone(),
-                            elements[i].clone(),
+                            current.clone(),
                             Value::Number(i as f64),
                             receiver.clone(),
                         ],
@@ -2474,9 +2499,40 @@ impl VM {
                 s
             }
         } else {
-            ctor.clone()
+            // ES 9.4.2.3 step 3：constructor 不是 Object（string/null 已另行
+            // 处理；number/bool/symbol 都落到这里）时 IsConstructor 为 false。
+            return Err(RuntimeError::TypeError(
+                "species constructor is not an object".to_string(),
+            ));
         };
-        self.construct(&species, ctor_args, module)
+        let created = self.construct(&species, ctor_args, module)?;
+        // ES 22.2.4.6 TypedArrayCreate step 2：ValidateTypedArray —— species
+        // 构造器返回普通 Array 等时必须 TypeError，不能静默写出空视图。
+        let Value::Object(created_obj) = &created else {
+            return Err(RuntimeError::TypeError(
+                "species constructor did not return a TypedArray".to_string(),
+            ));
+        };
+        let created_len = created_obj
+            .borrow()
+            .as_typed_array()
+            .map(|ta| ta.length)
+            .ok_or_else(|| {
+                RuntimeError::TypeError(
+                    "species constructor did not return a TypedArray".to_string(),
+                )
+            })?;
+        // ES 22.2.4.6 step 3: TypedArrayCreate 的 argumentList 单参数情形要求
+        // 新视图长度不小于请求长度。
+        if ctor_args.len() == 1
+            && let Value::Number(requested) = ctor_args[0]
+            && (created_len as f64) < requested
+        {
+            return Err(RuntimeError::TypeError(
+                "species constructor returned a TypedArray that is too short".to_string(),
+            ));
+        }
+        Ok(created)
     }
 
     /// 把一批值写进已按 `len` 建好的视图（元素会按视图类型做数值转换）。

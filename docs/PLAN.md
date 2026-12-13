@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 已做 unscopables/ToObject/gOPD（7 条改善）；Symbol/Proxy/Promise/yield*/TypedArray/class 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 已做小项 7 条 + TypedArray 24 条改善；Proxy/Promise/yield*/Symbol/class 待续 |
 
 ## 下一步
 
@@ -643,8 +643,19 @@ symbol key 导致 Array 套件全崩，按逐 test ID 定位后改用 `PropertyK
 显式 id。三级 lib 301 / features 718 / guards 10 / golden 1，全绿；
 全量 18309-11137-415（97.78%，护栏 0/0/3，墙钟 81.3s / 80.5s），
 逐 test ID 无回退、7 条改善，基线已刷新。
-剩余子项按失败规模排序：TypedArray 57 / Proxy 32 / yield* 21 /
-class super 16 / Promise 16 / Symbol 3。
+
+B9-TypedArray（2026-12-13）：定向 57 条失败按根因聚为 6 组并逐组修：
+① 无参 `indexOf/lastIndexOf/includes` 的 `dispatch_args[1]` 越界 panic（3 条，
+   AGENTS §5.1 崩溃优先）；② getter name 用内部常量 `__ta_*__`，改为
+   规范名 `get buffer` / `get length` 等（5 条）；③ 回调族（map/filter/
+   forEach/some/every/find/findIndex/reduce/reduceRight）错误地用了元素快照，
+   TypedArray 规范要求回调写入后实时读新值，改为逐次 `ta_element_now`（9 条）；
+   ④ `TypedArraySpeciesCreate` 补 ValidateTypedArray、非 Object 的
+   `constructor` 抛 TypeError、结果视图长度不足抛 TypeError（7 条）。
+三级全绿；全量 18333-11137-391（97.91%，护栏 0/0/3，墙钟 83.6s / 82.7s），
+逐 test ID 无回退、24 条改善，TypedArray 套件 617→641，基线已刷新。
+剩余 33 条集中在大缓冲区 detached 检查顺序、参数 ToInteger 可观察性、
+from/set/sort 边界，以及 yield*/Proxy/Promise/Symbol/class 子项。
 
 ## 每批验收
 

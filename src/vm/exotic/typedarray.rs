@@ -12,17 +12,17 @@ use crate::vm::value::Value;
 /// Getter names. A getter is reached as a *call* with the receiver as `this`, so
 /// each one validates the receiver itself — the same shape `Map.prototype.size`
 /// uses.
-pub const TA_LENGTH_NATIVE: &str = "__ta_length__";
-pub const TA_BYTE_LENGTH_NATIVE: &str = "__ta_byte_length__";
-pub const TA_BYTE_OFFSET_NATIVE: &str = "__ta_byte_offset__";
-pub const TA_BUFFER_NATIVE: &str = "__ta_buffer__";
-pub const AB_BYTE_LENGTH_NATIVE: &str = "__ab_byte_length__";
+pub const TA_LENGTH_NATIVE: &str = "get length";
+pub const TA_BYTE_LENGTH_NATIVE: &str = "get byteLength";
+pub const TA_BYTE_OFFSET_NATIVE: &str = "get byteOffset";
+pub const TA_BUFFER_NATIVE: &str = "get buffer";
+pub const AB_BYTE_LENGTH_NATIVE: &str = "get byteLength";
 
 /// `DataView` prototype getter names (reached as accessors, receiver arrives as
 /// `this` — same shape as the TypedArray getters).
-pub const DV_BUFFER_NATIVE: &str = "__dv_buffer__";
-pub const DV_BYTE_LENGTH_NATIVE: &str = "__dv_byte_length__";
-pub const DV_BYTE_OFFSET_NATIVE: &str = "__dv_byte_offset__";
+pub const DV_BUFFER_NATIVE: &str = "get buffer";
+pub const DV_BYTE_LENGTH_NATIVE: &str = "get byteLength";
+pub const DV_BYTE_OFFSET_NATIVE: &str = "get byteOffset";
 
 /// Element type of a `DataView` access. Unlike `TypedArrayKind` these read *bytes*
 /// at an absolute offset rather than elements, so the enum only needs the byte
@@ -175,7 +175,7 @@ pub const TYPED_ARRAY_KINDS: [TypedArrayKind; 9] = [
 /// （ES 23.2.3.32）：它**不是**常量，而是返回接收者自己的 TypedArray 名
 /// （`new Uint8Array()[Symbol.toStringTag] === "Uint8Array"`）；接收者没有
 /// [[TypedArrayName]]（例如 `%TypedArray%.prototype` 本身）时返回 undefined。
-pub const TA_TO_STRING_TAG_NATIVE: &str = "__ta_to_string_tag__";
+pub const TA_TO_STRING_TAG_NATIVE: &str = "get [Symbol.toStringTag]";
 
 /// `get [Symbol.toStringTag]` 的实现：返回接收者的 TypedArray 名，否则 undefined。
 pub fn ta_to_string_tag(this: &Value) -> Result<Value, RuntimeError> {
