@@ -78,7 +78,18 @@ impl GlobalBuiltin {
             Self::Array => crate::vm::convert::array_constructor(&mut vm.heap, args),
             Self::Boolean => crate::vm::convert::boolean_constructor(args),
             Self::Function => crate::vm::convert::function_constructor(&mut vm.heap, args),
-            Self::Symbol => crate::vm::symbols::symbol_constructor(&mut vm.heap, args),
+            Self::Symbol => {
+                // ES 19.4.1.1 ToString(description) 可以重入脚本；对象参数必须
+                // 经 RuntimeOps 的标准 ToPrimitive("string") 而不是在这里猜。
+                let description = match args.first() {
+                    Some(value) if !matches!(value, Value::Undefined) => {
+                        let mut ops = crate::vm::runtime_ops::RuntimeOps::new(vm, module);
+                        Some(ops.to_string(value)?)
+                    }
+                    _ => None,
+                };
+                crate::vm::symbols::symbol_constructor_from_description(description)
+            }
             Self::Date => crate::vm::exotic::date::date_as_function(&mut vm.heap, args),
             Self::RegExp => {
                 crate::vm::exotic::regexp::regexp_construct_value(&mut vm.heap, args, None)
@@ -510,6 +521,7 @@ pub(crate) enum VmSlot {
     ErrorCtor(crate::vm::convert::ErrorType),
     ObjectProtoValueOf,
     SymbolProtoValueOf,
+    SymbolFor,
     ToPropertyKey,
     NumberCtor,
     FunctionToString,
@@ -955,6 +967,18 @@ impl VmSlot {
                 crate::vm::symbols::symbol_to_primitive(this)
             });
         }
+        if matches!(self, VmSlot::SymbolFor) {
+            return NativeEntry::Vm(|vm, _this, args, module| {
+                let key_value = args.first().cloned().unwrap_or(Value::Undefined);
+                // ES 19.4.2.2 `Symbol.for(key)`：ToString(key) 可抛，且是
+                // 可重入调用；注册表查插仍由纯 VM 函数完成。
+                let key = {
+                    let mut ops = crate::vm::runtime_ops::RuntimeOps::new(vm, module);
+                    ops.to_string(&key_value)?
+                };
+                Ok(crate::vm::symbols::symbol_for_key(&key))
+            });
+        }
         if matches!(self, VmSlot::ToPropertyKey) {
             return NativeEntry::Vm(|vm, _this, args, module| {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
@@ -1308,6 +1332,7 @@ impl VmSlot {
             | VmSlot::ObjectProtoToLocaleString
             | VmSlot::ObjectProtoValueOf
             | VmSlot::SymbolProtoValueOf
+            | VmSlot::SymbolFor
             | VmSlot::ToPropertyKey
             | VmSlot::NumberCtor
             | VmSlot::FunctionToString

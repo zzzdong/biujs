@@ -201,7 +201,7 @@ pub fn register_wrapper_prototype(heap: &mut Heap, name: &'static str, proto: Gc
 pub use string::{
     split_string, string_constructor, string_from_char_code, string_from_code_point,
 };
-pub use symbol::symbol_constructor;
+pub use symbol::symbol_constructor_from_description;
 pub use symbol::{
     HAS_INSTANCE_SYMBOL_ID, MATCH_SYMBOL_ID, REPLACE_SYMBOL_ID, SEARCH_SYMBOL_ID,
     SPECIES_SYMBOL_ID, SPLIT_SYMBOL_ID, SYMBOL_DESCRIPTION_NATIVE, TO_PRIMITIVE_SYMBOL_ID,

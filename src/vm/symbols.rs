@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::RuntimeError;
 use crate::vm::property::PropertyKey;
-use crate::vm::gc::Heap;
 use crate::vm::value::{SymbolData, Value};
 
 // Global counter for unique Symbol IDs
@@ -131,6 +130,22 @@ where
     SYMBOL_REGISTRY.with(f)
 }
 
+/// `Symbol.for` 的注册表部分；键已经是 ToString 的结果，因此这里不再需要
+/// 执行用户代码，也不需要 `Heap`。
+pub fn symbol_for_key(key: &str) -> Value {
+    with_registry(|registry| {
+        if let Some(existing) = registry.borrow().get(key) {
+            return existing.clone();
+        }
+
+        let id = SYMBOL_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let symbol_data = SymbolData::new_registered(Some(key.to_string()), id);
+        let symbol = Value::Symbol(Rc::new(symbol_data));
+        register_symbol_value(&symbol);
+        registry.borrow_mut().insert(key.to_string(), symbol.clone());
+        symbol
+    })
+}
 
 /// `Symbol.prototype[@@toPrimitive]`：thisSymbolValue 后原样返回 Symbol。
 pub fn symbol_to_primitive(obj: &Value) -> Result<Value, RuntimeError> {
@@ -173,31 +188,12 @@ pub fn symbol_description(obj: &Value) -> Result<Value, RuntimeError> {
 }
 
 
-/// Symbol constructor: Symbol(description?)
-pub fn symbol_constructor(_heap: &mut Heap, args: &[Value]) -> Result<Value, RuntimeError> {
-    // Get optional description argument
-    let description = if args.is_empty() {
-        None
-    } else {
-        match &args[0] {
-            Value::Undefined => None,
-            Value::Null => Some("null".to_string()),
-            Value::Bool(b) => Some(b.to_string()),
-            Value::Number(n) => Some(crate::vm::convert::format_number(*n)),
-            Value::String(s) => Some(s.to_string()),
-            Value::Symbol(_) => {
-                return Err(RuntimeError::TypeError(
-                    "Cannot convert a Symbol value to a string".to_string(),
-                ));
-            }
-            _ => Some("[object Object]".to_string()),
-        }
-    };
-
-    // Generate unique ID
+/// 由一个已经完成 ToString 的描述创建符号（ES 19.4.1.1 的最后一步）。
+///
+/// 转换本身必须由调用方通过 `RuntimeOps::to_string` 完成：描述可以是对象，
+/// 其 `toString` / `valueOf` 会重入脚本。这里只负责分配身份并登记值。
+pub fn symbol_constructor_from_description(description: Option<String>) -> Result<Value, RuntimeError> {
     let id = SYMBOL_COUNTER.fetch_add(1, Ordering::SeqCst);
-
-    // Create Symbol value
     let symbol_data = SymbolData::new(description, id);
     let symbol = Value::Symbol(Rc::new(symbol_data));
     register_symbol_value(&symbol);

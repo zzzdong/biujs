@@ -1,61 +1,11 @@
 //! Symbol builtin implementation
 
-use std::rc::Rc;
-use std::sync::atomic::Ordering;
-
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
-use crate::vm::object::{JSObject, NativeFunctionObject};
+use crate::vm::object::NativeFunctionObject;
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
-use crate::vm::value::{SymbolData, Value};
+use crate::vm::value::Value;
 pub use crate::vm::symbols::*;
-
-pub use crate::vm::symbols::symbol_constructor;
-
-/// Symbol.for(key) - returns a Symbol from the global registry
-pub fn symbol_for(args: &[Value]) -> Result<Value, RuntimeError> {
-    if args.is_empty() {
-        return Err(RuntimeError::TypeError(
-            "Symbol.for requires a key argument".to_string(),
-        ));
-    }
-
-    // Convert argument to string key
-    let key = match &args[0] {
-        Value::String(s) => s.to_string(),
-        Value::Undefined => "undefined".to_string(),
-        Value::Null => "null".to_string(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => format_number(*n),
-        Value::Symbol(_) => {
-            return Err(RuntimeError::TypeError(
-                "Cannot use Symbol as key for Symbol.for".to_string(),
-            ));
-        }
-        _ => args[0].to_string(),
-    };
-
-    // Check global registry first
-    with_registry(|registry| {
-        {
-            let borrowed = registry.borrow();
-            if let Some(existing) = borrowed.get(&key) {
-                return Ok(existing.clone());
-            }
-        } // Release borrow
-
-        // Create new symbol and register it
-        let id = SYMBOL_COUNTER.fetch_add(1, Ordering::SeqCst);
-        // A registered symbol: it may not be used as a weak-collection key.
-        let symbol_data = SymbolData::new_registered(Some(key.clone()), id);
-        let symbol = Value::Symbol(Rc::new(symbol_data));
-        register_symbol_value(&symbol);
-
-        registry.borrow_mut().insert(key, symbol.clone());
-
-        Ok(symbol)
-    })
-}
 
 /// Symbol.keyFor(sym) - returns the key from the global registry
 pub fn symbol_key_for(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -175,15 +125,11 @@ pub fn register_symbol_prototype(proto: &Gc<Object>, heap: &mut Heap) {
 /// Register Symbol static methods
 pub fn register_symbol_statics(symbol_fn: &Value, symbol_proto: &Gc<Object>, heap: &mut Heap) {
     if let Value::Object(obj) = symbol_fn {
-        // `for` / `keyFor` 是纯实现，函数对象自带 `NativeEntry::Heap`。
-        use crate::vm::native::{HeapImpl, NativeEntry};
-        let pure: &[(&str, usize, HeapImpl)] = &[
-            ("for", 1, |_h, _t, a| symbol_for(a)),
-            ("keyFor", 1, |_h, _t, a| symbol_key_for(a)),
-        ];
-        for (name, length, f) in pure {
-            super::set_static_method_impl(symbol_fn, name, heap, NativeEntry::Heap(*f), *length, name);
-        }
+        // `for` 的 ToString(key) 可重入脚本，走 VM 槽位；`keyFor` 仍是纯实现。
+        use crate::vm::native::{HeapImpl, NativeEntry, VmSlot};
+        super::set_static_method_impl(symbol_fn, "for", heap, VmSlot::SymbolFor.entry(), 1, "for");
+        let key_for: HeapImpl = |_h, _t, a| symbol_key_for(a);
+        super::set_static_method_impl(symbol_fn, "keyFor", heap, NativeEntry::Heap(key_for), 1, "keyFor");
 
         // Set Symbol.prototype
         obj.borrow_mut().define_property(heap, PropertyKey::well_known("prototype").expect("well-known name"),
@@ -191,8 +137,6 @@ pub fn register_symbol_statics(symbol_fn: &Value, symbol_proto: &Gc<Object>, hea
         );
     }
 }
-
-pub use crate::vm::convert::format_number;
 
 
 /// Symbol.prototype.toString() implementation
