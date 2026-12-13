@@ -34,7 +34,7 @@
 | B6 | 字符串 WTF-8 化 | 完成（2026-12-13） | Wtf8Buf 核心类型一次铺开；oxc 解码；孤立代理往返；1 条改善 |
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
-| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 + for-of/assignment 6 条改善；TA 24 / class 16 待续 |
+| B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 + for-of/assignment 16 条改善；TA 24 / class 16 待续 |
 
 ## 下一步
 
@@ -776,6 +776,16 @@ B9-IteratorClose-empty（2026-12-13）：聚合后 `for-of` 38 条与 `assignmen
 18400-11137-324（98.27%，护栏 0/0/3，墙钟 85.2s / 91.0s），无回退、
 6 条改善，for-of 614→617、assignment 340→343，基线已刷新。B9 累计 98 条改善。
 剩余 `rtrn`/`thrw` 40 条骤然退出解构时的关闭，需要独立的 abrupt cleanup 改造。
+
+B9-IteratorClose-runtime（2026-12-13）：放弃“编译期合成 try/finally”（曾造成
+46 条回退），改为运行时登记：复用 `iter_close` 的 mode 立即数增加 dstr
+open/close，把数组解构迭代器登记在 `Frame.dstr_iterators`；正常路径在调用
+`iterator.return()` 之前撤销登记，generator return/throw 注入完成与 `Ret`
+出口再从内到外关闭。return 完成用 normal close 语义（`return()` 抛错和返回值
+校验仍可见），throw 完成用 `over_abrupt` 保留原错误。定向 61→51，全量
+18410-11137-314（98.32%，护栏 0/0/3，墙钟 92.2s / 117.6s），无回退、
+10 条改善，for-of 617→622、assignment 343→348，基线已刷新。B9 累计 108 条
+改善。剩余 `thrw` 与 `rest` 变体继续沿同一模型收口。
 
 ## 每批验收
 
