@@ -171,9 +171,13 @@ fn js_sign(x: f64) -> f64 {
 
 /// ES `Math.max`: `NaN` wins; `-0` loses to `+0`.
 fn js_max(ops: &mut RuntimeOps<'_, '_>, args: &[Value]) -> Result<f64, RuntimeError> {
+    // ES 20.2.2.24：先把**所有**参数 ToNumber（valueOf 可观察），再取最大值。
+    let coerced = args
+        .iter()
+        .map(|v| ops.to_number(v))
+        .collect::<Result<Vec<f64>, _>>()?;
     let mut best = f64::NEG_INFINITY;
-    for v in args {
-        let n = ops.to_number(v)?;
+    for n in coerced {
         if n.is_nan() {
             return Ok(f64::NAN);
         }
@@ -186,9 +190,12 @@ fn js_max(ops: &mut RuntimeOps<'_, '_>, args: &[Value]) -> Result<f64, RuntimeEr
 
 /// ES `Math.min`: `NaN` wins; `+0` loses to `-0`.
 fn js_min(ops: &mut RuntimeOps<'_, '_>, args: &[Value]) -> Result<f64, RuntimeError> {
+    let coerced = args
+        .iter()
+        .map(|v| ops.to_number(v))
+        .collect::<Result<Vec<f64>, _>>()?;
     let mut best = f64::INFINITY;
-    for v in args {
-        let n = ops.to_number(v)?;
+    for n in coerced {
         if n.is_nan() {
             return Ok(f64::NAN);
         }
@@ -201,9 +208,13 @@ fn js_min(ops: &mut RuntimeOps<'_, '_>, args: &[Value]) -> Result<f64, RuntimeEr
 
 /// ES `Math.hypot`: an infinity wins over everything, including `NaN`.
 fn js_hypot(ops: &mut RuntimeOps<'_, '_>, args: &[Value]) -> Result<f64, RuntimeError> {
+    // 同样先完成全部 ToNumber，再检查 infinity（abrupt 转换必须传播）。
+    let coerced = args
+        .iter()
+        .map(|v| ops.to_number(v))
+        .collect::<Result<Vec<f64>, _>>()?;
     let mut sum = 0.0f64;
-    for v in args {
-        let n = ops.to_number(v)?;
+    for n in coerced {
         if n.is_infinite() {
             return Ok(f64::INFINITY);
         }
@@ -217,7 +228,15 @@ fn js_round(x: f64) -> f64 {
     if x.is_nan() || x.is_infinite() || x == 0.0 {
         return x;
     }
-    let rounded = (x + 0.5).floor();
+    // |x| >= 2^52 时 f64 已无小数位，原样返回（也覆盖 test262 的大奇数检查）。
+    if x.abs() >= 4_503_599_627_370_496.0 {
+        return x;
+    }
+    // 不用 x+0.5：0.5-EPSILON/4 会在加法中舍入成 1.0，错误地得到 1。
+    // |x| < 2^52 时 floor(x) 是精确的，x-floor(x) 保留真实小数部分。
+    let lower = x.floor();
+    let fraction = x - lower;
+    let rounded = if fraction >= 0.5 { lower + 1.0 } else { lower };
     if rounded == 0.0 && x < 0.0 {
         -0.0
     } else {
