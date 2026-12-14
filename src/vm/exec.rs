@@ -3218,6 +3218,36 @@ impl VM {
                 // arguments 不是数组：Object.prototype.toString 答 [object Arguments]，
                 // Array.isArray(arguments) 是 false。
                 arr.mark_arguments();
+                // The arguments object's [[Prototype]] is %Object.prototype%
+                // (it is an ordinary object with indexed access), not
+                // Array.prototype. `Heap::alloc` would otherwise inject
+                // Array.prototype for the ArrayObject representation.
+                let object_proto = self.builtin_proto("Object");
+                arr.set_prototype(Some(object_proto));
+                // ES 9.4.4: an arguments object has its own `@@iterator`
+                // (the realm's %Array.prototype.values%) even though its
+                // [[Prototype]] is %Object.prototype%. Without this, changing
+                // the prototype to Object.prototype would make `for (x of
+                // arguments)` fail.
+                let array_values = self
+                    .builtin_proto("Array")
+                    .borrow()
+                    .property_get(&PropertyKey::well_known("values").expect("well-known name"))
+                    .map(|d| d.value);
+                if let Some(values_fn) = array_values {
+                    let _ = arr.define_property(
+                        &mut self.heap,
+                        crate::vm::iterator::iterator_symbol_key(),
+                        crate::vm::PropertyDescriptor {
+                            value: values_fn,
+                            writable: true,
+                            enumerable: false,
+                            configurable: true,
+                            getter: None,
+                            setter: None,
+                        },
+                    );
+                }
                 for i in 0..argc {
                     // `load_arg(i)` reads `[rbp - (i + 1)]`, so `arguments[i]`
                     // must use exactly the same slot.

@@ -52,8 +52,8 @@ language/function-code	94	123	0
 built-ins/Boolean	48	3	0
 built-ins/Map	153	51	0
 built-ins/TypedArray	650	772	24
-built-ins/Object	3231	152	28
-built-ins/String	1009	190	24
+built-ins/Object	3232	152	27
+built-ins/String	1023	190	10
 language/expressions/generators	244	40	6
 language/rest-parameters	11	0	0
 language/expressions/bitwise-not	13	3	0
@@ -64,7 +64,7 @@ language/expressions/instanceof	27	16	0
 language/expressions/logical-and	15	3	0
 language/expressions/multiplication	33	7	0
 language/expressions/postfix-decrement	28	9	0
-language/expressions/property-accessors	18	2	1
+language/expressions/property-accessors	19	2	0
 language/expressions/subtraction	31	7	0
 language/expressions/typeof	13	3	0
 language/expressions/void	8	1	0
@@ -73,7 +73,7 @@ language/statements/empty	1	1	0
 language/statements/if	47	22	0
 language/statements/throw	13	1	0
 language/literals/boolean	4	0	0
-language/arguments-object	91	159	13
+language/arguments-object	93	159	11
 language/identifiers	202	66	0
 built-ins/Error	42	51	0
 built-ins/Set	193	190	0

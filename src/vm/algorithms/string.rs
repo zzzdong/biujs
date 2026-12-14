@@ -20,14 +20,14 @@ pub fn string_from_code_point(args: &[Value]) -> Result<Value, RuntimeError> {
     let mut out = String::new();
     for arg in args {
         let n = crate::vm::convert::to_number_throwing(arg)?;
-        // ToIntegerOrInfinity, then the range check.
-        let code = if n.is_nan() { 0.0 } else { n.trunc() };
-        if !code.is_finite() || code < 0.0 || code > 0x10_FFFF as f64 {
+        // ES 21.1.2.2 step b: nextCP must be an integral Number.
+        // NaN, Infinity, non-integers, negatives, and > 0x10FFFF all throw RangeError.
+        if !n.is_finite() || n != n.trunc() || n < 0.0 || n > 0x10_FFFF as f64 {
             return Err(RuntimeError::RangeError(
                 "Invalid code point".to_string(),
             ));
         }
-        out.push(char::from_u32(code as u32).unwrap_or('\u{FFFD}'));
+        out.push(char::from_u32(n as u32).unwrap_or('\u{FFFD}'));
     }
     Ok(Value::string(&out))
 }

@@ -563,6 +563,12 @@ impl VM {
             Op::DvByteOffset => crate::vm::exotic::typedarray::dv_byte_offset(this),
             Op::Species => Ok(this.clone()),
             Op::ArrayIteratorFactory => self.make_iterator(this.clone(), module),
+            Op::StringIteratorFactory => {
+                crate::vm::convert::require_object_coercible(this)?;
+                let text = self.to_string_wtf8(this, module)?;
+                Ok(self.create_string_iterator(&text))
+            }
+            Op::IteratorIdentity => Ok(this.clone()),
             Op::TaToStringTag => crate::vm::exotic::typedarray::ta_to_string_tag(this),
             Op::StringCtor => {
                 let Some(value) = args.first() else {
@@ -653,13 +659,7 @@ impl VM {
         let text = if matches!(op, StringOp::ToString | StringOp::ValueOf) {
             crate::vm::convert::require_string_wtf8(this)?
         } else {
-            let primitive = match this {
-                Value::Object(_) => {
-                    self.to_primitive(this, "string", module)?
-                }
-                other => other.clone(),
-            };
-            crate::vm::convert::to_string_throwing_wtf8(&primitive)?
+            self.to_string_wtf8(this, module)?
         };
         let coerced = self.coerce_string_method_args(method, args, module)?;
         let dispatch_args: &[Value] = match &coerced {
@@ -800,7 +800,7 @@ impl VM {
                     None => break,
                 }
             };
-            if rejects_regexp && index == 0 && crate::vm::exotic::regexp::is_regexp_receiver(value) {
+            if rejects_regexp && index == 0 && self.is_regexp(value, module)? {
                 return Err(RuntimeError::TypeError(
                     "First argument must not be a regular expression".to_string(),
                 ));
@@ -833,6 +833,25 @@ impl VM {
             out.get_or_insert_with(|| args.to_vec())[index] = primitive;
         }
         Ok(out)
+    }
+
+    /// ES 7.2.8 `IsRegExp(argument)`.
+    ///
+    /// 先读 `@@match`（可能触发用户 getter 并抛出，必须原样传播）；
+    /// 为 `undefined` 时再按 `[[RegExpMatcher]]` 内部槽判定。
+    fn is_regexp(&mut self, value: &Value, module: &Module) -> Result<bool, RuntimeError> {
+        if !matches!(value, Value::Object(_)) {
+            return Ok(false);
+        }
+        let match_method = self.get_member(
+            value,
+            &crate::vm::symbols::match_symbol_key(),
+            module,
+        )?;
+        if !match_method.is_undefined() {
+            return Ok(match_method.to_boolean());
+        }
+        Ok(crate::vm::exotic::regexp::is_regexp_receiver(value))
     }
 
     /// `String.prototype.split(separator, limit)` (ES 22.1.3.23).
@@ -3973,6 +3992,17 @@ impl VM {
 
     /// `ToString(value)` for the default sort comparator (runs user code).
     fn sort_to_string(
+        &mut self,
+        value: &Value,
+        module: &Module,
+    ) -> Result<crate::vm::wtf8::Wtf8Buf, RuntimeError> {
+        self.to_string_wtf8(value, module)
+    }
+
+    /// `ToString(value)` preserving lone surrogates. Objects go through
+    /// `ToPrimitive(hint "string")` so accessors / `toString` / `@@toPrimitive`
+    /// run (and throw) correctly.
+    fn to_string_wtf8(
         &mut self,
         value: &Value,
         module: &Module,

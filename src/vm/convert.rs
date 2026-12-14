@@ -964,7 +964,10 @@ pub fn string_constructor(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.is_empty() {
         Ok(Value::string(""))
     } else {
-        let s = args[0].to_js_string_primitive();
+        // `new String(Symbol())` must throw TypeError: ToString(Symbol) is an
+        // abrupt completion. (The call form `String(Symbol())` is handled by
+        // SpecialOp::StringCtor separately and returns the descriptive string.)
+        let s = to_string_throwing(&args[0])?;
         if s.len() > 1024 * 1024 * 256 {
             return Err(RuntimeError::RangeError("String too long".to_string()));
         }
@@ -981,4 +984,3 @@ pub fn options_cause(options: Option<&Value>) -> Option<crate::vm::property::Pro
         .property_get(&PropertyKey::well_known("cause").expect("well-known name"))
         .map(|d| error_message_descriptor(d.value))
 }
-

@@ -806,6 +806,32 @@ B9-IteratorClose-throw（2026-12-13）：异常关闭的两类豁免改用“提
 18413-11137-311（98.34%，护栏 0/0/3，墙钟 115.7s / 100.3s），无回退、
 1 条改善，assignment 349→350，基线已刷新。B9 累计 111 条改善。
 
+B9-String/RegExp/iterator（2026-12-14）：围绕 `String.prototype` 与迭代器的基础设施做了一轮纠偏，
+面向共享根因而不是逐用例补丁：
+① `String.prototype` 改为真正的 `PrimitiveWrapper("")`（与 Boolean/Number.prototype 一致），
+不再给内建原型伪造 `class_name`，`String.prototype == ""`、`delete toString` 后的
+`[object String]` 都由内部槽自然得出；
+② `codePointAt` 改走 WTF-8 码元（孤立代理返回码元值）、`fromCodePoint` 要求整数否则
+RangeError、`lastIndexOf` 的 NaN position 取 +∞；
+③ `startsWith/includes/endsWith` 的 `IsRegExp` 在 VM 层按 `Get(@@match)` 实现（getter
+异常可传播）；新增 `to_string_wtf8` 作为 VM 可见的 ToString 入口；
+④ RegExp 反向引用经 `fancy-regex` 支持，`CompiledRegex` 收口两引擎的 Match/Captures/
+迭代器 API 并把编译结果装箱（Object 尺寸预算内，允许 `Box` 的构造器由 `Object::RegExp`
+持有）；补 ES2015 十进制/八进制转义的 Early Error（先统计捕获组数再校验）；
+⑤ 迭代器工厂按身份拆分：`ArrayIteratorFactory`、`StringIteratorFactory`、`IteratorIdentity`
+三个 `SpecialOp`，不再靠内部名字判断；String 迭代器先 `ToString(receiver)`，原生迭代器的
+`@@iterator()` 返回自身；`arguments` 对象的 `[[Prototype]]` 改为 Object.prototype 并带自有
+`@@iterator = Array.prototype.values`（`for-of arguments` 仍可迭代、`ToString` 为
+`[object Arguments]`）；
+⑥ 回归补丁：`new String(Symbol())` 抛 TypeError；`b7_regexp` 特性测试改为后向引用；
+字节码 golden 的 `destructuring.dump` 补上 B9 无条件 `iter_close` 的新输出。
+三级 lib 307 / features 719（1 ignored）/ guards 10 / golden 1，全绿；全量
+18431-11137-293（98.44%，护栏 0/0/3，墙钟 87.0s），逐 test ID 无回退、+18 改善；
+String 1009→1023、arguments-object 91→93、Object 3231→3232、
+property-accessors 18→19；基线已刷新。剩余 String 失败 10 条：localeCompare（需规范化
+等价比较）、normalize×3（需 Unicode 归一化表）、padStart/padEnd×2（VM 转换顺序）、
+replace×2 与 search×1（VM 可重入 ToString）、split×1（@@split 的 sticky 语义）。
+
 ## 每批验收
 
 ```powershell

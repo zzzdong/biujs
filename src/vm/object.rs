@@ -2531,7 +2531,6 @@ impl JSObject for PrimitiveWrapperObject {
         }
     }
 
-
     fn property_get(&self, key: &PropertyKey) -> Option<PropertyDescriptor> {
         self.virtual_property(key)
             .or_else(|| self.base.property_get(key))
@@ -2740,11 +2739,11 @@ delegate_js_object!(DateObject, base, ObjectKind::Date, "Date");
 /// A `RegExp` instance (ES 22.2): the source text, the flags, the mutable
 /// `lastIndex`, and the compiled matcher.
 ///
-/// The matcher is the `regex` crate's `Regex`, so the engine does not carry its
-/// own pattern compiler. That buys the everyday patterns (`\d+`, `[a-z]*`,
-/// alternation, groups) but not the JS-only constructs it cannot express —
-/// lookaround and backreferences — which are reported as unsupported rather
-/// than silently mismatching.
+/// The matcher is either `regex::Regex` or `fancy_regex::Regex` (for
+/// backreference patterns), so the engine does not carry its own pattern
+/// compiler. That buys the everyday patterns (`\d+`, `[a-z]*`, alternation,
+/// groups) plus backreferences via fancy-regex. JS-only constructs like
+/// lookaround are still reported as unsupported.
 #[derive(Debug)]
 pub struct RegExpObject {
     /// The pattern as written (`source`).
@@ -2755,7 +2754,7 @@ pub struct RegExpObject {
     pub last_index: f64,
     /// Compiled matcher. Construction fails with a SyntaxError instead of
     /// leaving an unusable object (B7).
-    pub compiled: regex::Regex,
+    pub compiled: crate::vm::regex_translate::CompiledRegex,
     base: OrdinaryObject,
 }
 

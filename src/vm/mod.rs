@@ -6123,100 +6123,41 @@ pub(crate) fn promise_static_any(
             )));
         }
         // `Array.prototype[Symbol.iterator]` *is* `Array.prototype.values`
-        // (ES 23.1.3.30)。这里必须比**函数对象身份**，不能比名字：Set/Map/
-        // TypedArray 的 `values` 现在也叫 `__proto_method__values`，但它们要
-        // 走自己的迭代器实现，不能被误认成通用的 array-like 快路径。
+        // (ES 23.1.3.30)。这里按**函数对象身份**与注册期钉住的 SpecialOp 判断，
+        // 不能比名字：String 迭代器与 TypedArray 迭代器曾是同一个名字/工厂，
+        // 会把 `String.prototype[@@iterator].call(obj)` 误判成 array-like。
         let array_values_fn = self
             .builtin_proto("Array")
             .borrow()
             .property_get(&PropertyKey::well_known("values").expect("well-known name"))
             .map(|d| d.value);
-        let is_default_factory = array_values_fn
+        let is_array_factory = array_values_fn
             .as_ref()
             .is_some_and(|v| v.strict_eq(&factory))
-            || crate::vm::convert::native_function_name(&factory).as_deref()
-                == Some(crate::vm::iterator::ITERATOR_NATIVE_NAME);
+            || Self::native_special_op(&factory)
+                == Some(crate::vm::native::SpecialOp::ArrayIteratorFactory);
 
-        let state = match &src {
-            Value::Object(_) if is_default_factory => {
-                // Read the kind and release the borrow: the element list below is
-                // read through `[[Get]]`, which needs `&mut self`.
-                let kind = match &src {
-                    Value::Object(obj_ref) => obj_ref.borrow().kind(),
-                    _ => unreachable!(),
-                };
-                // The elements are read through `[[Get]]` (`array_like_entries`),
-                // not out of the dense store: `Object.defineProperty(a, 0, {get})`
-                // must be *invoked* by `[...a]` / `for (x of a)` / `f(...a)`, and
-                // a hole yields `undefined` (ES 23.1.5.2.1).
-                let read_entries = |vm: &mut Self| -> Result<Vec<Value>, RuntimeError> {
-                    Ok(vm
-                        .array_like_entries(&src, module)?
-                        .into_iter()
-                        .map(|e| e.unwrap_or(Value::Undefined))
-                        .collect())
-                };
-                match kind {
-                    // 数组：**惰性**逐元素 [[Get]]（见 ArrayLike）。
-                    ObjectKind::Array => Some(NativeIteratorState::ArrayLike {
-                        kind: crate::vm::iterator::ArrayIterKind::Values,
-                        source: src.clone(),
-                        idx: 0,
-                    }),
-                    // A String *wrapper* iterates its characters. Its built-in
-                    // `@@iterator` is the same native factory as the array's, so
-                    // without this arm the factory would route straight back
-                    // into `make_iterator` forever — the wrapper matches neither
-                    // the array arm nor the primitive-string one.
-                    ObjectKind::String => Some(NativeIteratorState::String {
-                        chars: self.array_like_elements(&src).unwrap_or_default(),
-                        idx: 0,
-                    }),
-                    // The built-in factory is `Array.prototype.values`, which is
-                    // *generic*: it iterates any receiver through
-                    // `ToLength(Get(O, "length"))` plus the indexed properties.
-                    // A receiver that reaches it without being an array —
-                    // `o[Symbol.iterator] = Array.prototype[Symbol.iterator]` —
-                    // has to iterate its array-like shape. Falling through to
-                    // `invoke` here would call the factory back into
-                    // `make_iterator` for ever (a Rust stack overflow, aborting
-                    // the process). An object without a usable `length` iterates
-                    // as empty, which is what `ToLength(undefined)` gives.
-                    _ => Some(NativeIteratorState::ArrayLike {
-                        kind: crate::vm::iterator::ArrayIterKind::Values,
-                        source: src.clone(),
-                        idx: 0,
-                    }),
-                }
-            }
-            Value::String(s) if is_default_factory => Some(NativeIteratorState::String {
-                chars: {
-                    let units: Vec<u16> = s.units().collect();
-                    let mut chars = Vec::new();
-                    let mut i = 0;
-                    while i < units.len() {
-                        if (0xD800..=0xDBFF).contains(&units[i])
-                            && i + 1 < units.len()
-                            && (0xDC00..=0xDFFF).contains(&units[i + 1])
-                        {
-                            chars.push(Value::string_from_units(&[units[i], units[i + 1]]));
-                            i += 2;
-                        } else {
-                            chars.push(Value::string_from_units(&[units[i]]));
-                            i += 1;
-                        }
-                    }
-                    chars
-                },
+        // The built-in array factory is *generic*: it iterates any receiver
+        // through `ToObject` + `LengthOfArrayLike` + indexed `[[Get]]`.
+        // `array_like_entries` does that (including boxing primitive receivers —
+        // a string receiver iterates its code units as indices; code points are
+        // what the **string** iterator factory does).
+        let state = if is_array_factory {
+            Some(NativeIteratorState::ArrayLike {
+                kind: crate::vm::iterator::ArrayIterKind::Values,
+                source: src.clone(),
                 idx: 0,
-            }),
-            _ => None,
+            })
+        } else {
+            None
         };
 
         let state = match state {
             Some(state) => state,
             None => {
-                // `src[Symbol.iterator]()`.
+                // `src[Symbol.iterator]()` — custom iterators and the string
+                // iterator factory go through the normal call path. The
+                // string iterator itself does the ToString(receiver) coercion.
                 let iterator = self.invoke(&factory, src.clone(), &[], module)?;
                 crate::vm::iterator::NativeIteratorState::Js { iterator }
             }
@@ -6228,6 +6169,55 @@ pub(crate) fn promise_static_any(
         let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
         self.iterator_registry.insert(id, iter_val.clone());
         Ok(iter_val)
+    }
+
+    /// The `SpecialOp` behind a native function value, when it is a VmSpecial.
+    fn native_special_op(value: &Value) -> Option<crate::vm::native::SpecialOp> {
+        let Value::Object(obj_ref) = value else {
+            return None;
+        };
+        let borrowed = obj_ref.borrow();
+        let nf = borrowed.as_native_function()?;
+        match nf.spec().call {
+            crate::vm::native::NativeEntry::VmSpecial(op) => Some(op),
+            _ => None,
+        }
+    }
+
+    /// Create a String iterator (ES 21.1.5) over an already-coerced string.
+    ///
+    /// Splits the string into code points: a surrogate pair is one element,
+    /// lone surrogates stay as single-code-unit elements (WTF-8).
+    pub(crate) fn create_string_iterator(
+        &mut self,
+        text: &crate::vm::wtf8::Wtf8Buf,
+    ) -> Value {
+        use crate::vm::iterator::NativeIteratorState;
+        let units: Vec<u16> = text.units().collect();
+        let mut chars = Vec::new();
+        let mut i = 0;
+        while i < units.len() {
+            if (0xD800..=0xDBFF).contains(&units[i])
+                && i + 1 < units.len()
+                && (0xDC00..=0xDFFF).contains(&units[i + 1])
+            {
+                chars.push(Value::string_from_units(&[units[i], units[i + 1]]));
+                i += 2;
+            } else {
+                chars.push(Value::string_from_units(&[units[i]]));
+                i += 1;
+            }
+        }
+        let id = self.next_iterator_id;
+        self.next_iterator_id += 1;
+        let iter_obj = crate::vm::iterator::NativeIteratorObject::new(
+            &mut self.heap,
+            id,
+            NativeIteratorState::String { chars, idx: 0 },
+        );
+        let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
+        self.iterator_registry.insert(id, iter_val.clone());
+        iter_val
     }
 
     /// One step of `IterateNext`: returns `(value, done)`.

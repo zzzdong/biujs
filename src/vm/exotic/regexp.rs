@@ -7,6 +7,7 @@ use crate::vm::convert::{next_char_boundary, string_receiver, to_number_throwing
 use crate::vm::gc::{Heap, Object};
 use crate::vm::object::{ArrayObject, JSObject};
 use crate::vm::property::{PropertyDescriptor, PropertyKey};
+use crate::vm::regex_translate::{Captures, CompiledRegex};
 use crate::vm::value::Value;
 
 /// Normalise flags: drop duplicates, keep the source order, reject anything
@@ -139,7 +140,7 @@ pub(crate) fn as_regexp<'a>(
 }
 
 /// The match array for one set of captures: the groups, plus `index` / `input`.
-pub(crate) fn match_array(heap: &mut Heap, captures: &regex::Captures, text: &str) -> Value {
+pub(crate) fn match_array(heap: &mut Heap, captures: &Captures, text: &str) -> Value {
     let mut elements: Vec<Value> = Vec::new();
     for i in 0..captures.len() {
         elements.push(match captures.get(i) {
@@ -235,7 +236,10 @@ pub fn match_all_matches(
 
 /// The matcher and flags of `value`, coercing a non-RegExp the way the spec does
 /// (`"abc".match("b")` builds `new RegExp("b")`).
-fn matcher_for(heap: &mut Heap, value: &Value) -> Result<(regex::Regex, String), RuntimeError> {
+fn matcher_for(
+    heap: &mut Heap,
+    value: &Value,
+) -> Result<(CompiledRegex, String), RuntimeError> {
     if is_regexp_receiver(value) {
         let Value::Object(obj_ref) = value else {
             return Err(RuntimeError::TypeError("not a RegExp".to_string()));
@@ -443,7 +447,7 @@ pub fn regexp_replace(
 /// The `$` substitutions of `Symbol.replace` (ES 22.2.5.8 step 15).
 fn expand_replacement(
     template: &str,
-    captures: &regex::Captures<'_>,
+    captures: &Captures<'_>,
     input: &str,
     start: usize,
     end: usize,

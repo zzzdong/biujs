@@ -32,13 +32,36 @@ fn ascii_shorthands() {
 
 #[test]
 fn unsupported_syntax_throws_syntax_error() {
-    for pattern in [r"\1", r"(?=a)", r"(?<n>a)", r"\p{L}", r"\uD800"] {
+    for pattern in [r"(?=a)", r"(?<n>a)", r"\p{L}", r"\uD800"] {
         let script = format!(
             "(function(){{ try {{ new RegExp({:?}); return 'no' }} catch (e) {{ return e.name }} }})()",
             pattern
         );
         assert_eq!(eval_string(&script), "SyntaxError", "pattern={pattern}");
     }
+}
+
+#[test]
+fn backreferences_work() {
+    // 有效的后向引用能够匹配。
+    assert!(eval_bool("/^(a+)\\1*$/.test('aaaa')"));
+    assert!(!eval_bool("/^(a+)\\1*$/.test('aaaab')"));
+
+    // 后向引用语义。
+    assert!(eval_bool("/(a)\\1/.test('aa')"));
+    assert!(!eval_bool("/(a)\\1/.test('ab')"));
+
+    // u 模式下越界的十进制转义抛出 SyntaxError。
+    assert_eq!(
+        eval_string(r#"(function(){ try { new RegExp("\\1", "u"); return 'ok' } catch (e) { return e.name } })()"#),
+        "SyntaxError"
+    );
+
+    // 非 u 模式下的八进制转义 \1 不抛出。
+    assert_eq!(
+        eval_string(r#"(function(){ try { new RegExp("\\1"); return 'ok' } catch (e) { return e.name } })()"#),
+        "ok"
+    );
 }
 
 #[test]

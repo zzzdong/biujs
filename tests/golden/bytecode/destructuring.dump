@@ -9,7 +9,7 @@ constants 8:
   c6 = "third"
   c7 = "length"
 functions 1:
-  fn 0: start=0 end=99 exit=none name="main" arity=0 flags=-
+  fn 0: start=0 end=101 exit=none name="main" arity=0 flags=-
     0: addc rsp, rsp, 59
     1: mov [rbp+0], undefined
     2: declare_global_var 0
@@ -55,7 +55,7 @@ functions 1:
     42: make_iter [rbp+23], [rbp+22]
     43: br 1
     44: iter_next [rbp+24], [rbp+25], [rbp+23]
-    45: br_if [rbp+25], 46, 1
+    45: br_if [rbp+25], 48, 1
     46: store_env 2, [rbp+19]
     47: make_array [rbp+26]
     48: array_push [rbp+26], 1
@@ -64,48 +64,50 @@ functions 1:
     51: array_push [rbp+26], 4
     52: array_push [rbp+26], 5
     53: make_iter [rbp+27], [rbp+26]
-    54: iter_next [rbp+28], [rbp+29], [rbp+27]
-    55: store_env 3, [rbp+28]
-    56: iter_next [rbp+30], [rbp+31], [rbp+27]
-    57: iter_next [rbp+32], [rbp+33], [rbp+27]
-    58: mov [rbp+34], [rbp+32]
-    59: seq [rbp+35], [rbp+34], undefined
-    60: not [rbp+36], [rbp+33]
-    61: bitor [rbp+37], [rbp+36], [rbp+35]
-    62: load_const [rbp+38], 6
-    63: mov [rbp+39], [rbp+34]
-    64: br_if [rbp+37], 24, 1
-    65: store_env 4, [rbp+39]
-    66: make_array [rbp+40]
-    67: br 1
-    68: iter_next [rbp+41], [rbp+42], [rbp+27]
-    69: br_if [rbp+42], 17, 1
-    70: store_env 5, [rbp+40]
-    71: load_env [rbp+43], 0
-    72: load_env [rbp+44], 1
-    73: addx [rbp+45], [rbp+43], [rbp+44]
-    74: load_env [rbp+46], 2
-    75: prop_get [rbp+47], [rbp+46], 2
-    76: addx [rbp+48], [rbp+45], [rbp+47]
-    77: load_env [rbp+49], 3
-    78: addx [rbp+50], [rbp+48], [rbp+49]
-    79: load_env [rbp+51], 4
-    80: addx [rbp+52], [rbp+50], [rbp+51]
-    81: load_env [rbp+53], 5
-    82: prop_get [rbp+54], [rbp+53], 7
-    83: addx [rbp+55], [rbp+52], [rbp+54]
-    84: mov rv, [rbp+55]
-    85: halt
-    86: array_push [rbp+40], [rbp+41]
-    87: br -19
-    88: mov [rbp+56], 9
-    89: mov [rbp+39], [rbp+56]
-    90: br -25
-    91: push [rbp+24]
-    92: call_method [rbp+20], 5, 1
-    93: subc rsp, rsp, 1
-    94: mov [rbp+57], rv
-    95: br_if [rbp+57], -51, 1
-    96: index_get [rbp+58], [rbp+6], [rbp+24]
-    97: index_set [rbp+19], [rbp+24], [rbp+58]
-    98: br -54
+    54: iter_close [rbp+27], 2
+    55: iter_next [rbp+28], [rbp+29], [rbp+27]
+    56: store_env 3, [rbp+28]
+    57: iter_next [rbp+30], [rbp+31], [rbp+27]
+    58: iter_next [rbp+32], [rbp+33], [rbp+27]
+    59: mov [rbp+34], [rbp+32]
+    60: seq [rbp+35], [rbp+34], undefined
+    61: not [rbp+36], [rbp+33]
+    62: bitor [rbp+37], [rbp+36], [rbp+35]
+    63: load_const [rbp+38], 6
+    64: mov [rbp+39], [rbp+34]
+    65: br_if [rbp+37], 25, 1
+    66: store_env 4, [rbp+39]
+    67: make_array [rbp+40]
+    68: br 1
+    69: iter_next [rbp+41], [rbp+42], [rbp+27]
+    70: br_if [rbp+42], 18, 1
+    71: store_env 5, [rbp+40]
+    72: iter_close [rbp+27], 3
+    73: load_env [rbp+43], 0
+    74: load_env [rbp+44], 1
+    75: addx [rbp+45], [rbp+43], [rbp+44]
+    76: load_env [rbp+46], 2
+    77: prop_get [rbp+47], [rbp+46], 2
+    78: addx [rbp+48], [rbp+45], [rbp+47]
+    79: load_env [rbp+49], 3
+    80: addx [rbp+50], [rbp+48], [rbp+49]
+    81: load_env [rbp+51], 4
+    82: addx [rbp+52], [rbp+50], [rbp+51]
+    83: load_env [rbp+53], 5
+    84: prop_get [rbp+54], [rbp+53], 7
+    85: addx [rbp+55], [rbp+52], [rbp+54]
+    86: mov rv, [rbp+55]
+    87: halt
+    88: array_push [rbp+40], [rbp+41]
+    89: br -20
+    90: mov [rbp+56], 9
+    91: mov [rbp+39], [rbp+56]
+    92: br -26
+    93: push [rbp+24]
+    94: call_method [rbp+20], 5, 1
+    95: subc rsp, rsp, 1
+    96: mov [rbp+57], rv
+    97: br_if [rbp+57], -53, 1
+    98: index_get [rbp+58], [rbp+6], [rbp+24]
+    99: index_set [rbp+19], [rbp+24], [rbp+58]
+    100: br -56

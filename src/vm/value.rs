@@ -286,6 +286,13 @@ impl Value {
                     // deeply nested array would recurse until the *host* stack
                     // overflows (an abort, not a catchable error). Bound it.
                     if let Object::Array(arr) = &*obj.borrow() {
+                        // `arguments` borrows the ArrayObject representation
+                        // but is *not* an Array: ToString(arguments) reaches
+                        // Object.prototype.toString and produces
+                        // "[object Arguments]", not a comma-joined list.
+                        if arr.is_arguments() {
+                            return "[object Arguments]".to_string();
+                        }
                         if enter_to_string().is_ok() {
                             let result = arr.join_elements();
                             leave_to_string();
@@ -324,10 +331,8 @@ impl Value {
                 let result = obj_ref.borrow().to_primitive(hint);
                 match result {
                     Ok(v) => v,
-                    Err(_) => {
-                        // Fallback: use string representation as primitive
-                        Value::string(&self.to_js_string_primitive())
-                    }
+                    // Fallback: use string representation as primitive
+                    Err(_) => Value::string(&self.to_js_string_primitive()),
                 }
             }
             other => other.clone(),

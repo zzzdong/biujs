@@ -766,7 +766,14 @@ pub(crate) enum SpecialOp {
     DvBuffer,
     DvByteLength,
     DvByteOffset,
+    /// `%Array.prototype.values%` / TypedArray's `Symbol.iterator`: generic
+    /// array-like iterator factory.
     ArrayIteratorFactory,
+    /// `String.prototype[Symbol.iterator]`: ToString(this) then a code-point
+    /// string iterator.
+    StringIteratorFactory,
+    /// `%IteratorPrototype%[Symbol.iterator]`: returns the receiver itself.
+    IteratorIdentity,
     TaToStringTag,
     StringCtor,
     ProxyCtor,
@@ -1521,4 +1528,3 @@ impl VM {
         entry.call(self, &this, &boxed_args, module)
     }
 }
-

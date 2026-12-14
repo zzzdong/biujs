@@ -185,13 +185,19 @@ impl NativeIteratorObject {
         let mk = |heap: &mut crate::vm::gc::Heap,
                   name: String,
                   state: Option<crate::vm::native::NativeState>| {
+            let is_iterator_identity = state.is_none();
             let entry = match state {
                 Some(state) => crate::vm::native::NativeEntry::State(state),
                 None => crate::vm::native::NativeEntry::VmSpecial(
-                    crate::vm::native::SpecialOp::ArrayIteratorFactory,
+                    crate::vm::native::SpecialOp::IteratorIdentity,
                 ),
             };
-            let nf = NativeFunctionObject::new(&name, entry, 0, name.clone());
+            let display = if is_iterator_identity {
+                "[Symbol.iterator]".to_string()
+            } else {
+                name.clone()
+            };
+            let nf = NativeFunctionObject::new(&name, entry, 0, display);
             Value::Object(heap.alloc(Object::NativeFunction(nf)))
         };
         let iterator_fn = mk(heap, ITERATOR_NATIVE_NAME.to_string(), None);

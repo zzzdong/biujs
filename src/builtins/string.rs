@@ -356,7 +356,8 @@ fn string_position(
         _ => return Ok(default.max(0).min(len) as usize),
     };
     let value = if n.is_nan() {
-        0
+        // NaN position means +∞ for lastIndexOf → search from the end.
+        default
     } else if n.is_infinite() {
         if n.is_sign_positive() {
             len
@@ -462,28 +463,32 @@ pub fn string_trim_both(obj: &Value) -> Result<Value, RuntimeError> {
 ///
 /// `pos` indexes *code units*: for a surrogate pair, index `i` yields the whole
 /// code point and `i + 1` yields the trailing surrogate's unit value.
+///
+/// Uses WTF-8 code-unit iteration so lone surrogates survive (B6).
 pub fn string_code_point_at(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let s = super::string_receiver_wtf8(obj)?;
     let pos = super::to_integer_or_infinity_throwing(args.first())?;
     if pos < 0 {
         return Ok(Value::Undefined);
     }
-    let mut unit_index: i64 = 0;
-    for c in s.to_string_lossy().chars() {
-        let units = c.len_utf16() as i64;
-        if pos < unit_index + units {
-            let offset = (pos - unit_index) as usize;
-            // A non-BMP character starts with a lead surrogate and ends with a
-            // trail surrogate; asking for the second unit yields that unit.
-            let code = if offset == 0 {
-                c as u32
-            } else {
-                let mut buf = [0u16; 2];
-                c.encode_utf16(&mut buf)[offset] as u32
-            };
-            return Ok(Value::Number(code as f64));
+    let pos = pos as usize;
+    let mut unit_index: usize = 0;
+    for unit in s.units() {
+        if unit_index == pos {
+            // Lead surrogate followed by a trail surrogate → merged code point;
+            // otherwise just this code unit.
+            if (0xD800..=0xDBFF).contains(&unit) {
+                if let Some(next) = s.units().nth(unit_index + 1) {
+                    if (0xDC00..=0xDFFF).contains(&next) {
+                        let hi = (unit as u32) - 0xD800;
+                        let lo = (next as u32) - 0xDC00;
+                        return Ok(Value::Number((0x10000 + (hi << 10) + lo) as f64));
+                    }
+                }
+            }
+            return Ok(Value::Number(unit as f64));
         }
-        unit_index += units;
+        unit_index += 1;
     }
     Ok(Value::Undefined)
 }

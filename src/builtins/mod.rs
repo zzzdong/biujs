@@ -289,7 +289,7 @@ pub fn install(globals: &mut HashMap<PropertyKey, PropertyDescriptor>, heap: &mu
 
 impl Builtins {
     pub fn new(heap: &mut Heap) -> Self {
-        let object_proto = new_proto(heap, None, "Object");
+        let object_proto = new_proto(heap, None);
         // ES 23.1.3：`Array.prototype` **本身就是一个 Array exotic 对象**
         // （`length` 为 0、没有索引）。以前用普通对象，于是
         // `Array.isArray(Array.prototype)` 是 false、`Array.prototype.length`
@@ -300,23 +300,28 @@ impl Builtins {
             proto.set_prototype(Some(object_proto));
             heap.alloc(Object::Array(proto))
         };
-        let error_proto = new_proto(heap, Some(object_proto), "Error");
-        let type_error_proto = new_proto(heap, Some(error_proto), "TypeError");
-        let reference_error_proto = new_proto(heap, Some(error_proto), "ReferenceError");
-        let range_error_proto = new_proto(heap, Some(error_proto), "RangeError");
-        let uri_error_proto = new_proto(heap, Some(error_proto), "URIError");
-        let eval_error_proto = new_proto(heap, Some(error_proto), "EvalError");
-        let syntax_error_proto = new_proto(heap, Some(error_proto), "SyntaxError");
-        // ES 19.3.3 / 20.1.3：`Boolean.prototype` / `Number.prototype` **本身**
-        // 就是带内部槽的包装对象（[[BooleanData]] = false / [[NumberData]] = +0）。
-        // 以前用普通 `ProtoObject`，于是 `Boolean.prototype.toString()` 落到
+        let error_proto = new_proto(heap, Some(object_proto));
+        let type_error_proto = new_proto(heap, Some(error_proto));
+        let reference_error_proto = new_proto(heap, Some(error_proto));
+        let range_error_proto = new_proto(heap, Some(error_proto));
+        let uri_error_proto = new_proto(heap, Some(error_proto));
+        let eval_error_proto = new_proto(heap, Some(error_proto));
+        let syntax_error_proto = new_proto(heap, Some(error_proto));
+        // ES 19.3.3 / 20.1.3 / 21.1.3：`Boolean.prototype` / `Number.prototype` /
+        // `String.prototype` **本身**就是带内部槽的包装对象
+        // （[[BooleanData]] = false / [[NumberData]] = +0 / [[StringData]] = ""）。
+        // 以前用普通 `ProtoObject`，于是它们的 `toString()` 落到
         // `Object.prototype.toString` 变成 "[object Object]"，整族用例失败。
-        // `String.prototype` 有虚拟索引/length 的额外语义，暂留到单独一片。
+        // `String.prototype` 同时继承 String exotic 的虚拟索引/length 语义
+        // （length 0、无索引），`PrimitiveWrapperObject` 已经实现。
         let boolean_proto = heap.alloc(Object::PrimitiveWrapper(
             crate::vm::object::PrimitiveWrapperObject::new(Value::Bool(false), Some(object_proto)),
         ));
         let number_proto = heap.alloc(Object::PrimitiveWrapper(
             crate::vm::object::PrimitiveWrapperObject::new(Value::Number(0.0), Some(object_proto)),
+        ));
+        let string_proto = heap.alloc(Object::PrimitiveWrapper(
+            crate::vm::object::PrimitiveWrapperObject::new(Value::string(""), Some(object_proto)),
         ));
         // ES 19.2.3：`Function.prototype` 本身是一个**函数**，不是普通对象。
         let function_proto = heap.alloc(Object::NativeFunction(
@@ -325,20 +330,19 @@ impl Builtins {
                 ), 0, ""),
         ));
         let _ = function_proto.borrow_mut().set_prototype(Some(object_proto));
-        let string_proto = new_proto(heap, Some(object_proto), "String");
-        let symbol_proto = new_proto(heap, Some(object_proto), "Symbol");
-        let map_proto = new_proto(heap, Some(object_proto), "Map");
-        let set_proto = new_proto(heap, Some(object_proto), "Set");
-        let weakmap_proto = new_proto(heap, Some(object_proto), "WeakMap");
-        let weakset_proto = new_proto(heap, Some(object_proto), "WeakSet");
-        let date_proto = new_proto(heap, Some(object_proto), "Date");
-        let regexp_proto = new_proto(heap, Some(object_proto), "RegExp");
-        let promise_proto = new_proto(heap, Some(object_proto), "Promise");
+        let symbol_proto = new_proto(heap, Some(object_proto));
+        let map_proto = new_proto(heap, Some(object_proto));
+        let set_proto = new_proto(heap, Some(object_proto));
+        let weakmap_proto = new_proto(heap, Some(object_proto));
+        let weakset_proto = new_proto(heap, Some(object_proto));
+        let date_proto = new_proto(heap, Some(object_proto));
+        let regexp_proto = new_proto(heap, Some(object_proto));
+        let promise_proto = new_proto(heap, Some(object_proto));
         // Empty prototypes created up front and stored as fields so `teardown` can
         // break their `prototype ⇄ constructor` cycle. (See the comment on the
         // `arraybuffer_prototype` field.)
-        let arraybuffer_proto = new_proto(heap, Some(object_proto), "ArrayBuffer");
-        let dataview_proto = new_proto(heap, Some(object_proto), "DataView");
+        let arraybuffer_proto = new_proto(heap, Some(object_proto));
+        let dataview_proto = new_proto(heap, Some(object_proto));
 
         // Needed before any built-in function object is created: every one of
         // them inherits from `Function.prototype`.
@@ -578,7 +582,7 @@ impl Builtins {
         }
         let string_iterator_fn = Value::Object(heap.alloc(Object::NativeFunction(
             NativeFunctionObject::new(crate::vm::iterator::ITERATOR_NATIVE_NAME, crate::vm::native::NativeEntry::VmSpecial(
-                    crate::vm::native::SpecialOp::ArrayIteratorFactory,
+                    crate::vm::native::SpecialOp::StringIteratorFactory,
                 ), 0, "[Symbol.iterator]"),
         )));
         let _ = self.string_prototype.borrow_mut().define_property(heap, crate::vm::iterator::iterator_symbol_key(),
@@ -683,7 +687,7 @@ impl Builtins {
         // 共享方法在八个 prototype 上各注册一份。于是 `built-ins/TypedArray` 整批
         // 用例拿不到 `%TypedArray%`（实测 882 条失败，`Symbol.species/*` 报
         // "Cannot read properties of undefined (reading 'get')"）。
-        let ta_proto = new_proto(heap, Some(self.object_prototype), "TypedArray");
+        let ta_proto = new_proto(heap, Some(self.object_prototype));
         // 共享方法在基类上注册一份；具体 prototype 仍各自持有一份（历史行为，
         // 与 `%TypedArray%.prototype` 上的重复，留待去重）。
         typedarray::register_typedarray_prototype(&ta_proto, heap);
@@ -722,7 +726,7 @@ impl Builtins {
         for kind in typedarray::TYPED_ARRAY_KINDS {
             let name = kind.name();
             // 具体 prototype 继承 `%TypedArray%.prototype`，而非 `Object.prototype`。
-            let proto = new_proto(heap, Some(ta_proto), name);
+            let proto = new_proto(heap, Some(ta_proto));
             let ctor_val = Value::Object(heap.alloc(Object::NativeFunction(
                 NativeFunctionObject::new(name, NativeEntry::Vm(crate::vm::native::requires_new), 0, name.to_string()),
             )));
@@ -1145,7 +1149,14 @@ fn dispatch_to_string(heap: &mut Heap, obj: &Value) -> Result<Value, RuntimeErro
                     if let Some(arr) = obj_ref
                         .borrow().as_array()
                     {
-                        Ok(Value::string(&arr.join_elements()))
+                        if arr.is_arguments() {
+                            // `arguments` shares the ArrayObject representation
+                            // but is not an Array (ES: Object.prototype.toString
+                            // yields "[object Arguments]").
+                            Ok(Value::string("[object Arguments]"))
+                        } else {
+                            Ok(Value::string(&arr.join_elements()))
+                        }
                     } else {
                         Ok(Value::string(&format!("[object {class_name}]")))
                     }
@@ -1214,9 +1225,15 @@ fn dispatch_to_string(heap: &mut Heap, obj: &Value) -> Result<Value, RuntimeErro
 /// `impl Trace`，但与 `Ordinary` 的差别只有 `class_name` —— 而那恰好是
 /// `OrdinaryObject` 的默认值，所以这里直接建普通对象。20 个变体因此收敛到 19 个，
 /// 也少了一条"新增变体要记得手写 15 个方法"的路径。
-fn new_proto(heap: &mut Heap, parent: Option<Gc<Object>>, class_name: &'static str) -> Gc<Object> {
+/// Create a built-in prototype object.
+///
+/// Per ES, built-in prototypes are ordinary objects with no internal slots;
+/// their `Object.prototype.toString` identity comes from `@@toStringTag`
+/// where the spec defines one (Map, Set, Symbol, …). Prototypes that *are*
+/// exotic instances (Array.prototype, Boolean/Number/String.prototype,
+/// Function.prototype) are constructed directly by the caller instead.
+fn new_proto(heap: &mut Heap, parent: Option<Gc<Object>>) -> Gc<Object> {
     let obj = crate::vm::object::OrdinaryObject::with_optional_prototype(parent);
-    let _ = class_name;
     heap.alloc(Object::Ordinary(obj))
 }
 
