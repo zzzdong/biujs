@@ -27,8 +27,9 @@
 | 函数、类、原型链、闭包、生成器、Promise | Include（`language/statements/class` 等） |
 | 对象、数组、字符串、Symbol、JSON、Math | Include（`built-ins/Object` 等） |
 | Map/Set/WeakMap/WeakSet、Proxy/Reflect | Include（均已在 manifest） |
-| Date、RegExp | Deferred（覆盖缺口；RegExp 见 B7，Date 见 B9） |
-| ArrayBuffer、TypedArray、DataView | 部分：`built-ins/TypedArray` Include，其余 Deferred（B9） |
+| Date、RegExp | Include（B7/B9 复核后入册） |
+| ArrayBuffer、TypedArray、DataView | Include（`built-ins/TypedArray`、`TypedArrayConstructors`、`ArrayBuffer`、`DataView` 均入册） |
+| 迭代器内部原型（`%ArrayIteratorPrototype%` 等）、`%ThrowTypeError%` | Deferred（原型身份/内部函数缺口；B9 后续） |
 | Atom 驻留属性键、Shape slots + dictionary fallback | — |
 | 分块非移动堆、`Gc<T>` 句柄、mark-sweep、free list、ephemeron | — |
 | IR/SSA/CFG、逐边 phi、verifier、EH 侧表、寄存器式 VM | — |
@@ -45,7 +46,7 @@ RegExp 翻译层、精确数字格式化与剩余内建语义。P0–P6 已收�
 
 当前 `docs/phase2-status.tsv` 快照：
 
-<!-- doc-numbers -->**98.47%**（18438 / 执行 18724；跳过 11137；2026-12-14 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
+<!-- doc-numbers -->**95.14%**（21313 / 执行 22401；跳过 13438；2026-12-14 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
 
 快照头部记录护栏配置：timeout 0、step-limit 0、memory 3。
 

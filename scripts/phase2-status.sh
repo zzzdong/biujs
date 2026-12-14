@@ -294,8 +294,9 @@ fi
 # 通过率 88.40% → 90.57%。
 # 2026-11-14：`UNSUPPORTED_PATTERNS` 收下 `.call(eval)`，跳过数 10466 → 10470。
 # 2026-12-05：b332a07 的 strict ES2015 scope 收口使跳过数 10470 → 10656；
-# P0 去掉三个递归重叠的子套件后为 10655。
-EXPECTED_SKIPPED=10655
+# P0 去掉三个递归重叠的子套件后为 10655；
+# B9 把 41 个 Deferred 套件入册后，按 strict-only/后版本特征跳过总数变为 13438。
+EXPECTED_SKIPPED=13438
 if [ "$SKIPPED" != "$EXPECTED_SKIPPED" ]; then
   echo "  !! 跳过数从 $EXPECTED_SKIPPED 变为 $SKIPPED —— 跳过表被改动了。"
   echo "     请确认这是有意的（计划书 §2.2：交付特性时必须同批解锁），并更新本脚本的 EXPECTED_SKIPPED。"

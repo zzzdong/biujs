@@ -37,8 +37,9 @@ $snap = 'docs/phase2-status.tsv'
 # 2026-11-14：`UNSUPPORTED_PATTERNS` 收下 `.call(eval)`（4 条 Promise 用例
 # 把 `eval` 当值传递），跳过数 10466 → 10470。
 # 2026-12-05：b332a07 的 strict ES2015 scope 收口使跳过数 10470 → 10656；
-# P0 去掉三个与父套件递归重叠的子套件（消除 15 个重复 test ID）后为 10655。
-$expectedSkipped = 10655
+# P0 去掉三个与父套件递归重叠的子套件（消除 15 个重复 test ID）后为 10655；
+# B9 把 41 个 Deferred 套件入册后，按 strict-only/后版本特征跳过总数变为 13438。
+$expectedSkipped = 13438
 # P0 §0.5/§0.6：逐 test ID 制品与基线（聚合快照无法发现状态互换）。
 $baselineArtifact = 'docs/test262-baseline.jsonl'
 

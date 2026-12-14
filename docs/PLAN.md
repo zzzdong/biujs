@@ -849,6 +849,21 @@ concat、repeat、trim、includes/indexOf/lastIndexOf 等从 lossy UTF-8 拉回�
 String 1023→1029、literals/regexp 59→60；基线已刷新。String 剩余 4 条均为
 Unicode 归一化/规范化等价比较（normalize×3、localeCompare×1），待引入 Unicode 表。
 
+B9-Coverage（2026-12-14）：把 B0/B7/B9 期间复核已达入册门槛（定向 ≥50%、护栏 0）
+的 41 个 ES5/ES2015 套件从 Deferred 转为 Include，进分母：22 个 `language/**`
+（asi/comments/directive-prologue/future-reserved-words/global-code/
+identifier-resolution/keywords/line-terminators/punctuators/reserved-words/
+source-text/statementList/white-space、expressions/{array,assignmenttargettype,
+compound-assignment,concatenation,member-expression,relational,super}、statements/
+{debugger,labeled}）与 19 个 `built-ins/**`（ArrayBuffer/ArrayIteratorPrototype/
+DataView/Date/GeneratorPrototype/Infinity/NaN/RegExp/TypedArrayConstructors/
+decodeURI/decodeURIComponent/encodeURI/encodeURIComponent/global/isFinite/isNaN/
+parseFloat/parseInt/undefined）。`built-ins/Uint8Array` 的 pinned 用例只有 ES2025
+fromBase64/fromHex，改记 Exclude；剩余 Deferred 5 个（GeneratorFunction、
+MapIteratorPrototype、SetIteratorPrototype、StringIteratorPrototype、ThrowTypeError）。
+全量 21313-13438-1088（95.14%，新增 5978 条用例，其中 2875 通过；护栏 0/0/3，
+墙钟 168.2s），逐套件无回退、无失败数增加；基线快照与 README/PROJECT/phase2 已刷新。
+
 ## 每批验收
 
 ```powershell
