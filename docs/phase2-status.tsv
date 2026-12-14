@@ -77,6 +77,7 @@ built-ins/RegExp	537	1084	258
 built-ins/encodeURI	31	0	0
 built-ins/isNaN	15	0	0
 built-ins/GeneratorFunction	9	14	0
+built-ins/ThrowTypeError	13	1	0
 language/expressions/generators	247	40	3
 language/rest-parameters	11	0	0
 language/expressions/bitwise-not	13	3	0
@@ -91,12 +92,12 @@ language/expressions/property-accessors	19	2	0
 language/expressions/subtraction	31	7	0
 language/expressions/typeof	13	3	0
 language/expressions/void	8	1	0
-language/statements/class	1199	3143	25
+language/statements/class	1200	3143	24
 language/statements/empty	1	1	0
 language/statements/if	47	22	0
 language/statements/throw	13	1	0
 language/literals/boolean	4	0	0
-language/arguments-object	93	159	11
+language/arguments-object	100	159	4
 language/identifiers	202	66	0
 built-ins/Error	42	51	0
 built-ins/Set	193	190	0

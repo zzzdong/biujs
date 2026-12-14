@@ -3271,6 +3271,27 @@ impl VM {
                     };
                     arr.push(val)?;
                 }
+                // ES 9.4.4.6 CreateUnmappedArgumentsObject: in strict code
+                // `arguments.callee` is an accessor whose getter and setter are
+                // the realm's %ThrowTypeError%.
+                if self.current_strict() {
+                    if let Some(thrower) = self.heap.realm().intrinsic("ThrowTypeError") {
+                        let thrower = Value::Object(thrower);
+                        let callee_key = PropertyKey::intern(&mut self.heap, "callee");
+                        let _ = arr.define_property(
+                            &mut self.heap,
+                            callee_key,
+                            crate::vm::PropertyDescriptor {
+                                value: Value::Undefined,
+                                writable: false,
+                                enumerable: false,
+                                configurable: false,
+                                getter: Some(thrower.clone()),
+                                setter: Some(thrower),
+                            },
+                        );
+                    }
+                }
                 // 类名由 `ArrayObject::is_arguments` 决定（`[object Arguments]`，
                 // 且 `Array.isArray(arguments)` 是 false），不需要额外的属性。
                 let obj = Value::Object(self.heap.alloc(Object::Array(arr)));

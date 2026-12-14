@@ -40,7 +40,11 @@ pub fn register_function_statics(
 }
 
 /// Set up Function.prototype with standard methods
-pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
+pub fn setup_function_prototype(
+    proto: &Gc<Object>,
+    heap: &mut Heap,
+    throw_type_error: &Gc<Object>,
+) {
     let mut p = proto.borrow_mut();
 
     // `call` / `apply` / `bind` 的实现带在函数对象上（SpecialOp）。
@@ -71,11 +75,7 @@ pub fn setup_function_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     // ES 9.2.7 / 16.2：严格模式函数继承 `Function.prototype` 上的
     // `caller` / `arguments` 访问器，其 [[Get]] / [[Set]] 都是 %ThrowTypeError%。
     // 没有它时 `fn.caller` 只是 undefined，一整族 strict-mode 用例不抛错。
-    let thrower = Value::Object(heap.alloc(Object::NativeFunction(
-        NativeFunctionObject::new(FUNCTION_THROW_TYPE_ERROR_NATIVE, crate::vm::native::NativeEntry::VmSpecial(
-                crate::vm::native::SpecialOp::ThrowTypeError,
-            ), 0, "__throw_type_error__"),
-    )));
+    let thrower = Value::Object(*throw_type_error);
     for name in ["caller", "arguments"] {
         let key = PropertyKey::intern(heap, name);
         let desc = PropertyDescriptor {

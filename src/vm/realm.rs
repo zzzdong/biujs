@@ -24,6 +24,7 @@ use crate::vm::value::Value;
 #[derive(Debug, Default)]
 pub(crate) struct Realm {
     prototypes: HashMap<&'static str, Gc<Object>>,
+    intrinsics: HashMap<&'static str, Gc<Object>>,
 }
 
 impl Realm {
@@ -38,12 +39,23 @@ impl Realm {
     pub(crate) fn prototype(&self, name: &str) -> Option<Gc<Object>> {
         self.prototypes.get(name).copied()
     }
+
+    pub(crate) fn register_intrinsic(&mut self, name: &'static str, object: Gc<Object>) {
+        self.intrinsics.insert(name, object);
+    }
+
+    pub(crate) fn intrinsic(&self, name: &str) -> Option<Gc<Object>> {
+        self.intrinsics.get(name).copied()
+    }
 }
 
 impl Trace for Realm {
     fn trace(&self, out: &mut Worklist) {
         for prototype in self.prototypes.values() {
             out.push(*prototype);
+        }
+        for intrinsic in self.intrinsics.values() {
+            out.push(*intrinsic);
         }
     }
 }

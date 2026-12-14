@@ -247,6 +247,7 @@ pub struct Builtins {
     pub set_iterator_prototype: Gc<Object>,
     pub generator_function_prototype: Gc<Object>,
     pub generator_prototype: Gc<Object>,
+    pub throw_type_error: Gc<Object>,
 }
 
 /// 内建对象是根：它们构成整个 realm 的属性图起点。
@@ -284,6 +285,7 @@ impl crate::vm::gc::Trace for Builtins {
         self.set_iterator_prototype.trace(out);
         self.generator_function_prototype.trace(out);
         self.generator_prototype.trace(out);
+        self.throw_type_error.trace(out);
     }
 }
 
@@ -367,8 +369,49 @@ impl Builtins {
         // them inherits from `Function.prototype`.
         register_wrapper_prototype(heap, "Function", function_proto);
 
+        // ES 9.2.7: one %ThrowTypeError% per realm, shared by
+        // Function.prototype.caller/arguments and strict arguments.callee.
+        let throw_type_error = {
+            let value = Value::Object(heap.alloc(Object::NativeFunction(
+                crate::vm::object::NativeFunctionObject::new(
+                    FUNCTION_THROW_TYPE_ERROR_NATIVE,
+                    crate::vm::native::NativeEntry::VmSpecial(
+                        crate::vm::native::SpecialOp::ThrowTypeError,
+                    ),
+                    0,
+                    "",
+                ),
+            )));
+            let Value::Object(gc) = value else {
+                unreachable!("NativeFunctionObject is an object")
+            };
+            {
+                let mut obj = gc.borrow_mut();
+                let frozen_meta = |value: Value| PropertyDescriptor {
+                    value,
+                    writable: false,
+                    enumerable: false,
+                    configurable: false,
+                    getter: None,
+                    setter: None,
+                };
+                let _ = obj.define_property(
+                    heap,
+                    PropertyKey::well_known("length").expect("well-known name"),
+                    frozen_meta(Value::Number(0.0)),
+                );
+                let _ = obj.define_property(
+                    heap,
+                    PropertyKey::well_known("name").expect("well-known name"),
+                    frozen_meta(Value::string("")),
+                );
+                obj.freeze();
+            }
+            gc
+        };
+
         // Set up Function.prototype with standard methods
-        setup_function_prototype(&function_proto, heap);
+        setup_function_prototype(&function_proto, heap, &throw_type_error);
 
         Self {
             object_prototype: object_proto,
@@ -401,6 +444,7 @@ impl Builtins {
             set_iterator_prototype: set_iterator_proto,
             generator_function_prototype: generator_function_proto,
             generator_prototype: generator_proto,
+            throw_type_error,
         }
     }
 
@@ -475,6 +519,10 @@ impl Builtins {
             set_iterator_prototype: get("SetIteratorPrototype"),
             generator_function_prototype: get("GeneratorFunctionPrototype"),
             generator_prototype: get("GeneratorPrototype"),
+            throw_type_error: heap
+                .realm()
+                .intrinsic("ThrowTypeError")
+                .expect("installed %ThrowTypeError%"),
         }
     }
 
@@ -527,6 +575,8 @@ impl Builtins {
             self.generator_function_prototype,
         );
         register_wrapper_prototype(heap, "GeneratorPrototype", self.generator_prototype);
+        heap.realm_mut()
+            .register_intrinsic("ThrowTypeError", self.throw_type_error);
         iterator::register_iterator_prototypes(
             heap,
             iterator::IteratorPrototypes {

@@ -905,6 +905,17 @@ StringIteratorPrototype}`（四个套件定向 100%，仅剩 `ThrowTypeError` De
 Array 2588→2591、ArrayIteratorPrototype 11→19、GeneratorPrototype 43→60、
 statements/expressions generators 各 +3；基线已刷新。
 
+B9-ThrowTypeError（2026-12-15）：把 `%ThrowTypeError%` 从"每次 pending generator
+软返回都 new 一个匿名函数"改为**每个 realm 一份**的内建内建函数对象（长度 0、`name`
+为空串、`{W:false,E:false,C:false}` 且 [[Extensible]]=false），`Function.prototype`
+的 `caller` / `arguments` 访问器与严格代码 `arguments.callee` 共用它；`Realm` 增
+加 `intrinsics` 表存放。顺带修掉两个真实根因：脚本顶层 directive 的提升函数在
+ `self.strict` 赋值**之前**就被 lowering（P2 §2.1 的逐函数严格性因此漏掉了整个
+ 推导类），以及 `arguments.callee` 访问器只在 strict 帧安装。入册
+`built-ins/ThrowTypeError`（目标 13/0/0）。
+三级 lib 308 / features 734（1 ignored）/ guards 10 / golden 1，全绿；全量
+21478-13453-974（95.66%，护栏 0/0/3，逐套件与逐 test ID 无回退、+8），
+arguments-object 93→100、statements/class 1199→1200；基线已刷新。
 ## 每批验收
 
 ```powershell

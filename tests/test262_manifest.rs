@@ -189,9 +189,7 @@ pub const MANIFEST: &[SuiteEntry] = manifest! {
     Include "built-ins/MapIteratorPrototype" => "ES2015 in scope（B9 内部原型链收口后复核）",
     Include "built-ins/SetIteratorPrototype" => "ES2015 in scope（B9 内部原型链收口后复核）",
     Include "built-ins/StringIteratorPrototype" => "ES2015 in scope（B9 内部原型链收口后复核）",
-    // ── Deferred：ES5/ES2015 范围内，尚有独立实现缺口（未达 50% 门槛）；不进分母 ──
-    // 每项必须写理由与目标批次；入册时连同实现/解锁在同一批完成（§5 入册纪律）。
-    Deferred "built-ins/ThrowTypeError" => "ES5 范围内，%ThrowTypeError% 内部函数尚未实现；B9",
+    Include "built-ins/ThrowTypeError" => "ES5 in scope（B9 %ThrowTypeError% 与 arguments.callee 收口）",
     // pinned test262 的该目录只含 ES2025 的 fromBase64/fromHex 用例（runner 全部按
     // 后版本 feature 跳过），不是 ES2015 承诺面。
     Exclude "built-ins/Uint8Array" => "ES2025+（仅 uint8array-base64/fromHex 后版本用例）",
@@ -343,11 +341,9 @@ mod tests {
                 entry.reason
             );
         }
-        for deferred in ["built-ins/ThrowTypeError"] {
-            assert!(
-                !included().contains(&deferred),
-                "deferred suite {deferred} must not enter the denominator"
-            );
-        }
+        assert!(
+            included().contains(&"built-ins/ThrowTypeError"),
+            "%ThrowTypeError% 收口后该套件必须留在分母"
+        );
     }
 }

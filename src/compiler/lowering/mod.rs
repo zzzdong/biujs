@@ -1266,6 +1266,14 @@ impl<'a> JSASTLower<'a> {
 
     /// Lower a complete JS program (top-level).
     pub fn lower_program(&mut self, program: &Program<'_>) {
+        // Strictness is lexical and inherited: hoisted function declarations
+        // below are lowered before the statement list, so the script's own
+        // directive must be known first (otherwise `"use strict";
+        // function f(){}` would compile `f` as non-strict).
+        self.strict = program
+            .directives
+            .iter()
+            .any(|d| d.expression.value.as_str() == "use strict");
         // First pass: collect function declarations for hoisting
         // We can't alloc/assign yet because there's no current block
         let mut hoisted_funcs: Vec<(String, Value)> = Vec::new();
@@ -1313,10 +1321,6 @@ impl<'a> JSASTLower<'a> {
 
         // Lower directives (e.g. "use strict", or standalone string literals like "hello";)
         // oxc parses standalone string expression statements as Directive Prologues.
-        self.strict = program
-            .directives
-            .iter()
-            .any(|d| d.expression.value.as_str() == "use strict");
         let mut last_expr: Option<Value> = None;
         for directive in &program.directives {
             let decoded = crate::compiler::source_text::decode_oxc_string(&directive.expression.value, directive.expression.lone_surrogates);
