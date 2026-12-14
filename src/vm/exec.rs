@@ -2448,11 +2448,12 @@ impl VM {
                             "Cannot convert a Symbol value to a string".to_string(),
                         ));
                     }
-                    Value::string(&format!(
-                        "{}{}",
-                        lprim.to_js_string_primitive(),
-                        rprim.to_js_string_primitive()
-                    ))
+                    // Concatenation is over UTF-16 code units: lone surrogates
+                    // must survive `"a" + "\uD800"` (and this avoids two lossy
+                    // UTF-8 copies per `+` in hot string-building loops).
+                    let mut out = crate::vm::convert::to_string_throwing_wtf8(&lprim)?;
+                    out.push_wtf8(&crate::vm::convert::to_string_throwing_wtf8(&rprim)?);
+                    Value::string_from_wtf8(out)
                 } else if has_symbol {
                     return Err(RuntimeError::TypeError(
                         "Cannot convert a Symbol value to a number".to_string(),

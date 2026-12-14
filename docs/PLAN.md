@@ -884,6 +884,27 @@ decodeURI/decodeURIComponent/encodeURI/encodeURIComponent/parseInt/parseFloat/
 line-terminators/compound-assignment 等 11 个套件改善；基线已刷新。
 （本轮全量墙钟 669.9s 与同时段本地 cargo 测试并行，属环境离群；快照只记录结果。）
 
+B9-Intrinsics（2026-12-15）：把迭代器/生成器的方法从每个实例的自有虚拟属性搬到
+每 realm 一份的内部原型上。新增 `%IteratorPrototype%`（含共享 `@@iterator` identity）、
+`%Array/String/Map/SetIteratorPrototype%`（`next` 带 brand check，`@@toStringTag`
+与描述符齐全）、`%GeneratorFunction%` / `%GeneratorFunction.prototype%` /
+`%Generator.prototype%`（`next/return/throw` length=1、`constructor` 与 tag 属性描述符
+按规范），生成器函数实例的 [[Prototype]] 指向 `%GeneratorFunction.prototype%`，生成器
+实例的原型在参数 prologue 之后按 `GetPrototypeFromConstructor` 取值（`g.prototype=null`
+回退到 `%Generator.prototype%`）。`NativeIteratorObject` 与 `GeneratorObject` 改为
+持有 `OrdinaryObject` 属性存储（可扩展、可定义自有属性），删除 per-iterator/per-generator
+方法对象、registry id 与 `iterator_registry`；迭代器耗尽后永久 done（ES 23.1.5.2.1
+清空 [[IteratedObject]]）、TypedArray 迭代器改为惰性 ArrayLike 并在 detached 时抛
+TypeError；`String.prototype` 迭代器与 `Array.from` 等共享同一套原型链。
+字符串 `+` 拼接改走 `Wtf8Buf` 码元拼接（孤立代理不再被 lossy 成 U+FFFD）。
+新增 `tests/features/b9_iterator_prototypes.rs`（4 组断言）。
+入册 `built-ins/{GeneratorFunction,MapIteratorPrototype,SetIteratorPrototype,
+StringIteratorPrototype}`（四个套件定向 100%，仅剩 `ThrowTypeError` Deferred）。
+三级 lib 308 / features 734（1 ignored）/ guards 10 / golden 1，全绿；全量
+21457-13452-982（95.62%，护栏 0/0/3，逐套件与逐 test ID 无回退、+72），
+Array 2588→2591、ArrayIteratorPrototype 11→19、GeneratorPrototype 43→60、
+statements/expressions generators 各 +3；基线已刷新。
+
 ## 每批验收
 
 ```powershell

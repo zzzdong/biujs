@@ -572,6 +572,7 @@ macro_rules! delegate_js_object {
         }
     };
 }
+pub(crate) use delegate_js_object;
 
 // ─────────────────────────────────────────────────────────
 // PropertyTable — own properties with a spec-ordered key list
@@ -2149,6 +2150,11 @@ pub fn new_function_object(
 ) -> Value {
     let func_obj = FunctionObject::new(func_id, name);
     let obj_ref: Gc<Object> = heap.alloc(Object::Function(func_obj));
+    if is_generator {
+        if let Some(proto) = crate::vm::convert::wrapper_prototype(heap, "GeneratorFunctionPrototype") {
+            obj_ref.borrow_mut().set_prototype(Some(proto));
+        }
+    }
 
     /// `{ writable: false, enumerable: false, configurable: true }`
     fn fn_meta(value: Value) -> PropertyDescriptor {
@@ -2176,46 +2182,20 @@ pub fn new_function_object(
     .ok();
 
     // `F.prototype` inherits from `Object.prototype` (ES 9.2.3 step 4).
-    let proto_obj = match crate::vm::convert::wrapper_prototype(heap, "Object") {
-        Some(object_proto) => new_ordinary_object_with_prototype(heap, object_proto),
+    let proto_parent = if is_generator {
+        crate::vm::convert::wrapper_prototype(heap, "GeneratorPrototype")
+            .or_else(|| crate::vm::convert::wrapper_prototype(heap, "Object"))
+    } else {
+        crate::vm::convert::wrapper_prototype(heap, "Object")
+    };
+    let proto_obj = match proto_parent {
+        Some(parent) => new_ordinary_object_with_prototype(heap, parent),
         None => new_ordinary_object(heap),
     };
 
-    if is_generator {
-        for (target, tag) in [(&obj_ref, "GeneratorFunction")] {
-            let tag_key = crate::vm::symbols::to_string_tag_symbol_key();
-            let _ = target.borrow_mut().define_property(
-                heap,
-                tag_key,
-                PropertyDescriptor {
-                    value: Value::string(tag),
-                    writable: false,
-                    enumerable: false,
-                    configurable: true,
-                    getter: None,
-                    setter: None,
-                },
-            );
-        }
-    }
-
     if !is_method && let Value::Object(ref proto_ref) = proto_obj {
-        // ES 25.2.4.2：generator 的 `prototype` 是普通空对象，没有 constructor。
-        if is_generator {
-            let tag_key = crate::vm::symbols::to_string_tag_symbol_key();
-            let _ = proto_ref.borrow_mut().define_property(
-                heap,
-                tag_key,
-                PropertyDescriptor {
-                    value: Value::string("Generator"),
-                    writable: false,
-                    enumerable: false,
-                    configurable: true,
-                    getter: None,
-                    setter: None,
-                },
-            );
-        }
+        // ES 25.2.4.2：generator 实例的原型对象继承 %GeneratorPrototype%，
+        // 不额外定义 constructor @@toStringTag（后者在 intrinsics 上）。
         if !is_generator {
             proto_ref.borrow_mut().define_property(
                 heap,
@@ -4193,43 +4173,13 @@ pub struct GeneratorObject {
     /// （624 B），于是**每个**对象（哪怕只是个 `{}`）都要为生成器付账。
     /// 见 `docs/GC-DESIGN.md` §4.1。
     pub suspended: Option<Box<SuspendedFrame>>,
-    /// 预先构造的原生方法 Value（`[Symbol.iterator]` / `next` / `return` / `throw`）。
-    ///
-    /// `property_get` 是 `&self`、拿不到堆；这些句柄在构造点（有堆）一次性生成。
-    header: ObjectHeader,
-    iterator_fn: Value,
-    next_fn: Value,
-    return_fn: Value,
-    throw_fn: Value,
+    /// Ordinary own-property storage and [[Prototype]]. `next` / `return` /
+    /// `throw` / `[Symbol.iterator]` live on the intrinsic prototype chain.
+    properties: Box<OrdinaryObject>,
 }
 
 impl GeneratorObject {
-    pub fn new(heap: &mut Heap, id: u64, func_id: u32, args: Vec<Value>, this: Value) -> Self {
-        let mk = |heap: &mut Heap, name: String, state: crate::vm::native::NativeState| {
-            Value::Object(heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(&name, crate::vm::native::NativeEntry::State(state), 0, name.clone()),
-            )))
-        };
-        let iterator_fn = mk(
-            heap,
-            format!("{}{}", crate::vm::iterator::GENERATOR_ITERATOR_PREFIX, id),
-            crate::vm::native::NativeState::GeneratorIterator(id),
-        );
-        let next_fn = mk(
-            heap,
-            format!("{}{}", crate::vm::iterator::GENERATOR_NEXT_PREFIX, id),
-            crate::vm::native::NativeState::GeneratorNext(id),
-        );
-        let return_fn = mk(
-            heap,
-            format!("{}{}", crate::vm::iterator::GENERATOR_RETURN_PREFIX, id),
-            crate::vm::native::NativeState::GeneratorReturn(id),
-        );
-        let throw_fn = mk(
-            heap,
-            format!("{}{}", crate::vm::iterator::GENERATOR_THROW_PREFIX, id),
-            crate::vm::native::NativeState::GeneratorThrow(id),
-        );
+    pub fn new(id: u64, func_id: u32, args: Vec<Value>, this: Value) -> Self {
         Self {
             id,
             func_id,
@@ -4239,106 +4189,12 @@ impl GeneratorObject {
             captured_new_target: None,
             captured_vars: Vec::new(),
             suspended: None,
-            header: ObjectHeader::new(),
-            iterator_fn,
-            next_fn,
-            return_fn,
-            throw_fn,
+            properties: Box::new(OrdinaryObject::with_class_name("Generator")),
         }
     }
 }
 
-impl JSObject for GeneratorObject {
-    fn kind(&self) -> ObjectKind {
-        ObjectKind::Generator
-    }
-
-
-    fn property_get(&self, key: &PropertyKey) -> Option<PropertyDescriptor> {
-        // Generators are iterable: `gen[Symbol.iterator]()` is `gen` itself.
-        if *key == crate::vm::iterator::iterator_symbol_key() {
-            return Some(PropertyDescriptor::data_descriptor(self.iterator_fn.clone()));
-        }
-        if key.is("next") {
-            Some(PropertyDescriptor::data_descriptor(self.next_fn.clone()))
-        } else if key.is("return") {
-            Some(PropertyDescriptor::data_descriptor(self.return_fn.clone()))
-        } else if key.is("throw") {
-            Some(PropertyDescriptor::data_descriptor(self.throw_fn.clone()))
-        } else {
-            None
-        }
-    }
-
-    fn property_set(
-        &mut self,
-        _heap: &mut Heap,
-        _key: PropertyKey,
-        _value: Value,
-    ) -> Result<bool, PropertyError> {
-        Ok(true)
-    }
-
-    fn define_property(
-        &mut self,
-        _heap: &mut Heap,
-        _key: PropertyKey,
-        _desc: PropertyDescriptor,
-    ) -> Result<bool, PropertyError> {
-        Ok(true)
-    }
-
-    fn property_delete(&mut self, _heap: &mut Heap, _key: &PropertyKey) -> bool {
-        true
-    }
-
-    fn has_own_property(&self, key: &PropertyKey) -> bool {
-        *key == crate::vm::iterator::iterator_symbol_key()
-            || key.is("next") || key.is("return") || key.is("throw")
-    }
-
-    fn own_keys(&self) -> Vec<PropertyKey> {
-        vec![
-            PropertyKey::well_known("next").expect("well-known name"),
-            PropertyKey::well_known("return").expect("well-known name"),
-            PropertyKey::well_known("throw").expect("well-known name"),
-        ]
-    }
-
-    fn get_prototype(&self) -> Option<Gc<Object>> {
-        self.header.prototype()
-    }
-
-    fn set_prototype(&mut self, proto: Option<Gc<Object>>) -> bool {
-        self.header.set_prototype(proto)
-    }
-
-    fn is_extensible(&self) -> bool {
-        true
-    }
-
-    fn prevent_extensions(&mut self) {}
-
-    fn is_frozen(&self) -> bool {
-        false
-    }
-
-    fn freeze(&mut self) {}
-
-    fn is_sealed(&self) -> bool {
-        false
-    }
-
-    fn seal(&mut self) {}
-
-    fn class_name(&self) -> &'static str {
-        "Generator"
-    }
-
-    fn to_primitive(&self, _hint: &str) -> Result<Value, String> {
-        Ok(Value::string("[object Generator]"))
-    }
-}
+delegate_js_object!(GeneratorObject, properties, ObjectKind::Generator, "Generator");
 
 // ─────────────────────────────────────────────────────────
 // GC：对象的**子引用**（`docs/GC-DESIGN.md` §8.1）
@@ -4569,7 +4425,7 @@ impl Trace for SuspendedFrame {
 
 impl Trace for GeneratorObject {
     fn trace(&self, out: &mut Worklist) {
-        self.header.prototype().trace(out);
+        self.properties.trace(out);
         self.args.trace(out);
         self.this.trace(out);
         self.captured_new_target.trace(out);
@@ -4578,10 +4434,6 @@ impl Trace for GeneratorObject {
         }
         // `Option<Box<SuspendedFrame>>`：只在挂起期间有值。
         self.suspended.trace(out);
-        self.iterator_fn.trace(out);
-        self.next_fn.trace(out);
-        self.return_fn.trace(out);
-        self.throw_fn.trace(out);
     }
 }
 #[cfg(test)]

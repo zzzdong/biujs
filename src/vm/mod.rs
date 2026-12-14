@@ -224,15 +224,11 @@ pub struct VM {
     state: State,
     /// 宿主能力（console / 测试 hook）；语言 VM 只经此接口接触外部环境。
     host: Box<dyn crate::host::Host>,
-    /// Live iterators created by `MakeIterator`, keyed by registry id. The
-    /// user-facing `next()`/`return()` natives look iterators up here.
-    iterator_registry: HashMap<u64, Value>,
     /// `GetTemplateObject` 的缓存：下标是**调用点**的 site id。
     ///
     /// 规范要求同一个站点每次求值都得到**同一个**（已冻结的）模板对象，
     /// 所以缓存活在 VM 上、按 `run` 重置（一个 module 一套 site id）。
     template_objects: Vec<Option<Value>>,
-    next_iterator_id: u64,
     /// Live generator objects, keyed by registry id. `gen.next()` is a native
     /// (`__gen_next__<id>`), so the resume path has to find the object here.
     generator_registry: HashMap<u64, Value>,
@@ -560,9 +556,7 @@ impl VM {
         Self {
             state,
             host: Box::new(crate::host::StdHost),
-            iterator_registry: HashMap::new(),
             template_objects: Vec::new(),
-            next_iterator_id: 0,
             generator_registry: HashMap::new(),
             next_generator_id: 0,
             generator_send: Value::Undefined,
@@ -635,8 +629,6 @@ impl VM {
         // whole object graph of every run — measured as a shard that could not
         // finish under a 1 GiB `ulimit`, and as *different results* when the
         // runner was switched to reuse (15972 → 14002 passing).
-        self.iterator_registry.clear();
-        self.next_iterator_id = 0;
         // Site ids belong to the module, so the cache is per `run` as well.
         self.template_objects.clear();
         self.generator_registry.clear();
@@ -783,7 +775,17 @@ impl VM {
             crate::vm::object::new_function_object(&mut self.heap, func_id, &name, arity, is_method, is_generator);
         if let Value::Object(ref obj_ref) = obj {
             let mut borrowed = obj_ref.borrow_mut();
-            borrowed.set_prototype(Some(self.builtin_proto("Function")));
+            // Generator functions are instances of %GeneratorFunction%, not
+            // plain Function.prototype children.
+            let function_proto = if is_generator {
+                self.heap
+                    .realm()
+                    .prototype("GeneratorFunctionPrototype")
+                    .unwrap_or_else(|| self.builtin_proto("Function"))
+            } else {
+                self.builtin_proto("Function")
+            };
+            borrowed.set_prototype(Some(function_proto));
             if let Some(func_obj) = borrowed.as_function_mut() {
                 func_obj.captured_vars = captured_vars;
             }
@@ -1607,7 +1609,7 @@ impl VM {
         method: &str,
         _module: &Module,
     ) -> Result<Value, RuntimeError> {
-        use crate::vm::iterator::{NativeIteratorObject, NativeIteratorState, SetIterKind};
+        use crate::vm::iterator::{NativeIteratorState, SetIterKind};
         let kind = match method {
             "entries" => SetIterKind::Entry,
             _ => SetIterKind::Value,
@@ -1622,20 +1624,12 @@ impl VM {
                 "Set.prototype.{method} called on an incompatible receiver"
             )));
         }
-        let id = self.next_iterator_id;
-        self.next_iterator_id += 1;
-        let iter_obj = NativeIteratorObject::new(
-            &mut self.heap,
-            id,
-            NativeIteratorState::Set {
+        let iter_val = self.new_native_iterator(NativeIteratorState::Set {
                 set: *obj_ref,
                 kind,
                 idx: 0,
                 done: false,
-            },
-        );
-        let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
-        self.iterator_registry.insert(id, iter_val.clone());
+            });
         Ok(iter_val)
     }
 
@@ -2202,22 +2196,14 @@ impl VM {
         method: &Value,
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        use crate::vm::iterator::{NativeIteratorObject, NativeIteratorState};
+        use crate::vm::iterator::NativeIteratorState;
         let iterator = self.invoke(method, target.clone(), &[], module)?;
         if !iterator.is_object() {
             return Err(RuntimeError::TypeError(
                 "keys() did not return an object".to_string(),
             ));
         }
-        let id = self.next_iterator_id;
-        self.next_iterator_id += 1;
-        let iter_obj = NativeIteratorObject::new(
-            &mut self.heap,
-            id,
-            NativeIteratorState::Js { iterator },
-        );
-        let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
-        self.iterator_registry.insert(id, iter_val.clone());
+        let iter_val = self.new_native_iterator(NativeIteratorState::Js { iterator });
         Ok(iter_val)
     }
 
@@ -2719,7 +2705,7 @@ impl VM {
         method: &str,
         _module: &Module,
     ) -> Result<Value, RuntimeError> {
-        use crate::vm::iterator::{MapIterKind, NativeIteratorObject, NativeIteratorState};
+        use crate::vm::iterator::{MapIterKind, NativeIteratorState};
         let kind = match method {
             "keys" => MapIterKind::Key,
             "values" => MapIterKind::Value,
@@ -2735,20 +2721,12 @@ impl VM {
                 "Map.prototype.{method} called on an incompatible receiver"
             )));
         }
-        let id = self.next_iterator_id;
-        self.next_iterator_id += 1;
-        let iter_obj = NativeIteratorObject::new(
-            &mut self.heap,
-            id,
-            NativeIteratorState::Map {
+        let iter_val = self.new_native_iterator(NativeIteratorState::Map {
                 map: *obj_ref,
                 kind,
                 idx: 0,
                 done: false,
-            },
-        );
-        let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
-        self.iterator_registry.insert(id, iter_val.clone());
+            });
         Ok(iter_val)
     }
 
@@ -4774,22 +4752,8 @@ pub(crate) fn promise_static_any(
         let prologue_this = this.clone();
         let prologue_args = args.clone();
         let prologue_captured = captured_vars.clone();
-        let mut gobj =
-            crate::vm::object::GeneratorObject::new(&mut self.heap, id, func_id, args, this);
+        let mut gobj = crate::vm::object::GeneratorObject::new(id, func_id, args, this);
         gobj.captured_vars = captured_vars;
-        // ES 14.4.11 / 9.1.13: the instance's prototype comes from
-        // `GetPrototypeFromConstructor(functionObject, "%GeneratorPrototype%")`,
-        // i.e. the constructor's own `prototype` property when it is an object.
-        let constructor_obj = match constructor {
-            other => other.clone(),
-        };
-        if let Value::Object(func_ref) = &constructor_obj {
-            if let Some(desc) = func_ref.borrow().property_get(&PropertyKey::well_known("prototype").expect("well-known name")) {
-                if let Value::Object(proto) = desc.value {
-                    gobj.set_prototype(Some(proto));
-                }
-            }
-        }
         let value = Value::Object(self.heap.alloc(Object::Generator(gobj)));
         self.generator_registry.insert(id, value.clone());
 
@@ -4810,6 +4774,27 @@ pub(crate) fn promise_static_any(
             &prologue_captured,
             module,
         )?;
+        // ES 14.4.11 step 2: the generator object is created *after*
+        // FunctionDeclarationInstantiation, so a parameter default that
+        // reassigns `g.prototype` (or makes it non-object) is observed here,
+        // with %GeneratorPrototype% as the fallback.
+        let mut instance_proto = self.heap.realm().prototype("GeneratorPrototype");
+        if let Value::Object(func_ref) = constructor {
+            if let Some(desc) = func_ref
+                .borrow()
+                .property_get(&PropertyKey::well_known("prototype").expect("well-known name"))
+            {
+                if let Value::Object(proto) = desc.value {
+                    instance_proto = Some(proto);
+                }
+            }
+        }
+        if let Some(proto) = instance_proto {
+            let Value::Object(obj_ref) = &value else {
+                unreachable!("generator value is an object");
+            };
+            obj_ref.borrow_mut().set_prototype(Some(proto));
+        }
         Ok(value)
     }
 
@@ -5282,6 +5267,14 @@ pub(crate) fn promise_static_any(
             (state, func_id, frame)
         };
 
+        if state == crate::vm::object::GeneratorState::Executing {
+            // GeneratorValidate step 5: resuming an executing generator throws
+            // without changing its state; if the body does not catch, the
+            // outer resume marks it completed.
+            return Err(RuntimeError::TypeError(
+                "Generator is already running".to_string(),
+            ));
+        }
         // A generator that never started, or already finished, has no frame to
         // unwind: the completion is simply what the caller sees.
         let Some(mut frame) = frame else {
@@ -5825,6 +5818,9 @@ pub(crate) fn promise_static_any(
     /// `{ value, done }` — the shape every iterator result has.
     fn iterator_result(heap: &mut Heap, value: Value, done: bool) -> Value {
         let mut result = crate::vm::object::OrdinaryObject::new();
+        if let Some(proto) = heap.realm().prototype("Object") {
+            result.set_prototype(Some(proto));
+        }
         // `result` 是 OrdinaryObject：走它的 inherent `property_set`（不带堆）。
         let _ = result.property_set(
             heap,
@@ -5993,48 +5989,29 @@ pub(crate) fn promise_static_any(
         receiver: &Value,
         method: &str,
     ) -> Result<Value, RuntimeError> {
-        use crate::vm::iterator::{NativeIteratorObject, NativeIteratorState};
-        let (len, elements) = {
-            let Value::Object(o) = receiver else {
-                return Err(RuntimeError::TypeError(
-                    "TypedArray iterator called on a non-object".to_string(),
-                ));
-            };
-            let mut b = o.borrow_mut();
-            let Some(ta) = b.as_typed_array_mut() else {
-                return Err(RuntimeError::TypeError(
-                    "TypedArray iterator called on a non-TypedArray".to_string(),
-                ));
-            };
-            let len = ta.length;
-            let mut els = Vec::with_capacity(len);
-            for i in 0..len {
-                els.push(ta.get_element(i));
-            }
-            (len, els)
+        use crate::vm::iterator::{ArrayIterKind, NativeIteratorState};
+        let kind = match method {
+            "keys" => ArrayIterKind::Keys,
+            "entries" => ArrayIterKind::Entries,
+            _ => ArrayIterKind::Values,
         };
-        // 入根：`entries` 要为每个下标新建数组，期间会分配。
-        let _roots = self.root_all(&elements);
-        let items: Vec<Value> = match method {
-            "keys" => (0..len).map(|i| Value::Number(i as f64)).collect(),
-            "values" => elements,
-            // `entries`
-            _ => (0..len)
-                .map(|i| {
-                    crate::vm::object::new_array_object_from_vec(
-                        &mut self.heap,
-                        vec![Value::Number(i as f64), elements[i].clone()],
-                    )
-                })
-                .collect(),
+        let Value::Object(o) = receiver else {
+            return Err(RuntimeError::TypeError(
+                "TypedArray iterator called on a non-object".to_string(),
+            ));
         };
-        let id = self.next_iterator_id;
-        self.next_iterator_id += 1;
-        let iter_obj =
-            NativeIteratorObject::new(&mut self.heap, id, NativeIteratorState::Array { items, idx: 0 });
-        let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
-        self.iterator_registry.insert(id, iter_val.clone());
-        Ok(iter_val)
+        if o.borrow().as_typed_array().is_none() {
+            return Err(RuntimeError::TypeError(
+                "TypedArray iterator called on a non-TypedArray".to_string(),
+            ));
+        }
+        // TypedArray iterators are Array Iterators over the live view: each
+        // step rereads `length` and the indexed element.
+        Ok(self.new_native_iterator(NativeIteratorState::ArrayLike {
+            source: receiver.clone(),
+            idx: 0,
+            kind,
+        }))
     }
 
     /// `Array.prototype.{keys,values,entries}`（ES 23.1.3.28-30）：惰性迭代器。
@@ -6043,30 +6020,20 @@ pub(crate) fn promise_static_any(
         target: &Value,
         method: &str,
     ) -> Result<Value, RuntimeError> {
-        use crate::vm::iterator::{ArrayIterKind, NativeIteratorObject, NativeIteratorState};
+        use crate::vm::iterator::{ArrayIterKind, NativeIteratorState};
         let kind = match method {
             "keys" => ArrayIterKind::Keys,
             "entries" => ArrayIterKind::Entries,
             _ => ArrayIterKind::Values,
         };
-        let id = self.next_iterator_id;
-        self.next_iterator_id += 1;
-        let iter_obj = NativeIteratorObject::new(
-            &mut self.heap,
-            id,
-            NativeIteratorState::ArrayLike {
+        Ok(self.new_native_iterator(NativeIteratorState::ArrayLike {
                 source: target.clone(),
                 idx: 0,
                 kind,
-            },
-        );
-        let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
-        self.iterator_registry.insert(id, iter_val.clone());
-        Ok(iter_val)
+            }))
     }
 
     fn make_iterator(&mut self, src: Value, module: &Module) -> Result<Value, RuntimeError> {
-        use crate::vm::iterator::NativeIteratorState;
         if std::env::var("BIUJS_TRACE_ITER").is_ok() {
             eprintln!("[make_iter] src_type={}", src.type_of());
         }
@@ -6074,22 +6041,12 @@ pub(crate) fn promise_static_any(
         // A native iterator is its own iterator, so `for (x of arr.keys())`
         // must not try to call `[Symbol.iterator]` on it (which would recurse).
         if let Value::Object(obj_ref) = &src {
-            if obj_ref
-                .borrow().as_native_iterator()
-                .is_some()
-            {
-                let id = self.next_iterator_id;
-                self.next_iterator_id += 1;
-                let iter_obj = crate::vm::iterator::NativeIteratorObject::new(
-                    &mut self.heap,
-                    id,
+            if obj_ref.borrow().as_native_iterator().is_some() {
+                return Ok(self.new_native_iterator(
                     crate::vm::iterator::NativeIteratorState::Js {
                         iterator: src.clone(),
                     },
-                );
-                let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
-                self.iterator_registry.insert(id, iter_val.clone());
-                return Ok(iter_val);
+                ));
             }
         }
 
@@ -6163,12 +6120,7 @@ pub(crate) fn promise_static_any(
             }
         };
 
-        let id = self.next_iterator_id;
-        self.next_iterator_id += 1;
-        let iter_obj = crate::vm::iterator::NativeIteratorObject::new(&mut self.heap, id, state);
-        let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
-        self.iterator_registry.insert(id, iter_val.clone());
-        Ok(iter_val)
+        Ok(self.new_native_iterator(state))
     }
 
     /// The `SpecialOp` behind a native function value, when it is a VmSpecial.
@@ -6182,6 +6134,27 @@ pub(crate) fn promise_static_any(
             crate::vm::native::NativeEntry::VmSpecial(op) => Some(op),
             _ => None,
         }
+    }
+
+    /// Allocate a native iterator instance with the intrinsic prototype that
+    /// matches its internal slot kind (`%ArrayIteratorPrototype%` etc).
+    fn new_native_iterator(
+        &mut self,
+        state: crate::vm::iterator::NativeIteratorState,
+    ) -> Value {
+        use crate::vm::iterator::NativeIteratorState;
+        let proto_name = match &state {
+            NativeIteratorState::Array { .. } | NativeIteratorState::ArrayLike { .. } => {
+                "ArrayIteratorPrototype"
+            }
+            NativeIteratorState::String { .. } => "StringIteratorPrototype",
+            NativeIteratorState::Map { .. } => "MapIteratorPrototype",
+            NativeIteratorState::Set { .. } => "SetIteratorPrototype",
+            NativeIteratorState::Js { .. } => "IteratorPrototype",
+        };
+        let proto = self.heap.realm().prototype(proto_name);
+        let iter_obj = crate::vm::iterator::NativeIteratorObject::new(state, proto);
+        Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)))
     }
 
     /// Create a String iterator (ES 21.1.5) over an already-coerced string.
@@ -6208,16 +6181,7 @@ pub(crate) fn promise_static_any(
                 i += 1;
             }
         }
-        let id = self.next_iterator_id;
-        self.next_iterator_id += 1;
-        let iter_obj = crate::vm::iterator::NativeIteratorObject::new(
-            &mut self.heap,
-            id,
-            NativeIteratorState::String { chars, idx: 0 },
-        );
-        let iter_val = Value::Object(self.heap.alloc(Object::NativeIterator(iter_obj)));
-        self.iterator_registry.insert(id, iter_val.clone());
-        iter_val
+        self.new_native_iterator(NativeIteratorState::String { chars, idx: 0 })
     }
 
     /// One step of `IterateNext`: returns `(value, done)`.
@@ -6257,6 +6221,22 @@ pub(crate) fn promise_static_any(
         };
         if let Some((source, idx, kind)) = array_like {
             use crate::vm::iterator::ArrayIterKind;
+            // ES 23.1.5.2.1 step 12: once exhausted, [[IteratedObject]] is
+            // cleared, so later pushes never make the iterator live again.
+            if source.is_undefined() {
+                return Ok((Value::Undefined, true));
+            }
+            if let Value::Object(obj_ref) = &source {
+                let borrowed = obj_ref.borrow();
+                if borrowed
+                    .as_typed_array()
+                    .is_some_and(|typed_array| typed_array.is_detached())
+                {
+                    return Err(RuntimeError::TypeError(
+                        "Array iterator over a detached TypedArray".to_string(),
+                    ));
+                }
+            }
             // 快路径：真正的数组，`length` 是**不可重定义**的数据属性（数组的
             // `length` 不能换成访问器），直接读密集存储即可 —— 省掉每步一次
             // 原型链查找，`for (x of arr)` 是热路径。
@@ -6274,6 +6254,17 @@ pub(crate) fn promise_static_any(
                 None => (self.array_like_length(&source, module)?, None),
             };
             if idx >= len {
+                {
+                    let borrowed = iter_obj.borrow();
+                    let it = borrowed
+                        .as_native_iterator()
+                        .expect("checked as a native iterator above");
+                    if let NativeIteratorState::ArrayLike { source, .. } =
+                        &mut *it.state().borrow_mut()
+                    {
+                        *source = Value::Undefined;
+                    }
+                }
                 return Ok((Value::Undefined, true));
             }
             let key = PropertyKey::element(&mut self.heap, idx as u64);

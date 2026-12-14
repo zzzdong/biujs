@@ -6,6 +6,7 @@ mod promise;
 mod regexp;
 mod error;
 mod function;
+mod iterator;
 mod json;
 mod map;
 mod math;
@@ -16,7 +17,6 @@ mod string;
 mod weak;
 mod symbol;
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -240,6 +240,13 @@ pub struct Builtins {
     // `Heap` 里，随 VM 析构整片释放，清单已删除。
     pub arraybuffer_prototype: Gc<Object>,
     pub dataview_prototype: Gc<Object>,
+    pub iterator_prototype: Gc<Object>,
+    pub array_iterator_prototype: Gc<Object>,
+    pub string_iterator_prototype: Gc<Object>,
+    pub map_iterator_prototype: Gc<Object>,
+    pub set_iterator_prototype: Gc<Object>,
+    pub generator_function_prototype: Gc<Object>,
+    pub generator_prototype: Gc<Object>,
 }
 
 /// 内建对象是根：它们构成整个 realm 的属性图起点。
@@ -270,6 +277,13 @@ impl crate::vm::gc::Trace for Builtins {
         self.promise_prototype.trace(out);
         self.arraybuffer_prototype.trace(out);
         self.dataview_prototype.trace(out);
+        self.iterator_prototype.trace(out);
+        self.array_iterator_prototype.trace(out);
+        self.string_iterator_prototype.trace(out);
+        self.map_iterator_prototype.trace(out);
+        self.set_iterator_prototype.trace(out);
+        self.generator_function_prototype.trace(out);
+        self.generator_prototype.trace(out);
     }
 }
 
@@ -328,6 +342,13 @@ impl Builtins {
                 ), 0, ""),
         ));
         let _ = function_proto.borrow_mut().set_prototype(Some(object_proto));
+        let iterator_proto = new_proto(heap, Some(object_proto));
+        let array_iterator_proto = new_proto(heap, Some(iterator_proto));
+        let string_iterator_proto = new_proto(heap, Some(iterator_proto));
+        let map_iterator_proto = new_proto(heap, Some(iterator_proto));
+        let set_iterator_proto = new_proto(heap, Some(iterator_proto));
+        let generator_function_proto = new_proto(heap, Some(function_proto));
+        let generator_proto = new_proto(heap, Some(iterator_proto));
         let symbol_proto = new_proto(heap, Some(object_proto));
         let map_proto = new_proto(heap, Some(object_proto));
         let set_proto = new_proto(heap, Some(object_proto));
@@ -373,6 +394,13 @@ impl Builtins {
             promise_prototype: promise_proto,
             arraybuffer_prototype: arraybuffer_proto,
             dataview_prototype: dataview_proto,
+            iterator_prototype: iterator_proto,
+            array_iterator_prototype: array_iterator_proto,
+            string_iterator_prototype: string_iterator_proto,
+            map_iterator_prototype: map_iterator_proto,
+            set_iterator_prototype: set_iterator_proto,
+            generator_function_prototype: generator_function_proto,
+            generator_prototype: generator_proto,
         }
     }
 
@@ -440,6 +468,13 @@ impl Builtins {
             promise_prototype: get("Promise"),
             arraybuffer_prototype: get("ArrayBuffer"),
             dataview_prototype: get("DataView"),
+            iterator_prototype: get("IteratorPrototype"),
+            array_iterator_prototype: get("ArrayIteratorPrototype"),
+            string_iterator_prototype: get("StringIteratorPrototype"),
+            map_iterator_prototype: get("MapIteratorPrototype"),
+            set_iterator_prototype: get("SetIteratorPrototype"),
+            generator_function_prototype: get("GeneratorFunctionPrototype"),
+            generator_prototype: get("GeneratorPrototype"),
         }
     }
 
@@ -472,6 +507,38 @@ impl Builtins {
                 },
             );
         }
+
+        register_wrapper_prototype(heap, "IteratorPrototype", self.iterator_prototype);
+        register_wrapper_prototype(
+            heap,
+            "ArrayIteratorPrototype",
+            self.array_iterator_prototype,
+        );
+        register_wrapper_prototype(
+            heap,
+            "StringIteratorPrototype",
+            self.string_iterator_prototype,
+        );
+        register_wrapper_prototype(heap, "MapIteratorPrototype", self.map_iterator_prototype);
+        register_wrapper_prototype(heap, "SetIteratorPrototype", self.set_iterator_prototype);
+        register_wrapper_prototype(
+            heap,
+            "GeneratorFunctionPrototype",
+            self.generator_function_prototype,
+        );
+        register_wrapper_prototype(heap, "GeneratorPrototype", self.generator_prototype);
+        iterator::register_iterator_prototypes(
+            heap,
+            iterator::IteratorPrototypes {
+                iterator: &self.iterator_prototype,
+                array: &self.array_iterator_prototype,
+                string: &self.string_iterator_prototype,
+                map: &self.map_iterator_prototype,
+                set: &self.set_iterator_prototype,
+                generator_function: &self.generator_function_prototype,
+                generator: &self.generator_prototype,
+            },
+        );
 
         let object_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
             NativeFunctionObject::new("Object", NativeEntry::Builtin(GlobalBuiltin::Object), 1, "Object"),

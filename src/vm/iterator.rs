@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::vm::gc::{Gc, Heap, Object};
-use crate::vm::object::{JSObject, NativeFunctionObject};
+use crate::vm::object::{JSObject, OrdinaryObject, delegate_js_object};
 use crate::vm::property::{ObjectKind, PropertyDescriptor, PropertyError, PropertyKey};
 use crate::vm::value::{SymbolData, Value};
 
@@ -29,26 +29,6 @@ pub const ITERATOR_SYMBOL_ID: u64 = 0xFFFF_FFFF_FFFF_0000;
 /// Internal name under which the `Symbol.iterator` native factory is
 /// registered; dispatched by `call_native_by_name`.
 pub const ITERATOR_NATIVE_NAME: &str = "__iterator_factory__";
-
-/// Prefix for the per-iterator `next` method (`__iter_next__<id>`).
-pub const ITERATOR_NEXT_PREFIX: &str = "__iter_next__";
-
-/// Prefix for the per-iterator `return` method (`__iter_return__<id>`).
-pub const ITERATOR_RETURN_PREFIX: &str = "__iter_return__";
-
-/// Prefix for a generator's `next` method (`__gen_next__<id>`) — the method is
-/// a native because resuming the body needs the VM.
-pub const GENERATOR_NEXT_PREFIX: &str = "__gen_next__";
-
-/// Prefix for a generator's `return` method (`__gen_return__<id>`).
-pub const GENERATOR_RETURN_PREFIX: &str = "__gen_return__";
-
-/// Prefix for a generator's `throw` method (`__gen_throw__<id>`).
-pub const GENERATOR_THROW_PREFIX: &str = "__gen_throw__";
-
-/// Prefix for a generator's `[Symbol.iterator]` factory (`__gen_iterator__<id>`),
-/// which hands the generator itself back.
-pub const GENERATOR_ITERATOR_PREFIX: &str = "__gen_iterator__";
 
 /// `PropertyKey` for the well-known `Symbol.iterator`.
 pub fn iterator_symbol_key() -> PropertyKey {
@@ -86,6 +66,22 @@ impl MapIterKind {
     }
 }
 
+impl NativeIteratorState {
+    /// Which intrinsic iterator prototype this state belongs to. The internal
+    /// `Js` wrapper is not exposed to user code and has no prototype method.
+    pub fn prototype_kind(&self) -> Option<IteratorPrototypeKind> {
+        match self {
+            NativeIteratorState::Array { .. } | NativeIteratorState::ArrayLike { .. } => {
+                Some(IteratorPrototypeKind::Array)
+            }
+            NativeIteratorState::String { .. } => Some(IteratorPrototypeKind::String),
+            NativeIteratorState::Map { .. } => Some(IteratorPrototypeKind::Map),
+            NativeIteratorState::Set { .. } => Some(IteratorPrototypeKind::Set),
+            NativeIteratorState::Js { .. } => None,
+        }
+    }
+}
+
 /// Which shape a Set iterator yields (ES 23.2.5.2).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SetIterKind {
@@ -112,6 +108,15 @@ pub enum ArrayIterKind {
     Keys,
     Values,
     Entries,
+}
+
+/// Which intrinsic iterator prototype owns a `next` method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IteratorPrototypeKind {
+    Array,
+    String,
+    Map,
+    Set,
 }
 
 /// Internal state of an iterator produced by `MakeIterator`.
@@ -162,62 +167,20 @@ pub enum NativeIteratorState {
 /// A `JSObject` wrapper around [`NativeIteratorState`].
 #[derive(Debug)]
 pub struct NativeIteratorObject {
-    /// Registry id, so `next()`/`return()` natives can find this iterator in
-    /// the VM's registry (user-facing methods, e.g. `it.next()`).
-    pub id: u64,
     state: RefCell<NativeIteratorState>,
-    header: crate::vm::object::ObjectHeader,
-    /// 预先构造的 `[Symbol.iterator]` / `next` / `return` 原生方法 Value。
-    ///
-    /// `property_get` 是 `&self`、拿不到堆，无法现分配 `NativeFunctionObject`；
-    /// 因此这三个句柄在构造点（有堆）一次性生成并存起来。
-    iterator_fn: Value,
-    next_fn: Value,
-    return_fn: Value,
+    /// Ordinary own-property storage and [[Prototype]] of the iterator
+    /// instance. The public methods live on the intrinsic prototype objects,
+    /// not on every iterator.
+    properties: Box<OrdinaryObject>,
 }
 
 impl NativeIteratorObject {
-    pub fn new(
-        heap: &mut crate::vm::gc::Heap,
-        id: u64,
-        state: NativeIteratorState,
-    ) -> Self {
-        let mk = |heap: &mut crate::vm::gc::Heap,
-                  name: String,
-                  state: Option<crate::vm::native::NativeState>| {
-            let is_iterator_identity = state.is_none();
-            let entry = match state {
-                Some(state) => crate::vm::native::NativeEntry::State(state),
-                None => crate::vm::native::NativeEntry::VmSpecial(
-                    crate::vm::native::SpecialOp::IteratorIdentity,
-                ),
-            };
-            let display = if is_iterator_identity {
-                "[Symbol.iterator]".to_string()
-            } else {
-                name.clone()
-            };
-            let nf = NativeFunctionObject::new(&name, entry, 0, display);
-            Value::Object(heap.alloc(Object::NativeFunction(nf)))
-        };
-        let iterator_fn = mk(heap, ITERATOR_NATIVE_NAME.to_string(), None);
-        let next_fn = mk(
-            heap,
-            format!("{ITERATOR_NEXT_PREFIX}{id}"),
-            Some(crate::vm::native::NativeState::IteratorNext(id)),
-        );
-        let return_fn = mk(
-            heap,
-            format!("{ITERATOR_RETURN_PREFIX}{id}"),
-            Some(crate::vm::native::NativeState::IteratorReturn(id)),
-        );
+    pub fn new(state: NativeIteratorState, prototype: Option<Gc<Object>>) -> Self {
+        let mut properties = OrdinaryObject::with_class_name("Iterator");
+        properties.set_prototype(prototype);
         Self {
-            id,
             state: RefCell::new(state),
-            header: crate::vm::object::ObjectHeader::new(),
-            iterator_fn,
-            next_fn,
-            return_fn,
+            properties: Box::new(properties),
         }
     }
 
@@ -226,99 +189,7 @@ impl NativeIteratorObject {
     }
 }
 
-impl JSObject for NativeIteratorObject {
-    fn kind(&self) -> ObjectKind {
-        ObjectKind::Ordinary
-    }
-
-
-    fn property_get(&self, key: &PropertyKey) -> Option<PropertyDescriptor> {
-        // A native iterator is itself iterable: `it[Symbol.iterator]` is the
-        // standard iterator factory (which hands the same iterator back).
-        if *key == crate::vm::iterator::iterator_symbol_key() {
-            return Some(PropertyDescriptor::data_descriptor(self.iterator_fn.clone()));
-        }
-        if key.is("next") {
-            Some(PropertyDescriptor::data_descriptor(self.next_fn.clone()))
-        } else if key.is("return") {
-            Some(PropertyDescriptor::data_descriptor(self.return_fn.clone()))
-        } else {
-            None
-        }
-    }
-
-    fn property_set(
-        &mut self,
-        _heap: &mut crate::vm::gc::Heap,
-        _key: PropertyKey,
-        _value: Value,
-    ) -> Result<bool, PropertyError> {
-        Err(PropertyError::type_error("Cannot add properties to an iterator"))
-    }
-
-    fn define_property(
-        &mut self,
-        _heap: &mut crate::vm::gc::Heap,
-        _key: PropertyKey,
-        _desc: PropertyDescriptor,
-    ) -> Result<bool, PropertyError> {
-        Err(PropertyError::type_error("Cannot add properties to an iterator"))
-    }
-
-    fn property_delete(
-        &mut self,
-        _heap: &mut crate::vm::gc::Heap,
-        _key: &PropertyKey,
-    ) -> bool {
-        false
-    }
-
-    fn has_own_property(&self, key: &PropertyKey) -> bool {
-        *key == crate::vm::iterator::iterator_symbol_key()
-            || key.is("next") || key.is("return")
-    }
-
-    fn own_keys(&self) -> Vec<PropertyKey> {
-        vec![
-            PropertyKey::well_known("next").expect("well-known name"),
-            PropertyKey::well_known("return").expect("well-known name"),
-        ]
-    }
-
-    fn get_prototype(&self) -> Option<Gc<Object>> {
-        self.header.prototype()
-    }
-
-    fn set_prototype(&mut self, proto: Option<Gc<Object>>) -> bool {
-        self.header.set_prototype(proto)
-    }
-
-    fn is_extensible(&self) -> bool {
-        false
-    }
-
-    fn prevent_extensions(&mut self) {}
-
-    fn is_frozen(&self) -> bool {
-        true
-    }
-
-    fn freeze(&mut self) {}
-
-    fn is_sealed(&self) -> bool {
-        true
-    }
-
-    fn seal(&mut self) {}
-
-    fn type_of(&self) -> &'static str {
-        "object"
-    }
-
-    fn class_name(&self) -> &'static str {
-        "Iterator"
-    }
-}
+delegate_js_object!(NativeIteratorObject, properties, ObjectKind::Ordinary, "Iterator");
 
 /// Every remaining value of a native iterator, drained in one go.
 ///
@@ -436,10 +307,7 @@ impl Trace for NativeIteratorState {
 
 impl Trace for NativeIteratorObject {
     fn trace(&self, out: &mut Worklist) {
-        self.header.prototype().trace(out);
-        self.iterator_fn.trace(out);
-        self.next_fn.trace(out);
-        self.return_fn.trace(out);
+        self.properties.trace(out);
         // 绝不 panic：正在被可变借用时跳过（INV-5）。
         if let Ok(state) = self.state.try_borrow() {
             state.trace(out);

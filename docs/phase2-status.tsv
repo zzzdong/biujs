@@ -23,7 +23,7 @@ language/statements/return	15	1	0
 language/statements/variable	134	44	0
 language/literals/numeric	91	66	0
 language/computed-property-names	45	0	3
-built-ins/Array	2588	459	34
+built-ins/Array	2591	459	31
 built-ins/JSON	132	29	4
 built-ins/WeakSet	77	8	0
 built-ins/Number	299	38	3
@@ -39,7 +39,8 @@ built-ins/NaN	4	2	0
 built-ins/decodeURIComponent	56	0	0
 built-ins/isFinite	15	0	0
 built-ins/undefined	4	4	0
-language/statements/generators	234	29	3
+built-ins/StringIteratorPrototype	7	0	0
+language/statements/generators	237	29	0
 language/destructuring	17	2	0
 language/expressions/bitwise-and	22	8	0
 language/expressions/call	49	41	2
@@ -75,7 +76,8 @@ built-ins/Date	380	11	203
 built-ins/RegExp	537	1084	258
 built-ins/encodeURI	31	0	0
 built-ins/isNaN	15	0	0
-language/expressions/generators	244	40	6
+built-ins/GeneratorFunction	9	14	0
+language/expressions/generators	247	40	3
 language/rest-parameters	11	0	0
 language/expressions/bitwise-not	13	3	0
 language/expressions/class	1039	3017	3
@@ -107,10 +109,11 @@ language/statementList	40	40	0
 language/expressions/compound-assignment	319	135	0
 language/expressions/super	42	26	26
 built-ins/ArrayBuffer	55	142	24
-built-ins/GeneratorPrototype	43	0	18
+built-ins/GeneratorPrototype	60	0	1
 built-ins/TypedArrayConstructors	234	429	75
 built-ins/encodeURIComponent	31	0	0
 built-ins/parseFloat	38	16	0
+built-ins/MapIteratorPrototype	11	0	0
 language/expressions/yield	61	2	0
 language/expressions/addition	40	8	0
 language/expressions/bitwise-or	22	8	0
@@ -142,8 +145,9 @@ language/punctuators	11	0	0
 language/white-space	50	17	0
 language/expressions/concatenation	4	1	0
 language/statements/debugger	2	0	0
-built-ins/ArrayIteratorPrototype	11	8	8
+built-ins/ArrayIteratorPrototype	19	8	0
 built-ins/Infinity	4	2	0
 built-ins/decodeURI	55	0	0
 built-ins/global	16	13	0
 built-ins/parseInt	54	1	0
+built-ins/SetIteratorPrototype	11	0	0

@@ -135,7 +135,6 @@ impl Trace for VM {
         // Realm 的原型表与 builtins 字段指向同一批对象，但表本身也是可达性
         // 入口（注册期后的唯一按名索引）：漏 trace 会让 GC stress 把原型扫走。
         self.heap.realm().trace(out);
-        self.iterator_registry.trace(out);
         // `GetTemplateObject` 的站点缓存：模板对象（及其 `raw`）只能从这里到达，
         // 漏掉这一行，一次收集就会把缓存扫成悬垂句柄（INV-3）。
         self.template_objects.trace(out);

@@ -380,17 +380,32 @@ pub(crate) fn requires_new(
     ))
 }
 
+/// GeneratorValidate: the receiver must actually carry the `[[GeneratorState]]`
+/// internal slot (a Proxy or ordinary object does not).
+fn generator_receiver_id(this: &Value) -> Result<u64, RuntimeError> {
+    let Value::Object(obj_ref) = this else {
+        return Err(RuntimeError::TypeError(
+            "Generator.prototype method called on a non-object".to_string(),
+        ));
+    };
+    let borrowed = obj_ref.borrow();
+    let Some(generator) = borrowed.as_generator() else {
+        return Err(RuntimeError::TypeError(
+            "Generator.prototype method called on an incompatible receiver".to_string(),
+        ));
+    };
+    Ok(generator.id)
+}
+
 /// 函数对象携带的状态：id 不再是名字的一部分，调用时无需解析字符串。
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum NativeState {
     Bound(u32),
     Revoke(u32),
-    GeneratorNext(u64),
-    GeneratorReturn(u64),
-    GeneratorThrow(u64),
-    GeneratorIterator(u64),
-    IteratorNext(u64),
-    IteratorReturn(u64),
+    GeneratorPrototypeNext,
+    GeneratorPrototypeReturn,
+    GeneratorPrototypeThrow,
+    IteratorPrototypeNext(crate::vm::iterator::IteratorPrototypeKind),
     PromiseResolve(u64),
     PromiseReject(u64),
     /// Resolving functions created by `PromiseResolveThenableJob`: a fresh
@@ -1410,34 +1425,49 @@ impl VM {
                 }
                 Ok(Value::Undefined)
             }
-            NativeState::GeneratorNext(id) => {
+            NativeState::GeneratorPrototypeNext => {
+                let id = generator_receiver_id(this)?;
                 let send = args.first().cloned().unwrap_or(Value::Undefined);
                 self.generator_next(id, send, module)
             }
-            NativeState::GeneratorReturn(id) => {
+            NativeState::GeneratorPrototypeReturn => {
+                let id = generator_receiver_id(this)?;
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
                 self.generator_abrupt(id, Ok(value), module)
             }
-            NativeState::GeneratorThrow(id) => {
+            NativeState::GeneratorPrototypeThrow => {
+                let id = generator_receiver_id(this)?;
                 let reason = args.first().cloned().unwrap_or(Value::Undefined);
                 self.generator_abrupt(id, Err(RuntimeError::Thrown(reason)), module)
             }
-            NativeState::GeneratorIterator(_) => Ok(this.clone()),
-            NativeState::IteratorNext(id) => {
-                let iter_val = self
-                    .iterator_registry
-                    .get(&id)
-                    .cloned()
-                    .ok_or_else(|| RuntimeError::TypeError("iterator is no longer alive".to_string()))?;
-                let send = args.first().cloned();
-                let (item, done) = self.iterator_next(iter_val, send, module)?;
-                Ok(Self::iterator_result(&mut self.heap, item, done))
-            }
-            NativeState::IteratorReturn(id) => {
-                if let Some(iter_val) = self.iterator_registry.get(&id).cloned() {
-                    self.iterator_close(iter_val, args.first(), false, module)?;
+            NativeState::IteratorPrototypeNext(kind) => {
+                let compatible = {
+                    let Value::Object(obj_ref) = this else {
+                        return Err(RuntimeError::TypeError(
+                            "Iterator.prototype.next called on a non-object".to_string(),
+                        ));
+                    };
+                    let borrowed = obj_ref.borrow();
+                    let Some(iter) = borrowed.as_native_iterator() else {
+                        return Err(RuntimeError::TypeError(
+                            "Iterator.prototype.next called on an incompatible receiver"
+                                .to_string(),
+                        ));
+                    };
+                    iter.state()
+                        .try_borrow()
+                        .ok()
+                        .and_then(|state| state.prototype_kind())
+                        == Some(kind)
+                };
+                if !compatible {
+                    return Err(RuntimeError::TypeError(
+                        "Iterator.prototype.next called on an incompatible receiver".to_string(),
+                    ));
                 }
-                Ok(Self::iterator_result(&mut self.heap, Value::Undefined, true))
+                let send = args.first().cloned();
+                let (item, done) = self.iterator_next(this.clone(), send, module)?;
+                Ok(Self::iterator_result(&mut self.heap, item, done))
             }
             NativeState::PromiseResolve(id) => {
                 if let Some(promise) = self.state.promises.get(&id).cloned() {
