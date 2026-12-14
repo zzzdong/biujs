@@ -808,6 +808,23 @@ fn thrown_error_name(vm: &mut biujs::vm::VM, val: &Value) -> Option<String> {
             break;
         }
     }
+    // Harness errors such as Test262Error are plain functions/objects without
+    // a `name` property on the prototype; fall back to the constructor's name
+    // so `negative: { type: Test262Error }` can recognise the intentional
+    // throw without masking a real engine error.
+    if let Some(obj) = val.as_object() {
+        if let Some(proto) = obj.borrow().get_prototype() {
+            if let Some(desc) = proto.borrow().property_get(&vm.property_key("constructor")) {
+                if let Value::Object(ctor) = desc.value {
+                    if let Some(name) = ctor.borrow().property_get(&vm.property_key("name")) {
+                        if let Value::String(s) = name.value {
+                            return Some(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
     None
 }
 

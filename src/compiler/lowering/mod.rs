@@ -3705,45 +3705,50 @@ impl<'a> JSASTLower<'a> {
                 }
             }
             AssignmentTarget::ComputedMemberExpression(member) => {
-                // Evaluate the reference base first, then the RHS (spec order).
+                // Base and key expression are evaluated before the RHS. For a
+                // simple assignment the spec defers RequireObjectCoercible /
+                // ToPropertyKey to PutValue (after the RHS); a compound
+                // assignment performs GetValue(lref) first, which does both
+                // conversions before the RHS is evaluated.
                 let object = self.lower_expression(&member.object);
-                // 规范顺序：键表达式先求值，但 ToPropertyKey 要等 RHS 之后。
                 let raw_index = self.lower_expression(&member.expression);
-                let rhs = self.lower_expression(&assign.right);
-                // PutValue 在 RHS 之后才做 base 的 RequireObjectCoercible 与
-                // 键的 ToPropertyKey。
-                let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
-                let _ = self.builder.call_property(
-                    object_fn,
-                    "__requireObjectCoercible__",
-                    vec![object.clone()],
-                );
-                let index = self.lower_property_key_value(raw_index);
-                let value = if assign.operator == AssignmentOperator::Assign {
+                if assign.operator == AssignmentOperator::Assign {
+                    let rhs = self.lower_expression(&assign.right);
+                    self.require_object_coercible_value(object.clone());
+                    let index = self.lower_property_key_value(raw_index);
+                    self.builder.index_set(object, index, rhs.clone());
                     rhs
                 } else {
+                    self.require_object_coercible_value(object.clone());
+                    let index = self.lower_property_key_value(raw_index);
                     let current = self.builder.index_get(object.clone(), index.clone());
-                    self.compound_binop(assign.operator, current, rhs)
-                        .unwrap_or(rhs)
-                };
-                self.builder.index_set(object, index, value);
-                value
+                    let rhs = self.lower_expression(&assign.right);
+                    let value = self
+                        .compound_binop(assign.operator, current, rhs.clone())
+                        .unwrap_or(rhs);
+                    self.builder.index_set(object, index, value.clone());
+                    value
+                }
             }
             AssignmentTarget::StaticMemberExpression(member) => {
                 let object = self.lower_expression(&member.object);
-                let rhs = self.lower_expression(&assign.right);
-                let value = if assign.operator == AssignmentOperator::Assign {
+                if assign.operator == AssignmentOperator::Assign {
+                    let rhs = self.lower_expression(&assign.right);
+                    self.builder
+                        .set_property(object, member.property.name.as_str(), rhs.clone());
                     rhs
                 } else {
                     let current = self
                         .builder
-                        .get_property(object, member.property.name.as_str());
-                    self.compound_binop(assign.operator, current, rhs)
-                        .unwrap_or(rhs)
-                };
-                self.builder
-                    .set_property(object, member.property.name.as_str(), value);
-                value
+                        .get_property(object.clone(), member.property.name.as_str());
+                    let rhs = self.lower_expression(&assign.right);
+                    let value = self
+                        .compound_binop(assign.operator, current, rhs.clone())
+                        .unwrap_or(rhs);
+                    self.builder
+                        .set_property(object, member.property.name.as_str(), value.clone());
+                    value
+                }
             }
             // Destructuring assignment (`[a, b] = arr`, `({x} = obj)`). A
             // compound operator makes no sense here, so only `=` is honoured;
@@ -4035,10 +4040,7 @@ impl<'a> JSASTLower<'a> {
     fn lower_member_key(&mut self, key: &PropertyKey<'_>, computed: bool) -> MemberKey {
         if computed {
             let value = self.lower_property_key_expression(key);
-            let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
-            let key = self
-                .builder
-                .call_property(object_fn, "__toPropertyKey__", vec![value]);
+            let key = self.builder.to_property_key(value);
             return MemberKey::Dynamic(key);
         }
         match key {
@@ -4062,22 +4064,21 @@ impl<'a> JSASTLower<'a> {
     /// TypeError 必须早于键的 ToPropertyKey）。
     fn lower_computed_key_for(&mut self, expr: &Expression<'_>, object: Value) -> Value {
         let value = self.lower_expression(expr);
-        let object_fn = self
-            .builder
-            .load_external_variable(self.binding_id("Object"));
-        let _ = self.builder.call_property(
-            object_fn,
-            "__requireObjectCoercible__",
-            vec![object],
-        );
+        self.require_object_coercible_value(object);
         self.lower_property_key_value(value)
     }
 
-    /// 对已经求值出的键做 ToPropertyKey（赋值场景下必须等 RHS 求值完再做）。
+    /// Emit `RequireObjectCoercible(value)` through the same VM helper the
+    /// reference-evaluation paths use (a null/undefined base throws TypeError
+    /// at the point the spec evaluates the reference).
+    fn require_object_coercible_value(&mut self, object: Value) {
+        self.builder.require_object_coercible(object);
+    }
+
+    /// 对已经求值出的键做 ToPropertyKey（调用方负责先完成 RequireObjectCoercible
+    /// 与键表达式求值）。
     fn lower_property_key_value(&mut self, value: Value) -> Value {
-        let object_fn = self.builder.load_external_variable(self.binding_id("Object"));
-        self.builder
-            .call_property(object_fn, "__toPropertyKey__", vec![value])
+        self.builder.to_property_key(value)
     }
 
     /// `target[key] = value`, or `target.name = value` for a static key.

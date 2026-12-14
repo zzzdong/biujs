@@ -271,6 +271,14 @@ pub trait InstBuilder {
         self.emit(Instruction::RequireObjectCoercible { src });
     }
 
+    /// ES `ToPropertyKey`: Symbols pass through, everything else becomes a
+    /// string after `ToPrimitive("string")`.
+    fn to_property_key(&mut self, src: Value) -> Value {
+        let dst = self.alloc();
+        self.emit(Instruction::ToPropertyKey { dst, src });
+        dst
+    }
+
     fn make_iterator(&mut self, iter: Value) -> Value {
         let result = self.alloc();
 

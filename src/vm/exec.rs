@@ -2013,7 +2013,9 @@ impl VM {
               Instr::IterNext { .. } | Instr::DelegateNext { .. } | Instr::IterClose { .. } |
               Instr::RequireObjectCoercible { .. } | Instr::MakeRest { .. } => self.run_iteration(inst, module)?,
             Instr::CallSpread { .. } | Instr::CallSuperSpread { .. } | Instr::NewSpread { .. } => self.run_call_spread(inst, module)?,
-            Instr::ToString { .. } | Instr::ToNumber { .. } => self.run_convert(inst, module)?,
+            Instr::ToString { .. } | Instr::ToNumber { .. } | Instr::ToPropertyKey { .. } => {
+                self.run_convert(inst, module)?
+            }
             Instr::MakeArray { .. } | Instr::ArrayPushSpread { .. } | Instr::MarkHole { .. } |
               Instr::ArrayPush { .. } | Instr::MakeTemplate { .. } => self.run_array(inst, module)?,
             Instr::MakeObject { .. } | Instr::IndexGet { .. } | Instr::PropGet { .. } |
@@ -3034,6 +3036,11 @@ impl VM {
                 let src = self.get_value(src)?;
                 let num = self.to_numeric(&src, module)?;
                 self.set_value(dst, Value::Number(num))?;
+            }
+            Instr::ToPropertyKey { dst, src } => {
+                let src = self.get_value(src)?;
+                let key = self.to_property_key_value(&src, module)?;
+                self.set_value(dst, key)?;
             }
             _ => return Ok(false),
         }

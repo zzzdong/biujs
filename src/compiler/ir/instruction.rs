@@ -457,6 +457,12 @@ pub enum Instruction {
         dst: Value,
         src: Value,
     },
+    /// ES ToPropertyKey: Symbols pass through; objects go through
+    /// ToPrimitive("string") and are then ToString'd.
+    ToPropertyKey {
+        dst: Value,
+        src: Value,
+    },
     /// End of a generator's parameter prologue (ES 9.2.12
     /// `FunctionDeclarationInstantiation`).
     ///
@@ -745,6 +751,7 @@ impl Instruction {
             } => (vec![*result], vec![*src, *sent, *resume]),
             Instruction::Await { dst, src } => (vec![*dst], src.iter().copied().collect()),
             Instruction::ToString { dst, src } => (vec![*dst], vec![*src]),
+            Instruction::ToPropertyKey { dst, src } => (vec![*dst], vec![*src]),
             Instruction::MakeRest { dst, .. } => (vec![*dst], vec![]),
             Instruction::CallSpread {
                 result,
@@ -966,6 +973,9 @@ impl std::fmt::Display for Instruction {
             },
             Instruction::ToString { dst, src } => {
                 write!(f, "{dst} = to_string {src}")
+            }
+            Instruction::ToPropertyKey { dst, src } => {
+                write!(f, "{dst} = to_property_key {src}")
             }
             Instruction::MakeRest { dst, from } => {
                 write!(f, "{dst} = make_rest {from}")

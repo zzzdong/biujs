@@ -405,6 +405,11 @@ impl Codegen {
                         let src = self.gen_operand(src);
                         self.codes.push(Instr::ToString { dst: dst, src: src });
                     }
+                    Instruction::ToPropertyKey { dst, src } => {
+                        let dst = self.gen_operand(dst);
+                        let src = self.gen_operand(src);
+                        self.codes.push(Instr::ToPropertyKey { dst: dst, src: src });
+                    }
                     Instruction::MakeRest { dst, from } => {
                         let dst = self.gen_operand(dst);
                         self.codes.push(Instr::MakeRest { dst: dst, from: Operand::new_immd(from as isize) });

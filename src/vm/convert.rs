@@ -75,6 +75,32 @@ pub fn next_char_boundary(s: &str, at: usize) -> usize {
     i.min(s.len())
 }
 
+/// ES `WhiteSpace` + `LineTerminator` (11.2 / 11.3).
+///
+/// This is *not* Rust's `char::is_whitespace`: U+0085 (NEL) is excluded and
+/// U+FEFF (ZWNBSP) is included, and the Unicode `Space_Separator` category is
+/// spelled out rather than taken from the host Unicode tables.
+pub fn is_js_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0009}'
+            | '\u{000A}'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+
 pub fn require_object_coercible(value: &Value) -> Result<&Value, RuntimeError> {
     match value {
         Value::Undefined | Value::Null => Err(RuntimeError::TypeError(
@@ -830,22 +856,6 @@ mod exact_decimal_tests {
         assert!(number_to_exponential_ready(1.0, Some(101)).is_err());
         assert!(number_to_precision_ready(1.0, Some(0)).is_err());
     }
-}
-
-pub fn global_encode_uri(args: &[Value], whole_uri: bool) -> Result<Value, RuntimeError> {
-    let s = args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default();
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        let keep = b.is_ascii_alphanumeric()
-            || matches!(b, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')')
-            || (whole_uri && matches!(b, b';' | b',' | b'/' | b'?' | b':' | b'@' | b'&' | b'=' | b'+' | b'$' | b'#'));
-        if keep {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    Ok(Value::string(&out))
 }
 
 pub fn error_message_descriptor(value: Value) -> crate::vm::property::PropertyDescriptor {

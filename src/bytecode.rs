@@ -1006,6 +1006,7 @@ define_instrs! {
         Await { dst: w, src: r } @Suspend,
         ToString { dst: w, src: r },
         ToNumber { dst: w, src: r },
+        ToPropertyKey { dst: w, src: r },
         MakeRest { dst: w, from: n },
         ClosureVar { name: n, value: r }
     ;
@@ -1301,6 +1302,8 @@ pub enum Opcode {
     ToString,
     /// to_number dst, src — ES ToNumber (objects via ToPrimitive("number"))
     ToNumber,
+    /// to_property_key dst, src — ES ToPropertyKey (Symbols stay symbols)
+    ToPropertyKey,
     /// make_rest dst, from_index — collect arguments[from_index..] into an array
     MakeRest,
     /// call_spread result, callee, this, args — call with args taken from an array
@@ -1409,6 +1412,7 @@ impl fmt::Display for Opcode {
             Opcode::Await => write!(f, "await"),
             Opcode::ToString => write!(f, "to_string"),
             Opcode::ToNumber => write!(f, "to_number"),
+            Opcode::ToPropertyKey => write!(f, "to_property_key"),
             Opcode::MakeRest => write!(f, "make_rest"),
             Opcode::CallSpread => write!(f, "call_spread"),
             Opcode::CallSuperSpread => write!(f, "call_super_spread"),
@@ -2046,8 +2050,9 @@ mod tests {
         // `SetFunctionNamePrefixed`（计算键访问器的 `get `/`set ` 前缀）再 +1；
         // `PopEnvCell`（块退出时回收共享 cell）再 +1；
         // `DeclareGlobalVar`（var 声明与赋值分离）再 +1；
-        // `YieldDelegate` / `DelegateNext`（yield* 原样透传 inner result）再 +2。
-        assert_eq!(Instr::ALL.len(), 98, "表里的指令条数");
+        // `YieldDelegate` / `DelegateNext`（yield* 原样透传 inner result）再 +2；
+        // `ToPropertyKey`（计算键转换从 Object 内部 helper 调用改为指令）再 +1。
+        assert_eq!(Instr::ALL.len(), 99, "表里的指令条数");
         assert_eq!(count_of(Kind::Call), 8, "Call* / New*");
         assert_eq!(count_of(Kind::Jump), 4, "Jump / BrIf / DelayedJump / ResumeExc");
         assert_eq!(count_of(Kind::Return), 2, "Ret / Halt");
@@ -2793,4 +2798,3 @@ mod tests {
         }
     }
 }
-

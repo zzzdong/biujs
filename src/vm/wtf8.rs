@@ -40,6 +40,11 @@ impl Wtf8Buf {
         }
     }
 
+    /// 接管一个合法 UTF-8 `String` 的字节（零拷贝）。
+    pub fn from_string(s: String) -> Self {
+        Self { bytes: s.into_bytes() }
+    }
+
     /// 由 UTF-16 码元序列构造：相邻代理对合并成四字节 UTF-8，孤立代理保留
     /// 为三字节 WTF-8。这是 canonical 的唯一入口。
     pub fn from_units(units: &[u16]) -> Self {

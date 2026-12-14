@@ -10,31 +10,7 @@ use crate::vm::value::Value;
 // Prototype registration
 // ─────────────────────────────────────────────────────────
 
-/// ES `WhiteSpace` + `LineTerminator` (11.2 / 11.3).
-///
-/// This is *not* Rust's `char::is_whitespace`: U+0085 (NEL) is excluded and
-/// U+FEFF (ZWNBSP) is included, and the Unicode `Space_Separator` category is
-/// spelled out rather than taken from the host Unicode tables.
-pub fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\u{0009}'
-            | '\u{000A}'
-            | '\u{000B}'
-            | '\u{000C}'
-            | '\u{000D}'
-            | '\u{0020}'
-            | '\u{00A0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
-    )
-}
+pub use crate::vm::convert::is_js_whitespace;
 
 pub fn register_string_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     use crate::vm::native::{StringOp, VmSlot};

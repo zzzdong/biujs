@@ -864,6 +864,26 @@ MapIteratorPrototype、SetIteratorPrototype、StringIteratorPrototype、ThrowTyp
 全量 21313-13438-1088（95.14%，新增 5978 条用例，其中 2875 通过；护栏 0/0/3，
 墙钟 168.2s），逐套件无回退、无失败数增加；基线快照与 README/PROJECT/phase2 已刷新。
 
+B9-Coercion/Reference（2026-12-15）：三组共享转换与引用求值根因一次收口。
+① 全局函数：`encodeURI`/`decodeURI` 按 ES2015 `Encode`/`Decode` 逐码元实现
+（reserved 集合保留原转义拼写、UTF-8 校验、孤立代理 encode 抛 URIError / decode
+原样保留、四个 URI 函数 length=1），`parseInt` 的 radix 改为 ToInt32（`NaN`/
+`Infinity`/`4294967298` 正确），`parseFloat` 只接受 `Infinity` 精确拼写与十进制前缀，
+空白统一走 `vm::convert::is_js_whitespace`；参数转换全部经 `RuntimeOps`，URI 热点
+走 valid-UTF8 快路径并保留 WTF-8。② runner 的 negative Test262Error 识别补上
+`constructor.name` 回退（line-terminators 7 条）。③ 赋值引用求值：复合赋值的
+`GetValue(lref)`（RequireObjectCoercible + ToPropertyKey）放到 RHS 之前，简单赋值仍按
+规范把两处转换推迟到 PutValue；新增 `ToPropertyKey` 指令取代指向
+`Object.__toPropertyKey__` / `Object.__requireObjectCoercible__` 的隐藏 native 调用，
+同时移除这两个非标准 helper 属性与对应 `VmSlot`（计算键不再依赖可被用户篡改的全局
+对象，也解释了 Object/prop-desc 与两条 class 用例的顺带改善）。新增
+`b9_global_functions.rs` / `b9_assignment_reference.rs`（共 9 组断言）。
+三级 lib 308 / features 730（1 ignored）/ guards 10 / golden 1，全绿；全量
+21385-13438-1016（95.46%，护栏 0/0/3，逐套件与逐 test ID 无回退、+72），
+decodeURI/decodeURIComponent/encodeURI/encodeURIComponent/parseInt/parseFloat/
+line-terminators/compound-assignment 等 11 个套件改善；基线已刷新。
+（本轮全量墙钟 669.9s 与同时段本地 cargo 测试并行，属环境离群；快照只记录结果。）
+
 ## 每批验收
 
 ```powershell

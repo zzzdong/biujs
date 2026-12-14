@@ -39,7 +39,7 @@ pub(crate) type VmImpl = fn(&mut VM, &Value, &[Value], &Module) -> Result<Value,
 ///
 /// 这是 `call_native` 名字表的类型化替代品：每个函数对象在注册时钉住一个
 /// 变体，调用期只做一次穷举 match。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GlobalBuiltin {
     Object,
     Array,
@@ -113,8 +113,11 @@ impl GlobalBuiltin {
                     None => return Ok(Value::Number(f64::NAN)),
                 };
                 let radix = match args.get(1) {
-                    Some(v) => ops.to_number(v)?,
-                    None => 0.0,
+                    Some(v) => {
+                        let number = ops.to_number(v)?;
+                        crate::vm::convert::to_uint32(number) as i32
+                    }
+                    None => 0,
                 };
                 crate::vm::algorithms::global::global_parse_int(&text, radix)
             }
@@ -126,13 +129,43 @@ impl GlobalBuiltin {
                 };
                 crate::vm::algorithms::global::global_parse_float(&text)
             }
-            Self::EncodeURI => crate::vm::convert::global_encode_uri(args, true),
-            Self::EncodeURIComponent => crate::vm::convert::global_encode_uri(args, false),
-            Self::DecodeURI => {
-                crate::vm::algorithms::global::global_decode_uri(&mut vm.heap, args, true)
+            Self::EncodeURI | Self::EncodeURIComponent => {
+                let whole_uri = self == Self::EncodeURI;
+                let owned = match args.first() {
+                    Some(Value::String(_)) => None,
+                    other => Some({
+                        let mut ops = crate::vm::runtime_ops::RuntimeOps::new(vm, module);
+                        match other {
+                            Some(v) => ops.to_string_wtf8(v)?,
+                            None => crate::vm::wtf8::Wtf8Buf::from_str("undefined"),
+                        }
+                    }),
+                };
+                let text = match (args.first(), &owned) {
+                    (Some(Value::String(s)), _) => &**s,
+                    (_, Some(buf)) => buf,
+                    _ => unreachable!(),
+                };
+                crate::vm::algorithms::global::global_encode_uri(&mut vm.heap, text, whole_uri)
             }
-            Self::DecodeURIComponent => {
-                crate::vm::algorithms::global::global_decode_uri(&mut vm.heap, args, false)
+            Self::DecodeURI | Self::DecodeURIComponent => {
+                let whole_uri = self == Self::DecodeURI;
+                let owned = match args.first() {
+                    Some(Value::String(_)) => None,
+                    other => Some({
+                        let mut ops = crate::vm::runtime_ops::RuntimeOps::new(vm, module);
+                        match other {
+                            Some(v) => ops.to_string_wtf8(v)?,
+                            None => crate::vm::wtf8::Wtf8Buf::from_str("undefined"),
+                        }
+                    }),
+                };
+                let text = match (args.first(), &owned) {
+                    (Some(Value::String(s)), _) => &**s,
+                    (_, Some(buf)) => buf,
+                    _ => unreachable!(),
+                };
+                crate::vm::algorithms::global::global_decode_uri(&mut vm.heap, text, whole_uri)
             }
             Self::IsNaN => {
                 let mut ops = crate::vm::runtime_ops::RuntimeOps::new(vm, module);
@@ -519,13 +552,11 @@ pub(crate) enum VmSlot {
     ErrorToString,
     ForInKeys,
     ObjectLiteralProto,
-    RequireObjectCoercible,
     ObjectProtoToLocaleString,
     ErrorCtor(crate::vm::convert::ErrorType),
     ObjectProtoValueOf,
     SymbolProtoValueOf,
     SymbolFor,
-    ToPropertyKey,
     NumberCtor,
     FunctionToString,
     ObjectSeal,
@@ -958,13 +989,6 @@ impl VmSlot {
         if let VmSlot::ErrorCtor(kind) = self {
             return NativeEntry::ErrorCtor(kind);
         }
-        if matches!(self, VmSlot::RequireObjectCoercible) {
-            return NativeEntry::Vm(|_vm, _this, args, _module| {
-                let value = args.first().cloned().unwrap_or(Value::Undefined);
-                crate::vm::convert::require_object_coercible(&value)?;
-                Ok(value)
-            });
-        }
         if matches!(self, VmSlot::ObjectProtoValueOf) {
             return NativeEntry::Vm(|vm, this, _args, _module| {
                 // Object.prototype.valueOf does ToObject(this) and returns that
@@ -987,12 +1011,6 @@ impl VmSlot {
                     ops.to_string(&key_value)?
                 };
                 Ok(crate::vm::symbols::symbol_for_key(&key))
-            });
-        }
-        if matches!(self, VmSlot::ToPropertyKey) {
-            return NativeEntry::Vm(|vm, _this, args, module| {
-                let value = args.first().cloned().unwrap_or(Value::Undefined);
-                vm.to_property_key_value(&value, module)
             });
         }
         if matches!(self, VmSlot::NumberCtor) {
@@ -1337,13 +1355,11 @@ impl VmSlot {
             | VmSlot::ErrorToString
             | VmSlot::ForInKeys
             | VmSlot::ObjectLiteralProto
-            | VmSlot::RequireObjectCoercible
             | VmSlot::ErrorCtor(_)
             | VmSlot::ObjectProtoToLocaleString
             | VmSlot::ObjectProtoValueOf
             | VmSlot::SymbolProtoValueOf
             | VmSlot::SymbolFor
-            | VmSlot::ToPropertyKey
             | VmSlot::NumberCtor
             | VmSlot::FunctionToString
             | VmSlot::ObjectSeal

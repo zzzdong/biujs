@@ -621,18 +621,6 @@ fn os(name: &'static str, coerce: bool, desc: DescKind) -> VmSlot {
         heap,
         VmSlot::ObjectLiteralProto.entry(),
     0, "__objectLiteralProto__");
-    set_static_method_impl(
-        object_fn,
-        "__toPropertyKey__",
-        heap,
-        VmSlot::ToPropertyKey.entry(),
-    0, "__toPropertyKey__");
-    set_static_method_impl(
-        object_fn,
-        "__requireObjectCoercible__",
-        heap,
-        VmSlot::RequireObjectCoercible.entry(),
-    0, "__requireObjectCoercible__");
     for (name, length, slot) in [
         ("defineProperty", 3, os("Object.defineProperty", true, DescKind::DefineProperty)),
         ("defineProperties", 2, os("Object.defineProperties", false, DescKind::DefineProperties)),

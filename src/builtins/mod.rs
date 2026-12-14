@@ -29,8 +29,6 @@ use crate::vm::native::{GlobalBuiltin, NativeConstruct, NativeEntry};
 
 pub use crate::vm::ObjectKind;
 pub use crate::vm::algorithms::{CLASS_CTOR_FLAG, MAX_MATERIALIZED_LEN};
-pub use crate::vm::convert::{global_encode_uri};
-pub use crate::vm::algorithms::global::{global_decode_uri, global_parse_float, global_parse_int};
 pub use crate::vm::convert::{is_unknown_builtin, number_to_string, number_to_string_radix};
 pub use crate::vm::convert::{
     wrapper_prototype, to_object, to_integer_or_infinity, to_uint16, to_uint32_number, next_char_boundary, require_object_coercible, to_string_throwing, to_number_throwing, string_receiver, string_receiver_wtf8, require_string, to_integer_or_infinity_throwing, to_length_throwing, method_descriptor, require_number, is_native_function, native_function_name,
@@ -1029,10 +1027,10 @@ impl Builtins {
             // parseInt / parseFloat 已与 Number 静态属性共享同一函数对象（上方）。
             // URI handling (ES 19.2.6): everyday scripts encode query strings
             // and paths, and the engine had no way to do either.
-            ("encodeURI", GlobalBuiltin::EncodeURI, 0),
-            ("encodeURIComponent", GlobalBuiltin::EncodeURIComponent, 0),
-            ("decodeURI", GlobalBuiltin::DecodeURI, 0),
-            ("decodeURIComponent", GlobalBuiltin::DecodeURIComponent, 0),
+            ("encodeURI", GlobalBuiltin::EncodeURI, 1),
+            ("encodeURIComponent", GlobalBuiltin::EncodeURIComponent, 1),
+            ("decodeURI", GlobalBuiltin::DecodeURI, 1),
+            ("decodeURIComponent", GlobalBuiltin::DecodeURIComponent, 1),
         ] {
             globals.insert(
                 PropertyKey::intern(heap, name),

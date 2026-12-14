@@ -40,6 +40,17 @@ impl<'vm, 'm> RuntimeOps<'vm, 'm> {
         Ok(primitive.to_js_string_primitive())
     }
 
+    /// ES 7.1.12 ToString, keeping lone surrogates intact as WTF-8. Builtins
+    /// whose result depends on raw UTF-16 code units (URI encode/decode) must
+    /// use this entry instead of the lossy `to_string`.
+    pub(crate) fn to_string_wtf8(
+        &mut self,
+        value: &Value,
+    ) -> Result<crate::vm::wtf8::Wtf8Buf, RuntimeError> {
+        let primitive = self.to_primitive(value, "string")?;
+        crate::vm::convert::to_string_throwing_wtf8(&primitive)
+    }
+
     /// ES 7.1.14 ToPropertyKey：Symbol 直接成为符号键；其余走可重入的
     /// ToPrimitive("string") 再驻留。**禁止**对对象调用 `to_js_string()`：
     /// 那会把带自定义 `toString` 的对象静默变成 `"[object Object]"`。

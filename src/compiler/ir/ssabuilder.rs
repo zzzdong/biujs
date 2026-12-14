@@ -739,6 +739,10 @@ impl<'a> SSABuilder<'a> {
                 SSABuilder::rename_definition(dst, new_versions);
                 SSABuilder::rename_use(src, stacks);
             }
+            Instruction::ToPropertyKey { dst, src } => {
+                SSABuilder::rename_definition(dst, new_versions);
+                SSABuilder::rename_use(src, stacks);
+            }
             Instruction::MakeRest { dst, .. } => {
                 SSABuilder::rename_definition(dst, new_versions);
             }
