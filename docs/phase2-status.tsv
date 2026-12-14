@@ -53,7 +53,7 @@ built-ins/Boolean	48	3	0
 built-ins/Map	153	51	0
 built-ins/TypedArray	650	772	24
 built-ins/Object	3232	152	27
-built-ins/String	1023	190	10
+built-ins/String	1029	190	4
 language/expressions/generators	244	40	6
 language/rest-parameters	11	0	0
 language/expressions/bitwise-not	13	3	0
@@ -105,4 +105,4 @@ built-ins/Function	204	303	2
 built-ins/WeakMap	92	49	0
 built-ins/NativeErrors	87	7	0
 built-ins/Reflect	152	1	0
-language/literals/regexp	59	163	16
+language/literals/regexp	60	163	15

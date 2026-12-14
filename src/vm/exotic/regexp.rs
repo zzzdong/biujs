@@ -368,6 +368,12 @@ pub fn regexp_split(
         let whole = caps.get(0).expect("a match implies group 0");
         let start = whole.start();
         let e = whole.end();
+        // `String.prototype.split` 的循环条件在 `q < size` 时才会做一次
+        // sticky 匹配；匹配只可能落在 `q == size` 的位置时根本不会进入
+        // 循环（`"x".split(/$/)` 必须返回 `["x"]`，不是 `["x", ""]`）。
+        if start >= size {
+            break;
+        }
         if e == p {
             // 零宽匹配且落在上次切分点：前进一个字符再试（22.2.5.11 第 14.d.iii 步）。
             q = next_char_boundary(&text, q);

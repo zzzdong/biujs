@@ -119,9 +119,9 @@ pub fn string_starts_with(obj: &Value, args: &[Value]) -> Result<Value, RuntimeE
     let s = super::string_receiver_wtf8(obj)?;
     let search_value = args.first().cloned().unwrap_or(Value::Undefined);
     reject_regexp_search(&search_value)?;
-    let search = super::to_string_throwing(&search_value)?;
+    let search = crate::vm::convert::to_string_throwing_wtf8(&search_value)?;
     let haystack = s.units().collect::<Vec<u16>>();
-    let needle = search.encode_utf16().collect::<Vec<u16>>();
+    let needle = search.units().collect::<Vec<u16>>();
     let pos = super::to_integer_or_infinity_throwing(args.get(1))?;
     let start = pos.clamp(0, haystack.len() as i64) as usize;
     if start + needle.len() > haystack.len() {
@@ -137,9 +137,9 @@ pub fn string_ends_with(obj: &Value, args: &[Value]) -> Result<Value, RuntimeErr
     let s = super::string_receiver_wtf8(obj)?;
     let search_value = args.first().cloned().unwrap_or(Value::Undefined);
     reject_regexp_search(&search_value)?;
-    let search = super::to_string_throwing(&search_value)?;
+    let search = crate::vm::convert::to_string_throwing_wtf8(&search_value)?;
     let haystack = s.units().collect::<Vec<u16>>();
-    let needle = search.encode_utf16().collect::<Vec<u16>>();
+    let needle = search.units().collect::<Vec<u16>>();
     let end = match args.get(1) {
         None | Some(Value::Undefined) => haystack.len(),
         Some(value) => {
@@ -167,45 +167,52 @@ pub fn string_repeat(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError>
     if s.len_units().saturating_mul(count) > 1 << 24 {
         return Err(RuntimeError::RangeError("Invalid string length".to_string()));
     }
-    Ok(Value::string(&s.to_string_lossy().repeat(count)))
+    let units: Vec<u16> = s.units().collect();
+    let mut out: Vec<u16> = Vec::with_capacity(units.len() * count);
+    for _ in 0..count {
+        out.extend_from_slice(&units);
+    }
+    Ok(Value::string_from_units(&out))
 }
 
 pub fn string_pad(obj: &Value, args: &[Value], at_start: bool) -> Result<Value, RuntimeError> {
     let s = super::string_receiver_wtf8(obj)?;
     let target = args.first().map_or(Ok(0.0), super::to_number_throwing)? as usize;
     let fill = match args.get(1) {
-        Some(v) => super::to_string_throwing(v)?,
-        None => String::new(),
+        Some(v) => crate::vm::convert::to_string_throwing_wtf8(v)?,
+        None => crate::vm::wtf8::Wtf8Buf::empty(),
     };
-    let fill = if fill.is_empty() {
-        " ".to_string()
+    let fill_units: Vec<u16> = if fill.is_empty() {
+        vec![u16::from(b' ')]
     } else {
-        fill
+        fill.units().collect()
     };
     let len = s.len_units();
     if target <= len || target > 1 << 20 {
-        return Ok(Value::string(&s.to_string_lossy()));
+        return Ok(Value::string_from_wtf8(s));
     }
     let pad_len = target - len;
-    let fill_units = fill.encode_utf16().collect::<Vec<u16>>();
-    let padding: Vec<u16> = (0..pad_len).map(|i| fill_units[i % fill_units.len()]).collect();
-    let padding = crate::vm::wtf8::Wtf8Buf::from_units(&padding);
-    Ok(Value::string(&if at_start {
-        format!("{padding}{s}")
+    let content: Vec<u16> = s.units().collect();
+    let mut units: Vec<u16> = Vec::with_capacity(content.len() + pad_len);
+    if at_start {
+        units.extend((0..pad_len).map(|i| fill_units[i % fill_units.len()]));
+        units.extend(content);
     } else {
-        format!("{s}{padding}")
-    }))
+        units.extend(content);
+        units.extend((0..pad_len).map(|i| fill_units[i % fill_units.len()]));
+    }
+    Ok(Value::string_from_wtf8(crate::vm::wtf8::Wtf8Buf::from_units(&units)))
 }
 
 /// `String.prototype.lastIndexOf(searchString, position)`.
 pub fn string_last_index_of(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let s = super::string_receiver_wtf8(obj)?;
     let search = match args.first() {
-        Some(v) => super::to_string_throwing(v)?,
-        None => "undefined".to_string(),
+        Some(v) => crate::vm::convert::to_string_throwing_wtf8(v)?,
+        None => crate::vm::wtf8::Wtf8Buf::from_str("undefined"),
     };
     let haystack = s.units().collect::<Vec<u16>>();
-    let needle = search.encode_utf16().collect::<Vec<u16>>();
+    let needle = search.units().collect::<Vec<u16>>();
     // No `position` means +Infinity for `lastIndexOf` (clamped to the length),
     // unlike `indexOf` which starts at 0.
     let start = string_position(args.get(1), haystack.len(), haystack.len() as i64)?;
@@ -258,8 +265,8 @@ pub fn string_char_at(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError
     if idx < 0 {
         return Ok(Value::string(""));
     }
-    // 按**码元**取：非 BMP 字符的第 0 位是半个代理对（存储模型只能给 U+FFFD）。
-    Ok(match s.to_string_lossy().encode_utf16().nth(idx as usize) {
+    // 按**码元**取：非 BMP 字符的一位是半个代理对，孤立代理也要原样保留。
+    Ok(match s.unit_at(idx as usize) {
         Some(unit) => Value::string_from_units(&[unit]),
         None => Value::string(""),
     })
@@ -280,11 +287,11 @@ pub fn string_char_code_at(obj: &Value, args: &[Value]) -> Result<Value, Runtime
 pub fn string_concat(obj: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
     let mut s = super::string_receiver_wtf8(obj)?;
     for arg in args {
-        for u in super::to_string_throwing(arg)?.encode_utf16() {
+        for u in crate::vm::convert::to_string_throwing_wtf8(arg)?.units() {
             s.push_unit(u);
         }
     }
-    Ok(Value::string(&s.to_string_lossy()))
+    Ok(Value::string_from_wtf8(s))
 }
 
 /// `String.prototype.includes(searchString, position)` (ES 21.1.3.11).
@@ -295,9 +302,9 @@ pub fn string_includes(obj: &Value, args: &[Value]) -> Result<Value, RuntimeErro
     let s = super::string_receiver_wtf8(obj)?;
     let search_value = args.first().cloned().unwrap_or(Value::Undefined);
     reject_regexp_search(&search_value)?;
-    let search = super::to_string_throwing(&search_value)?;
+    let search = crate::vm::convert::to_string_throwing_wtf8(&search_value)?;
     let haystack = s.units().collect::<Vec<u16>>();
-    let needle = search.encode_utf16().collect::<Vec<u16>>();
+    let needle = search.units().collect::<Vec<u16>>();
     let pos = super::to_integer_or_infinity_throwing(args.get(1))?;
     let start = pos.clamp(0, haystack.len() as i64) as usize;
     if needle.is_empty() {
@@ -319,12 +326,12 @@ pub fn string_index_of(obj: &Value, args: &[Value]) -> Result<Value, RuntimeErro
     // A missing argument is `undefined`, whose ToString is "undefined" — not
     // the empty string (`'abc'.indexOf()` is -1).
     let search = match args.first() {
-        Some(v) => super::to_string_throwing(v)?,
-        None => "undefined".to_string(),
+        Some(v) => crate::vm::convert::to_string_throwing_wtf8(v)?,
+        None => crate::vm::wtf8::Wtf8Buf::from_str("undefined"),
     };
     // 位置与返回值都以**码元**计（`"a😀b".indexOf("b")` 是 3）。
     let haystack = s.units().collect::<Vec<u16>>();
-    let needle = search.encode_utf16().collect::<Vec<u16>>();
+    let needle = search.units().collect::<Vec<u16>>();
     let len = haystack.len();
     let start = string_position(args.get(1), len, 0)?;
     if needle.is_empty() {
@@ -441,22 +448,40 @@ pub fn string_to_lower(obj: &Value) -> Result<Value, RuntimeError> {
 
 pub fn string_trim(obj: &Value, at_start: bool) -> Result<Value, RuntimeError> {
     let s = super::string_receiver_wtf8(obj)?;
-    let owned = s.to_string_lossy().into_owned();
-    let trimmed = if at_start {
-        owned.trim_start_matches(is_js_whitespace)
-    } else {
-        owned.trim_end_matches(is_js_whitespace)
+    let units: Vec<u16> = s.units().collect();
+    let is_space = |unit: u16| {
+        char::from_u32(unit as u32).is_some_and(is_js_whitespace)
     };
-    Ok(Value::string(trimmed))
+    let mut start = 0usize;
+    let mut end = units.len();
+    if at_start {
+        while start < end && is_space(units[start]) {
+            start += 1;
+        }
+    } else {
+        while end > start && is_space(units[end - 1]) {
+            end -= 1;
+        }
+    }
+    Ok(Value::string_from_units(&units[start..end]))
 }
 
 /// `String.prototype.trim()` — both ends, with the ES whitespace set.
 pub fn string_trim_both(obj: &Value) -> Result<Value, RuntimeError> {
     let s = super::string_receiver_wtf8(obj)?;
-    Ok(Value::string(
-        s.to_string_lossy().trim_start_matches(is_js_whitespace)
-            .trim_end_matches(is_js_whitespace),
-    ))
+    let units: Vec<u16> = s.units().collect();
+    let is_space = |unit: u16| {
+        char::from_u32(unit as u32).is_some_and(is_js_whitespace)
+    };
+    let mut start = 0usize;
+    let mut end = units.len();
+    while start < end && is_space(units[start]) {
+        start += 1;
+    }
+    while end > start && is_space(units[end - 1]) {
+        end -= 1;
+    }
+    Ok(Value::string_from_units(&units[start..end]))
 }
 
 /// `String.prototype.codePointAt(pos)`.
@@ -533,7 +558,7 @@ pub fn string_normalize(obj: &Value, args: &[Value]) -> Result<Value, RuntimeErr
         Some(v) => super::to_string_throwing(v)?,
     };
     match form.as_str() {
-        "NFC" | "NFD" | "NFKC" | "NFKD" => Ok(Value::string(&s.to_string_lossy())),
+        "NFC" | "NFD" | "NFKC" | "NFKD" => Ok(Value::string_from_wtf8(s)),
         _ => Err(RuntimeError::RangeError(
             "The normalization form should be one of NFC, NFD, NFKC, NFKD".to_string(),
         )),

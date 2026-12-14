@@ -48,7 +48,15 @@ pub fn translate(source: &str, flags: &str) -> Result<Translated, String> {
                 'u' => {
                     let hex: String = chars.get(i + 2..i + 6).unwrap_or(&[]).iter().collect();
                     if hex.len() != 4 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        return Err("invalid Unicode escape in regular expression".to_string());
+                        if unicode {
+                            return Err(
+                                "invalid Unicode escape in regular expression".to_string(),
+                            );
+                        }
+                        // Annex B：非 unicode 模式下 `\u` 退化为 IdentityEscape。
+                        out.push('u');
+                        i += 2;
+                        continue;
                     }
                     let value = u32::from_str_radix(&hex, 16).map_err(|_| {
                         "invalid Unicode escape in regular expression".to_string()
@@ -64,7 +72,13 @@ pub fn translate(source: &str, flags: &str) -> Result<Translated, String> {
                 'x' => {
                     let hex: String = chars.get(i + 2..i + 4).unwrap_or(&[]).iter().collect();
                     if hex.len() != 2 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        return Err("invalid hex escape in regular expression".to_string());
+                        if unicode {
+                            return Err("invalid hex escape in regular expression".to_string());
+                        }
+                        // Annex B：非 unicode 模式下 `\x` 退化为 IdentityEscape。
+                        out.push('x');
+                        i += 2;
+                        continue;
                     }
                     let value = u32::from_str_radix(&hex, 16).map_err(|_| {
                         "invalid hex escape in regular expression".to_string()
@@ -162,7 +176,15 @@ pub fn translate(source: &str, flags: &str) -> Result<Translated, String> {
                     continue;
                 }
                 'k' if chars.get(i + 2) == Some(&'<') => {
-                    return Err("named backreferences are not supported".to_string());
+                    // ES2015 没有命名组：非 unicode 模式下 `\k` 是 Annex B 的
+                    // IdentityEscape（`/\k<x>/` 等价于 `/k<x>/`），unicode 模式
+                    // 下才是非法转义。命名反向引用本身（ES2018）仍不支持。
+                    if unicode {
+                        return Err("named backreferences are not supported".to_string());
+                    }
+                    out.push('k');
+                    i += 2;
+                    continue;
                 }
                 'p' | 'P' if chars.get(i + 2) == Some(&'{') => {
                     return Err("Unicode property escapes are not supported".to_string());
@@ -201,6 +223,19 @@ pub fn translate(source: &str, flags: &str) -> Result<Translated, String> {
                     continue;
                 }
                 _ => {
+                    // Annex B：非 unicode 模式下未知转义是 IdentityEscape
+                    // （`\X` → `X`）；unicode 模式下则是早期错误。Rust regex
+                    // 会拒绝 `\X` 这类转义，因此这里要自己决定保留还是去反斜杠。
+                    if n.is_ascii_alphanumeric() || n == '_' {
+                        if unicode {
+                            return Err(format!(
+                                "invalid escape sequence in regular expression: \\{n}"
+                            ));
+                        }
+                        out.push(n);
+                        i += 2;
+                        continue;
+                    }
                     out.push('\\');
                     out.push(n);
                     i += 2;
@@ -211,6 +246,19 @@ pub fn translate(source: &str, flags: &str) -> Result<Translated, String> {
 
         match c {
             '[' if !in_class => {
+                // JS 的 `[]` 永不匹配、`[^]` 匹配任意字符；Rust regex 把两者
+                // 都当语法错误。这里用互补的 `\s/\S` 类显式表达，并且不进入
+                // 字符类状态（两个 `]` 已经一起消费掉）。
+                if chars.get(i + 1) == Some(&']') {
+                    out.push_str(r"[^\s\S]");
+                    i += 2;
+                    continue;
+                }
+                if chars.get(i + 1) == Some(&'^') && chars.get(i + 2) == Some(&']') {
+                    out.push_str(r"[\s\S]");
+                    i += 3;
+                    continue;
+                }
                 in_class = true;
                 out.push(c);
             }
@@ -577,9 +625,25 @@ mod tests {
 
     #[test]
     fn unsupported_syntax_is_rejected() {
-        for pattern in [r"\k<x>", r"(?=a)", r"(?!a)", r"(?<=a)", r"(?<!a)", r"(?<n>a)", r"\p{L}", r"\uD800", "["] {
+        for pattern in [r"(?=a)", r"(?!a)", r"(?<=a)", r"(?<!a)", r"(?<n>a)", r"\p{L}", r"\uD800", "["] {
             assert!(translate(pattern, "").is_err(), "{pattern} 应被拒绝");
         }
+        assert!(translate(r"\k<x>", "u").is_err(), "unicode 模式下 \\k<x> 仍应被拒绝");
+    }
+
+    #[test]
+    fn annex_b_identity_escapes_and_empty_classes() {
+        // 非 unicode 模式下未知转义是 IdentityEscape。
+        assert_eq!(ok(r"\k<x>", ""), "k<x>");
+        assert_eq!(ok(r"\X", ""), "X");
+        assert_eq!(ok(r"\x", ""), "x");
+        assert_eq!(ok(r"\u", ""), "u");
+        // JS 的空字符类：`[]` 永不匹配，`[^]` 匹配任意字符。
+        assert_eq!(ok("[]", ""), r"[^\s\S]");
+        assert_eq!(ok("[^]", ""), r"[\s\S]");
+        assert!(build("[]", "").is_ok());
+        assert!(!build("[]", "").unwrap().is_match("x"));
+        assert!(build("[^]", "").unwrap().is_match("x"));
     }
 
     #[test]

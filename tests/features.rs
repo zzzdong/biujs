@@ -27,6 +27,8 @@ mod b4_class_semantics;
 mod b5_catch_scope;
 #[path = "features/b7_regexp.rs"]
 mod b7_regexp;
+#[path = "features/b9_string_protocol.rs"]
+mod b9_string_protocol;
 #[path = "features/arrow_functions.rs"]
 mod arrow_functions;
 #[path = "features/arrow_functions_return.rs"]

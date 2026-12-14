@@ -774,6 +774,8 @@ impl VM {
             ("includes", &['s', 'n']),
             ("startsWith", &['s', 'n']),
             ("endsWith", &['s', 'n']),
+            ("padStart", &['n', 's']),
+            ("padEnd", &['n', 's']),
             ("localeCompare", &['s']),
             ("normalize", &['s']),
             // `replace` 的两个参数都是 `ToString` —— 但那是在 `@@replace` 协议与
@@ -892,12 +894,7 @@ impl VM {
                 return self.invoke(&splitter, separator, &[this.clone(), limit], module);
             }
         }
-        let text = match this {
-            Value::Object(_) => {
-                self.to_primitive(this, "string", module)?.to_js_string_primitive()
-            }
-            other => other.to_js_string_primitive(),
-        };
+        let text = self.to_string_wtf8(this, module)?;
         let lim = match args.get(1) {
             None | Some(Value::Undefined) => u32::MAX,
             Some(value) => {
@@ -910,21 +907,16 @@ impl VM {
                 crate::vm::convert::to_uint32_number(crate::vm::convert::to_number_throwing(&primitive)?)
             }
         };
-        let separator_text = match &separator {
-            Value::Object(_) => {
-                self.to_primitive(&separator, "string", module)?.to_js_string_primitive()
-            }
-            other => other.to_js_string_primitive(),
-        };
+        let separator_text = self.to_string_wtf8(&separator, module)?;
         if lim == 0 {
             return Ok(self.new_array_from_vec(Vec::new()));
         }
         if separator.is_undefined() {
-            return Ok(self.new_array_from_vec(vec![Value::string(&text)]));
+            return Ok(self.new_array_from_vec(vec![Value::string_from_wtf8(text)]));
         }
-        let parts: Vec<Value> = crate::vm::algorithms::string::split_string(&text, &separator_text, lim)
+        let parts: Vec<Value> = crate::vm::algorithms::string::split_wtf8(&text, &separator_text, lim)
             .into_iter()
-            .map(|part| Value::string(&part))
+            .map(Value::string_from_wtf8)
             .collect();
         Ok(self.new_array_from_vec(parts))
     }
@@ -983,18 +975,20 @@ impl VM {
         // `match` / `search` 在参数没有对应方法时按规范 `RegExpCreate(参数)`
         // 再走一次（`"abc".match("b")` 等价于 `"abc".match(/b/)`）。
         if matches!(op, P::Match | P::Search) {
-            // RegExpCreate 的 pattern 走 ToString（可跑用户 toString/valueOf），
-            // 内建层的 `to_js_string()` 只会给出 "[object Object]"。
+            // S = ToString(this) 先算（可跑用户 toString，Symbol 抛 TypeError），
+            // 再 RegExpCreate(searchValue)，最后 Invoke(rx, @@match/@@search, «S»)
+            // 传入的是原语字符串 S，而非 this 对象本身。
+            let s = self.to_string_wtf8(this, module)?;
             let pattern = if matches!(search, Value::Object(_)) {
                 let primitive = self.to_primitive(&search, "string", module)?;
-                Value::string(&crate::vm::convert::to_string_throwing(&primitive)?)
+                Value::string_from_wtf8(crate::vm::convert::to_string_throwing_wtf8(&primitive)?)
             } else {
                 search.clone()
             };
             let created =
                 crate::vm::exotic::regexp::regexp_construct_value(&mut self.heap, &[pattern], None)?;
             let protocol = self.get_member(&created, &symbol_key, module)?;
-            let mut call_args = vec![this.clone()];
+            let mut call_args = vec![Value::string_from_wtf8(s)];
             call_args.extend(args.iter().skip(1).cloned());
             return Ok(Some(self.invoke(&protocol, created, &call_args, module)?));
         }
@@ -1004,98 +998,66 @@ impl VM {
         // 走到这里说明 `replace` / `replaceAll` 的参数是没有 `@@replace` 的
         // 普通值 → 按字符串字面量替换（`split` 的字面量路径则由 builtins 里
         // 的实现处理）。
-        let text = match crate::vm::convert::string_receiver(this) {
-            Ok(text) => text,
-            Err(_) => return Ok(None),
-        };
-        let replacer = match args.get(1) {
-            // 函数对象也是可调用的；`is_callable()` only
-            // answers for the boxed form, and this interception runs before the
-            // boxing that `call_native_by_name` does.
-            Some(v) if v.is_callable() => v.clone(),
-            _ => return Ok(None),
-        };
-        let replacer = match replacer {
-            other => other,
-        };
+        // ES 21.1.3.14 顺序：ToString(this) → ToString(searchValue) →
+        // (replaceValue 不可调用时) ToString(replaceValue) → 找匹配 → 替换。
+        // 所有强制转换都走 VM 的 ToString（可跑用户 toString，Symbol 抛 TypeError）。
+        let text = self.to_string_wtf8(this, module)?;
         let search = args.first().cloned().unwrap_or(Value::Undefined);
+        let replace_value = args.get(1).cloned().unwrap_or(Value::Undefined);
+        let search_text = self.to_string_wtf8(&search, module)?;
+        let functional_replace = replace_value.is_callable();
+        let replacement_text = if functional_replace {
+            None
+        } else {
+            Some(self.to_string_wtf8(&replace_value, module)?)
+        };
         let mut global = op == P::ReplaceAll;
 
-        // Collect the matches: a RegExp contributes its captures (all of them
-        // when `g`), anything else is a plain substring search.
-        let mut matches: Vec<(usize, usize, Vec<Option<String>>)> = Vec::new();
-        let mut regex_flags = String::new();
-        let compiled = match &search {
-            Value::Object(obj_ref) => {
-                let kind_is_regexp =
-                    obj_ref.borrow().kind() == crate::vm::property::ObjectKind::RegExp;
-                if kind_is_regexp {
-                    let borrowed = obj_ref.borrow();
-                    let re = borrowed.as_regexp()
-                        .expect("ObjectKind::RegExp implies RegExpObject");
-                    regex_flags = re.flags.clone();
-                    global = global || regex_flags.contains('g');
-                    Some(re.compiled.clone())
-                } else {
-                    None
+        // 走到这里时 searchValue 没有可调用的 @@replace，按规范它是一个
+        // 字符串模板（ToPrimitive 已在上面走完）。匹配与拼接都按 UTF-16
+        // 码元进行，不能把 WTF-8 主串先损失成 UTF-8。
+        let length = text.len_units();
+        let mut matches: Vec<(usize, usize)> = Vec::new();
+        if search_text.is_empty() {
+            if global {
+                for at in 0..=length {
+                    matches.push((at, at));
                 }
+            } else {
+                matches.push((0, 0));
             }
-            _ => None,
-        };
-        if let Some(matcher) = compiled {
-            for captures in matcher.captures_iter(text.as_str()) {
-                let whole = match captures.get(0) {
-                    Some(m) => m,
-                    None => continue,
-                };
-                let groups = (1..captures.len())
-                    .map(|i| captures.get(i).map(|m| m.as_str().to_string()))
-                    .collect();
-                matches.push((whole.start(), whole.end(), groups));
+        } else {
+            let mut from = 0usize;
+            while let Some(at) = text.find_units(&search_text, from) {
+                let end = at + search_text.len_units();
+                matches.push((at, end));
                 if !global {
                     break;
                 }
-            }
-        } else {
-            let needle = search.to_js_string_primitive();
-            if !needle.is_empty() {
-                if global {
-                    let mut from = 0usize;
-                    while let Some(at) = text.as_str()[from..].find(needle.as_str()) {
-                        let start = from + at;
-                        matches.push((start, start + needle.len(), Vec::new()));
-                        from = start + needle.len().max(1);
-                    }
-                } else if let Some(at) = text.as_str().find(needle.as_str()) {
-                    matches.push((at, at + needle.len(), Vec::new()));
-                }
-            } else {
-                // An empty pattern matches at both ends (ES 22.1.3.17 step 8).
-                matches.push((0, 0, Vec::new()));
+                from = end;
             }
         }
 
-        let mut out = String::new();
+        let mut out = crate::vm::wtf8::Wtf8Buf::empty();
         let mut last = 0usize;
-        for (start, end, groups) in matches {
-            out.push_str(&text.as_str()[last..start]);
-            let mut call_args: Vec<Value> = vec![Value::string(&text.as_str()[start..end])];
-            for group in groups {
-                call_args.push(match group {
-                    Some(g) => Value::string(&g),
-                    None => Value::Undefined,
-                });
-            }
-            call_args.push(Value::Number(start as f64));
-            call_args.push(Value::string(text.as_str()));
-            let replacement = self
-                .invoke(&replacer, Value::Undefined, &call_args, module)?
-                .to_js_string_primitive();
-            out.push_str(&replacement);
+        for (start, end) in matches {
+            out.push_wtf8(&text.slice_units(last, start));
+            let replacement = if let Some(replacement) = &replacement_text {
+                replacement.clone()
+            } else {
+                let call_args: Vec<Value> = vec![
+                    Value::string_from_wtf8(text.slice_units(start, end)),
+                    Value::Number(start as f64),
+                    Value::string_from_wtf8(text.clone()),
+                ];
+                let replaced = self.invoke(&replace_value, Value::Undefined, &call_args, module)?;
+                self.to_string_wtf8(&replaced, module)?
+            };
+            out.push_wtf8(&replacement);
             last = end;
         }
-        out.push_str(&text.as_str()[last..]);
-        Ok(Some(Value::string(&out)))
+        out.push_wtf8(&text.slice_units(last, length));
+        Ok(Some(Value::string_from_wtf8(out)))
     }
 
     /// `RegExp.prototype[@@match/@@replace/@@search/@@split]` (ES 22.2.5.6 …
@@ -1123,12 +1085,11 @@ impl VM {
             )));
         }
         let string_arg = args.first().cloned().unwrap_or(Value::Undefined);
-        // `ToString(S)` — a user `toString` runs here.
-        let text = match &string_arg {
-            Value::Object(_) => {
-                self.to_primitive(&string_arg, "string", module)?.to_js_string_primitive()
-            }
-            other => other.to_js_string_primitive(),
+        // `ToString(S)` — a user `toString` runs here; Symbol throws TypeError.
+        let text_wtf8 = self.to_string_wtf8(&string_arg, module)?;
+        let text = match text_wtf8.as_str() {
+            Some(s) => s.to_string(),
+            None => text_wtf8.to_string_lossy().into_owned(),
         };
         let receiver = Value::string(&text);
         match symbol {

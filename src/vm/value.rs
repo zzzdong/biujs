@@ -115,6 +115,12 @@ impl Value {
         Value::String(Rc::new(Wtf8Buf::from_units(units)))
     }
 
+    /// Create a string Value from an existing WTF-8 buffer without going
+    /// through a lossy UTF-8 conversion.
+    pub fn string_from_wtf8(text: Wtf8Buf) -> Self {
+        Value::String(Rc::new(text))
+    }
+
     /// Convenience: create a number Value from i32
     pub fn int(n: i32) -> Self {
         Value::Number(n as f64)

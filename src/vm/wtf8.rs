@@ -130,6 +130,29 @@ impl Wtf8Buf {
         self.bytes.iter().all(|b| *b < 0x80)
     }
 
+    /// 拼接到当前字符串末尾，保持 canonical（高代理尾部 + 低代理开头会合并）。
+    pub fn push_wtf8(&mut self, other: &Self) {
+        for unit in other.units() {
+            self.push_unit(unit);
+        }
+    }
+
+    /// 按 **UTF-16 码元**搜索 `needle`，从码元下标 `from` 开始，返回码元下标。
+    ///
+    /// 空 `needle` 在钳制后的 `from` 处匹配。
+    pub fn find_units(&self, needle: &Self, from: usize) -> Option<usize> {
+        let haystack: Vec<u16> = self.units().collect();
+        let needle: Vec<u16> = needle.units().collect();
+        if needle.is_empty() {
+            return Some(from.min(haystack.len()));
+        }
+        if from > haystack.len() || needle.len() > haystack.len() - from {
+            return None;
+        }
+        (from..=haystack.len() - needle.len())
+            .find(|&at| haystack[at..at + needle.len()] == needle[..])
+    }
+
     /// 按 **UTF-16 码元**比较字典序（ES 关系运算与默认 `sort` 的口径）。
     pub fn cmp_units(&self, other: &Self) -> Ordering {
         let mut a = self.units();

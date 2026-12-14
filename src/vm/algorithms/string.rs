@@ -81,3 +81,49 @@ pub fn split_string(s: &str, separator: &str, lim: u32) -> Vec<String> {
     out.push(s[p..].to_string());
     out
 }
+
+/// WTF-8 版本的 `String.prototype.split` 核心循环：按 UTF-16 码元切分，
+/// 孤立代理位原样保留（B6 不变量 #3：JS 语义内不得走 lossy 转换）。
+pub fn split_wtf8(
+    s: &crate::vm::wtf8::Wtf8Buf,
+    separator: &crate::vm::wtf8::Wtf8Buf,
+    lim: u32,
+) -> Vec<crate::vm::wtf8::Wtf8Buf> {
+    use crate::vm::wtf8::Wtf8Buf;
+    let mut out: Vec<Wtf8Buf> = Vec::new();
+    if lim == 0 {
+        return out;
+    }
+    let units: Vec<u16> = s.units().collect();
+    let sep: Vec<u16> = separator.units().collect();
+    if sep.is_empty() {
+        for unit in &units {
+            if out.len() as u32 >= lim {
+                return out;
+            }
+            out.push(Wtf8Buf::from_units(&[*unit]));
+        }
+        return out;
+    }
+    let mut p = 0usize;
+    let mut q = 0usize;
+    while q < units.len() {
+        if units[q..].starts_with(&sep) {
+            let e = q + sep.len();
+            if e == p {
+                q += 1;
+                continue;
+            }
+            out.push(Wtf8Buf::from_units(&units[p..q]));
+            if out.len() as u32 >= lim {
+                return out;
+            }
+            p = e;
+            q = p;
+        } else {
+            q += 1;
+        }
+    }
+    out.push(Wtf8Buf::from_units(&units[p..]));
+    out
+}

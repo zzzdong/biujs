@@ -832,6 +832,23 @@ property-accessors 18→19；基线已刷新。剩余 String 失败 10 条：loc
 等价比较）、normalize×3（需 Unicode 归一化表）、padStart/padEnd×2（VM 转换顺序）、
 replace×2 与 search×1（VM 可重入 ToString）、split×1（@@split 的 sticky 语义）。
 
+B9-String-protocol（2026-12-14）：按可观察顺序与 WTF-8 保真收口 String 协议入口。
+① `match`/`search` 先把 `this` 经 VM 的 `ToString` 转成原语 `S` 再交给
+`RegExp.prototype[@@match/@@search]`；`replace`/`replaceAll` 的字符串路径按
+`ToString(this) → ToString(searchValue) → (非函数时) ToString(replaceValue) → 查找`
+执行，非函数替换值不再等到命中循环里才转换（2 条求值顺序用例转通过）；所有转换
+都走可重入 ToString，Symbol 抛 TypeError，新增 `Value::string_from_wtf8`、
+`Wtf8Buf::push_wtf8` / `find_units` 与 `split_wtf8`，把 padStart/padEnd、charAt、
+concat、repeat、trim、includes/indexOf/lastIndexOf 等从 lossy UTF-8 拉回码元语义
+（孤立代理不再丢）。② `RegExp.prototype[@@split]` 改为只接受 `start < size` 的
+匹配，`"x".split(/$/)` 不再多切一个空串；翻译层补 JS 空字符类 `[]`/`[^]`、非 unicode
+模式 Annex B IdentityEscape（`\k<x>`/`\X`/截断 `\x`、`\u`），unicode 模式仍报早期错误；
+新增 `tests/features/b9_string_protocol.rs`（4 组断言）。
+三级 lib 308 / features 723（1 ignored）/ guards 10，全绿；全量
+18438-11137-286（98.47%，护栏 0/0/3，墙钟 85.4s），逐 test ID 无回退、+7 改善；
+String 1023→1029、literals/regexp 59→60；基线已刷新。String 剩余 4 条均为
+Unicode 归一化/规范化等价比较（normalize×3、localeCompare×1），待引入 Unicode 表。
+
 ## 每批验收
 
 ```powershell
