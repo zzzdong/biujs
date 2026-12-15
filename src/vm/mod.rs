@@ -5913,6 +5913,26 @@ pub(crate) fn promise_static_any(
         }
     }
 
+    /// `GetPrototypeFromConstructor`（ES 10.1.14）：`[[Get]]` newTarget 的
+    /// `"prototype"`，**不是**读自有属性描述符 —— accessor 必须被执行
+    /// （`custom-proto-access-detaches-buffer` 的 getter 会 detach buffer）。
+    fn prototype_from_constructor_get(
+        &mut self,
+        constructor_val: &Value,
+        new_target: Option<&Value>,
+        module: &Module,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let prototype_key = PropertyKey::well_known("prototype").expect("well-known name");
+        if let Some(nt) = new_target {
+            let value = self.get_member(nt, &prototype_key, module)?;
+            if value.is_object() {
+                return Ok(Some(value));
+            }
+        }
+        let value = self.get_member(constructor_val, &prototype_key, module)?;
+        Ok(if value.is_object() { Some(value) } else { None })
+    }
+
     /// Lift the frame currently on top of the value stack out of it, so the
     /// stack can be rewound to the resumer's position.
     fn extract_generator_frame(
@@ -6951,8 +6971,69 @@ pub(crate) fn promise_static_any(
             return crate::vm::exotic::typedarray::arraybuffer_construct(&mut self.heap, args, proto);
         }
         if matches!(construct, NativeConstruct::DataView) {
-            let proto = self.prototype_from_constructor(constructor_val, new_target);
-            return crate::vm::exotic::typedarray::dataview_construct(&mut self.heap, args, proto);
+            // ES 24.2.2.1 的顺序全部可观察：brand → ToNumber(byteOffset)
+            // （用户代码，detached 也先跑）→ ToIndex → detached → TypeError →
+            // byteLength 的 ToNumber/ToIndex → 取 newTarget.prototype（用户
+            // 代码，可能 detach）→ 再查 detached → 越界 → RangeError。
+            let first = args.first().cloned().unwrap_or(Value::Undefined);
+            if !crate::vm::exotic::typedarray::is_arraybuffer_receiver(&first) {
+                return Err(RuntimeError::TypeError(
+                    "DataView requires an ArrayBuffer argument".to_string(),
+                ));
+            }
+            let Value::Object(buffer_obj) = &first else {
+                unreachable!("is_arraybuffer_receiver implies Object");
+            };
+            let offset = self.to_index_vm(args.get(1), module)?;
+            let (buffer_len, detached) = {
+                let borrowed = buffer_obj.borrow();
+                let buffer = borrowed
+                    .as_array_buffer()
+                    .expect("is_arraybuffer_receiver implies ArrayBuffer");
+                (buffer.byte_length(), buffer.is_detached())
+            };
+            if detached {
+                return Err(RuntimeError::TypeError(
+                    "DataView cannot view a detached ArrayBuffer".to_string(),
+                ));
+            }
+            let byte_length = match args.get(2) {
+                None | Some(Value::Undefined) => None,
+                Some(v) => Some(self.to_index_vm(Some(v), module)?),
+            };
+            // ES 24.2.2.1 步骤 6：offset 越界 → RangeError，**在**取原型之前
+            // （`byteOffset-validated-against-initial-buffer-length` 断言
+            // 此时 `GetPrototypeFromConstructor` 还没执行）。
+            if offset > buffer_len {
+                return Err(RuntimeError::RangeError(
+                    "DataView byteOffset is outside the bounds of the buffer".to_string(),
+                ));
+            }
+            // 取原型会跑用户代码（`OrdinaryCreateFromConstructor`）：必须走
+            // `[[Get]]`（`get_member`），不能用 `property_get` —— 后者只读
+            // 自有属性描述符，**不执行 accessor**，
+            // `custom-proto-access-detaches-buffer` 的 getter 就这样被跳过了。
+            let proto = self.prototype_from_constructor_get(constructor_val, new_target, module)?;
+            // ES 24.2.2.1 步骤 8：取 newTarget.prototype 会跑用户代码
+            // （`OrdinaryCreateFromConstructor`），它可以把 buffer detach 掉 ——
+            // 所以建实例**之前**必须再查一次 detached。
+            if buffer_obj
+                .borrow()
+                .as_array_buffer()
+                .is_some_and(|ab| ab.is_detached())
+            {
+                return Err(RuntimeError::TypeError(
+                    "DataView cannot view a detached ArrayBuffer".to_string(),
+                ));
+            }
+            return crate::vm::exotic::typedarray::dataview_build(
+                &mut self.heap,
+                *buffer_obj,
+                buffer_len,
+                offset,
+                byte_length,
+                proto,
+            );
         }
         if let NativeConstruct::TypedArray(kind) = construct {
             let proto = self.prototype_from_constructor(constructor_val, new_target);

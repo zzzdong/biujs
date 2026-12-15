@@ -98,35 +98,6 @@ pub(crate) fn arraybuffer_slice(
     super::typedarray::ab_slice(vm.heap_mut(), this, args)
 }
 
-macro_rules! dataview_wrapper {
-    ($name:ident, $ty:path, $body:ident) => {
-        pub(crate) fn $name(
-            _vm: &mut VM,
-            this: &Value,
-            args: &[Value],
-            _module: &Module,
-        ) -> Result<Value, RuntimeError> {
-            super::typedarray::$body(this, args, $ty)
-        }
-    };
-}
-
-dataview_wrapper!(dv_get_int8, super::typedarray::DataViewType::Int8, dv_get);
-dataview_wrapper!(dv_get_uint8, super::typedarray::DataViewType::Uint8, dv_get);
-dataview_wrapper!(dv_get_int16, super::typedarray::DataViewType::Int16, dv_get);
-dataview_wrapper!(dv_get_uint16, super::typedarray::DataViewType::Uint16, dv_get);
-dataview_wrapper!(dv_get_int32, super::typedarray::DataViewType::Int32, dv_get);
-dataview_wrapper!(dv_get_uint32, super::typedarray::DataViewType::Uint32, dv_get);
-dataview_wrapper!(dv_get_float32, super::typedarray::DataViewType::Float32, dv_get);
-dataview_wrapper!(dv_get_float64, super::typedarray::DataViewType::Float64, dv_get);
-dataview_wrapper!(dv_set_int8, super::typedarray::DataViewType::Int8, dv_set);
-dataview_wrapper!(dv_set_uint8, super::typedarray::DataViewType::Uint8, dv_set);
-dataview_wrapper!(dv_set_int16, super::typedarray::DataViewType::Int16, dv_set);
-dataview_wrapper!(dv_set_uint16, super::typedarray::DataViewType::Uint16, dv_set);
-dataview_wrapper!(dv_set_int32, super::typedarray::DataViewType::Int32, dv_set);
-dataview_wrapper!(dv_set_uint32, super::typedarray::DataViewType::Uint32, dv_set);
-dataview_wrapper!(dv_set_float32, super::typedarray::DataViewType::Float32, dv_set);
-dataview_wrapper!(dv_set_float64, super::typedarray::DataViewType::Float64, dv_set);
 
 macro_rules! reflect_wrapper {
     ($name:ident, $body:path) => {
@@ -178,22 +149,6 @@ pub(crate) fn legacy_proto_entry(name: &str) -> Option<VmEntry> {
         "exec" => regexp_exec,
         "toString" => regexp_to_string,
         "slice" => arraybuffer_slice,
-        "getInt8" => dv_get_int8,
-        "getUint8" => dv_get_uint8,
-        "getInt16" => dv_get_int16,
-        "getUint16" => dv_get_uint16,
-        "getInt32" => dv_get_int32,
-        "getUint32" => dv_get_uint32,
-        "getFloat32" => dv_get_float32,
-        "getFloat64" => dv_get_float64,
-        "setInt8" => dv_set_int8,
-        "setUint8" => dv_set_uint8,
-        "setInt16" => dv_set_int16,
-        "setUint16" => dv_set_uint16,
-        "setInt32" => dv_set_int32,
-        "setUint32" => dv_set_uint32,
-        "setFloat32" => dv_set_float32,
-        "setFloat64" => dv_set_float64,
         _ => return None,
     })
 }

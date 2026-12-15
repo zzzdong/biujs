@@ -297,7 +297,7 @@ fi
 # P0 去掉三个递归重叠的子套件后为 10655；
 # B9 把 41 个 Deferred 套件入册后，按 strict-only/后版本特征跳过总数变为 13438；
 # 迭代器/生成器内部原型套件入册后为 13452。
-EXPECTED_SKIPPED=13453
+EXPECTED_SKIPPED=13455
 if [ "$SKIPPED" != "$EXPECTED_SKIPPED" ]; then
   echo "  !! 跳过数从 $EXPECTED_SKIPPED 变为 $SKIPPED —— 跳过表被改动了。"
   echo "     请确认这是有意的（计划书 §2.2：交付特性时必须同批解锁），并更新本脚本的 EXPECTED_SKIPPED。"

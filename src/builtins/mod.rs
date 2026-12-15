@@ -785,7 +785,9 @@ impl Builtins {
         // `DataView` (ES 25.3): a byte-addressable view over an `ArrayBuffer`.
         let dv_proto = self.dataview_prototype;
         let dv_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("DataView", NativeEntry::Vm(crate::vm::native::requires_new), 0, "DataView"),
+            // ES 17 / 24.2.2.1：DataView(buffer [, byteOffset [, byteLength]])，
+            // `length` 是 1。
+            NativeFunctionObject::new("DataView", NativeEntry::Vm(crate::vm::native::requires_new), 1, "DataView"),
         )));
         typedarray::register_dataview_prototype(&dv_proto, heap);
         Self::link_constructor_prototype(heap, &dv_fn_val, &dv_proto, NativeConstruct::DataView);

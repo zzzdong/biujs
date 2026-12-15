@@ -944,6 +944,32 @@ Date 剩余 37 条：parse 的年份 0 / −000001 与时间值上限（`parse_d
 需按 21.4.1.15 全量重写）、setFullYear 对 invalid date 的分量写入语义、
 toJSON 的品牌检查顺序、toDateString 负年份四位补零 —— 下一批按根因拆分。
 
+B9-DataView（2026-12-15）：把 `DataView.prototype.get*/set*` 从"内建层纯算子"
+改成 **VM 驱动的 `NativeEntry::VmDataView(DataViewOp)`**，因为它们的
+byteOffset / value 转换全部可观察：ES 24.2.1.1/2 的步骤序是
+brand → `ToNumber(byteOffset)`（用户代码，Symbol 抛 TypeError）→ `ToIndex`
+（负数 / ±∞ → RangeError）→（set：`ToNumber(value)`）→ detached → TypeError
+→ 越界 → RangeError → 读写。修掉三个真根因：① littleEndian 取错了实参下标
+（get 是索引 1、set 是索引 2），导致**所有大端读取都被读成小端**
+（`getInt16(0, false)` 期望 32767 得到 -129）；② `read` 把大端字节反转后
+又交给 `from_le_bytes`，等于把大端又读成小端（现在大端走 `from_be_bytes`）；
+③ 构造器的原型查找用 `property_get` 读自有属性描述符，**不执行 accessor**，
+所以 `GetPrototypeFromConstructor` 里会 detach buffer 的 getter 被跳过 ——
+新增 `prototype_from_constructor_get` 走 `[[Get]]`。构造器顺序也按规范重排
+（ToNumber(byteOffset) → detached → 取原型 → 再查 detached → 越界），
+`byteOffset-validated-against-initial-buffer-length` 要求越界检查先于取原型。
+另：`DataView.length` = 1、`DataView.prototype[Symbol.toStringTag] = "DataView"`、
+`buffer` getter 在 detached 后仍返回 buffer（ES 24.2.4.1 无 detached 检查）。
+ES2020 的 `getBigUint64` / `setBigUint64` 不在 ES2015 承诺面（BigInt 不实现），
+而 pinned test262 的这两条用例**没有**打 BigInt 特征标签（只有
+Reflect.construct / DataView / arrow-function / ArrayBuffer），特征门控拦不住，
+故按源码模式在 runner 的 `UNSUPPORTED_PATTERNS` 里排除。
+新增 `tests/features/b9_dataview.rs`（9 组断言）+ `helpers::eval_js_test262`
+（带 Test262Host 的入口，detach 探针需要 `$262.detachArrayBuffer`）。
+三级 lib 308 / features 750（1 ignored）/ guards 10 / golden 1，全绿；全量
+21752-13455-698（96.89%，护栏 0/0/3，逐套件与逐 test ID 无回退、+108），
+DataView 267→375（**375/375 = 100%**）；基线已刷新。
+
 ## 每批验收
 
 ```powershell

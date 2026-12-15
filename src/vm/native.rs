@@ -318,6 +318,16 @@ pub(crate) enum NativeEntry {
     /// `Date` 原型方法 / 静态方法：实参转换会跑用户 `valueOf` / `toString`，
     /// 因此必须由 VM 驱动（`RuntimeOps`），转换完再进纯算法。
     VmDate(DateOp),
+    /// `DataView.prototype.get*/set*`（ES 24.2.1.1/2）：byteOffset / value 的
+    /// ToNumber 可观察且顺序固定（转换 → detached → 越界），必须由 VM 驱动。
+    VmDataView(DataViewOp),
+}
+
+/// `DataView` 的 get / set 方法族。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DataViewOp {
+    Get(crate::vm::exotic::typedarray::DataViewType),
+    Set(crate::vm::exotic::typedarray::DataViewType),
 }
 
 /// `Date` 的每个需要可重入转换的入口（ES 21.4）。
@@ -491,6 +501,7 @@ impl NativeEntry {
             NativeEntry::VmString(op) => vm.string_proto_host(op, this, args, module),
             NativeEntry::VmSpecial(op) => vm.special_host(op, this, args, module),
             NativeEntry::VmDate(op) => vm.date_proto_host(op, this, args, module),
+            NativeEntry::VmDataView(op) => vm.data_view_host(op, this, args, module),
             NativeEntry::VmCollection(op) => vm.collection_host(op, this, args, module),
             NativeEntry::ObjectStatic(data) => {
                 vm.object_static_vm(data.name, data.pure, data.coerce, data.desc, args, module)

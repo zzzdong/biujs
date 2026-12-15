@@ -682,6 +682,13 @@ const UNSUPPORTED_PATTERNS: &[&str] = &[
     // a test whose point is `with` cannot pass.
     "with (",
     "with(",
+    // ES2020 的 BigInt 版 DataView 访问器（`getBigUint64` / `setBigUint64`）。
+    // pinned test262 的这两个用例没有打 `BigInt` feature 标签（只有
+    // Reflect.construct / DataView / arrow-function / ArrayBuffer），所以特征
+    // 门控拦不住；而它们的断言是"该 API **存在**且是非构造器" —— ES2015 的
+    // `DataView.prototype` 根本没有这两个方法（BigInt 不在承诺面）。
+    "getBigUint64",
+    "setBigUint64",
 ];
 
 /// Identifier-boundary search in the test *body* (metadata excluded), so a

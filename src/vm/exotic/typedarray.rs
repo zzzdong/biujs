@@ -27,7 +27,7 @@ pub const DV_BYTE_OFFSET_NATIVE: &str = "get byteOffset";
 /// Element type of a `DataView` access. Unlike `TypedArrayKind` these read *bytes*
 /// at an absolute offset rather than elements, so the enum only needs the byte
 /// width and the signedness of the integer forms.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataViewType {
     Int8,
     Uint8,
@@ -40,7 +40,7 @@ pub enum DataViewType {
 }
 
 impl DataViewType {
-    fn bytes(self) -> usize {
+    pub(crate) fn bytes(self) -> usize {
         match self {
             Self::Int8 | Self::Uint8 => 1,
             Self::Int16 | Self::Uint16 => 2,
@@ -50,8 +50,11 @@ impl DataViewType {
     }
 
     /// Decode `data[..size]` (little- or big-endian) as this type.
-    fn read(self, data: &[u8], little_endian: bool) -> f64 {
-        let le = |b: [u8; 8], n: usize| -> [u8; 8] {
+    pub(crate) fn read(self, data: &[u8], little_endian: bool) -> f64 {
+        // ES 24.1.1.5 step 8：isLittleEndian 为 false 时**反转**字节序。
+        // 之前这里反转后又交给 `from_le_bytes`，等于把大端模式又读成小端 ——
+        // `getInt16(0, false)` 期望 32767 却得到 -129。
+        let ordered = |b: [u8; 8], n: usize| -> [u8; 8] {
             if little_endian {
                 b
             } else {
@@ -66,36 +69,60 @@ impl DataViewType {
             Self::Int8 => data[0] as i8 as f64,
             Self::Uint8 => data[0] as f64,
             Self::Int16 => {
-                i16::from_le_bytes(le([data[0], data[1], 0, 0, 0, 0, 0, 0], 2)[..2].try_into().unwrap())
-                    as f64
+                let bytes = [data[0], data[1]];
+                if little_endian {
+                    i16::from_le_bytes(bytes) as f64
+                } else {
+                    i16::from_be_bytes(bytes) as f64
+                }
             }
             Self::Uint16 => {
-                u16::from_le_bytes(le([data[0], data[1], 0, 0, 0, 0, 0, 0], 2)[..2].try_into().unwrap())
-                    as f64
+                let bytes = [data[0], data[1]];
+                if little_endian {
+                    u16::from_le_bytes(bytes) as f64
+                } else {
+                    u16::from_be_bytes(bytes) as f64
+                }
             }
             Self::Int32 => {
-                i32::from_le_bytes(le([data[0], data[1], data[2], data[3], 0, 0, 0, 0], 4)[..4].try_into().unwrap())
-                    as f64
+                let bytes = [data[0], data[1], data[2], data[3]];
+                if little_endian {
+                    i32::from_le_bytes(bytes) as f64
+                } else {
+                    i32::from_be_bytes(bytes) as f64
+                }
             }
             Self::Uint32 => {
-                u32::from_le_bytes(le([data[0], data[1], data[2], data[3], 0, 0, 0, 0], 4)[..4].try_into().unwrap())
-                    as f64
+                let bytes = [data[0], data[1], data[2], data[3]];
+                if little_endian {
+                    u32::from_le_bytes(bytes) as f64
+                } else {
+                    u32::from_be_bytes(bytes) as f64
+                }
             }
             Self::Float32 => {
-                f32::from_le_bytes(le([data[0], data[1], data[2], data[3], 0, 0, 0, 0], 4)[..4].try_into().unwrap())
-                    as f64
+                let bytes = [data[0], data[1], data[2], data[3]];
+                if little_endian {
+                    f32::from_le_bytes(bytes) as f64
+                } else {
+                    f32::from_be_bytes(bytes) as f64
+                }
             }
-            Self::Float64 => f64::from_le_bytes(le(
-                [
+            Self::Float64 => {
+                let bytes = [
                     data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
-                ],
-                8,
-            )),
+                ];
+                if little_endian {
+                    f64::from_le_bytes(bytes)
+                } else {
+                    f64::from_be_bytes(bytes)
+                }
+            }
         }
     }
 
     /// Encode `value` (after ToNumber) into `data[..size]`, honoring endianness.
-    fn write(self, data: &mut [u8], value: f64, little_endian: bool) {
+    pub(crate) fn write(self, data: &mut [u8], value: f64, little_endian: bool) {
         let bits: u64 = match self {
             Self::Int8 => to_int_n(value, 8, true),
             Self::Uint8 => to_int_n(value, 8, false),
@@ -136,26 +163,6 @@ fn to_int_n(value: f64, bits: u32, signed: bool) -> u64 {
     }
 }
 
-fn to_index(value: Option<&Value>) -> Result<usize, RuntimeError> {
-    let n = match value {
-        None | Some(Value::Undefined) | Some(Value::Null) => 0.0,
-        Some(v) => v.to_number_primitive(),
-    };
-    if n.is_nan() {
-        return Ok(0);
-    }
-    if n < 0.0 {
-        return Err(RuntimeError::RangeError(
-            "DataView offset must not be negative".to_string(),
-        ));
-    }
-    if n > 9_007_199_254_740_991.0 {
-        return Err(RuntimeError::RangeError(
-            "DataView offset is too large".to_string(),
-        ));
-    }
-    Ok(n as usize)
-}
 
 /// Every TypedArray constructor the engine provides. `%TypedArray%` itself is
 /// not exposed (`BigInt64Array` / `BigUint64Array` are: BigInt is still absent).
@@ -311,45 +318,25 @@ fn make_buffer(heap: &mut Heap, byte_length: usize, proto: Option<Value>) -> Val
     Value::Object(heap.alloc(Object::ArrayBuffer(buffer)))
 }
 
-/// `new DataView(buffer [, byteOffset [, byteLength]])` (ES 25.3.2.1).
-pub fn dataview_construct(
+/// `new DataView(buffer [, byteOffset [, byteLength]])` 的**纯构建**部分
+/// （ES 24.2.2.1 步骤 9 之后）：buffer 已过 brand、byteOffset / byteLength 已在
+/// VM 侧按规范顺序转换（ToNumber 可跑用户代码），detached 检查也已做。
+pub fn dataview_build(
     heap: &mut Heap,
-    args: &[Value],
+    buffer_obj: Gc<Object>,
+    buffer_len: usize,
+    offset: usize,
+    byte_length: Option<usize>,
     proto: Option<Value>,
 ) -> Result<Value, RuntimeError> {
-    let first = args.first().cloned().unwrap_or(Value::Undefined);
-    if !is_arraybuffer_receiver(&first) {
-        return Err(RuntimeError::TypeError(
-            "DataView requires an ArrayBuffer argument".to_string(),
-        ));
-    }
-    let (buffer_len, buffer_obj) = {
-        let Value::Object(obj_ref) = &first else {
-            unreachable!()
-        };
-        let borrowed = obj_ref.borrow();
-        let Some(buffer) = borrowed.as_array_buffer() else {
-            return Err(RuntimeError::TypeError(
-                "DataView requires an ArrayBuffer argument".to_string(),
-            ));
-        };
-        if buffer.is_detached() {
-            return Err(RuntimeError::TypeError(
-                "DataView cannot view a detached ArrayBuffer".to_string(),
-            ));
-        }
-        (buffer.byte_length(), *obj_ref)
-    };
-    let offset = to_index(args.get(1))?;
     if offset > buffer_len {
         return Err(RuntimeError::RangeError(
             "DataView byteOffset is outside the bounds of the buffer".to_string(),
         ));
     }
-    let length = match args.get(2) {
-        None | Some(Value::Undefined) => buffer_len - offset,
-        Some(v) => {
-            let len = to_index(Some(v))?;
+    let length = match byte_length {
+        None => buffer_len - offset,
+        Some(len) => {
             if offset + len > buffer_len {
                 return Err(RuntimeError::RangeError(
                     "DataView byteLength is outside the bounds of the buffer".to_string(),
@@ -382,7 +369,9 @@ fn as_live_dataview<'a>(
 }
 
 pub fn dv_buffer(this: &Value) -> Result<Value, RuntimeError> {
-    Ok(Value::Object(as_live_dataview(this)?.buffer))
+    // ES 24.2.4.1：没有 detached 检查 —— detached 之后仍返回 buffer 对象
+    // （`prototype/buffer/detached-buffer.js`）。
+    Ok(Value::Object(as_dataview(this, "buffer")?.buffer))
 }
 
 pub fn dv_byte_length(this: &Value) -> Result<Value, RuntimeError> {
@@ -393,53 +382,7 @@ pub fn dv_byte_offset(this: &Value) -> Result<Value, RuntimeError> {
     Ok(Value::Number(as_live_dataview(this)?.byte_offset as f64))
 }
 
-/// `getInt8(byteOffset, littleEndian?)` … `getFloat64(byteOffset, littleEndian?)`:
-/// decode `size` bytes from `buffer[byteOffset + byteOffset ..]` honoring endianness.
-pub fn dv_get(this: &Value, args: &[Value], ty: DataViewType) -> Result<Value, RuntimeError> {
-    let dv = as_live_dataview(this)?;
-    let offset = to_index(args.first())?;
-    let size = ty.bytes();
-    if offset + size > dv.byte_length {
-        return Err(RuntimeError::RangeError(
-            "DataView read is outside the bounds of the buffer".to_string(),
-        ));
-    }
-    let little = args.get(1).map(|v| v.to_boolean()).unwrap_or(false);
-    let buffer = dv.buffer.borrow();
-    let Some(abuf) = buffer.as_array_buffer() else {
-        return Err(RuntimeError::TypeError(
-            "DataView buffer is not an ArrayBuffer".to_string(),
-        ));
-    };
-    let at = dv.byte_offset + offset;
-    let data = abuf.data();
-    Ok(Value::Number(ty.read(&data[at..at + size], little)))
-}
 
-/// `setInt8(byteOffset, value, littleEndian?)` … `setFloat64(…)`: the inverse of
-/// `dv_get`.
-pub fn dv_set(this: &Value, args: &[Value], ty: DataViewType) -> Result<Value, RuntimeError> {
-    let dv = as_live_dataview(this)?;
-    let offset = to_index(args.first())?;
-    let size = ty.bytes();
-    if offset + size > dv.byte_length {
-        return Err(RuntimeError::RangeError(
-            "DataView write is outside the bounds of the buffer".to_string(),
-        ));
-    }
-    let value = args.get(1).cloned().unwrap_or(Value::Undefined).to_number_primitive();
-    let little = args.get(2).map(|v| v.to_boolean()).unwrap_or(false);
-    let mut buffer = dv.buffer.borrow_mut();
-    let Some(abuf) = buffer.as_array_buffer_mut() else {
-        return Err(RuntimeError::TypeError(
-            "DataView buffer is not an ArrayBuffer".to_string(),
-        ));
-    };
-    let at = dv.byte_offset + offset;
-    let data = abuf.data_mut();
-    ty.write(&mut data[at..at + size], value, little);
-    Ok(Value::Undefined)
-}
 
 /// The numbers a TypedArray constructor should copy: the elements of another
 /// TypedArray (read as elements, not as properties — `length` is a prototype
@@ -1041,4 +984,3 @@ fn relative_index(
 }
 
 // ── prototypes ─────────────────────────────────────────────────────────────
-

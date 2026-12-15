@@ -2,6 +2,20 @@
 
 use biujs::{Compiler, VM, Value};
 
+/// Run JS with the **test262 host** (installs `$262.detachArrayBuffer`).
+///
+/// The default host is `StdHost`, which has no I/O beyond `console` — so the
+/// detach helper that several `ArrayBuffer` / `DataView` conformance tests
+/// need is only available through this entry.
+pub fn eval_js_test262(source: &str) -> Result<Value, String> {
+    let mut compiler = Compiler::new();
+    let module = compiler
+        .compile(source)
+        .map_err(|e| format!("Compile error: {}", e))?;
+    let mut vm = VM::new().with_host(Box::new(biujs::host::Test262Host));
+    vm.run(&module).map_err(|e| format!("Runtime error: {}", e))
+}
+
 /// Compile and run JavaScript, returning the last expression's value.
 pub fn eval_js(source: &str) -> Result<Value, String> {
     let mut compiler = Compiler::new();

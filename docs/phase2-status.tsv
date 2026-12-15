@@ -34,7 +34,7 @@ language/reserved-words	24	3	0
 language/expressions/array	33	19	0
 language/expressions/member-expression	1	0	0
 language/statements/labeled	11	13	0
-built-ins/DataView	267	184	110
+built-ins/DataView	375	186	0
 built-ins/NaN	4	2	0
 built-ins/decodeURIComponent	56	0	0
 built-ins/isFinite	15	0	0

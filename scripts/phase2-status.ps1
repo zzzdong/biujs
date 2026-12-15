@@ -39,8 +39,9 @@ $snap = 'docs/phase2-status.tsv'
 # 2026-12-05：b332a07 的 strict ES2015 scope 收口使跳过数 10470 → 10656；
 # P0 去掉三个与父套件递归重叠的子套件（消除 15 个重复 test ID）后为 10655；
 # B9 把 41 个 Deferred 套件入册后，按 strict-only/后版本特征跳过总数变为 13438；
-# 迭代器/生成器内部原型套件入册后为 13452；ThrowTypeError 入册后为 13453。
-$expectedSkipped = 13453
+# 迭代器/生成器内部原型套件入册后为 13452；ThrowTypeError 入册后为 13453；
+# DataView 的两条 ES2020 BigInt 用例按源码模式排除后为 13455。
+$expectedSkipped = 13455
 # P0 §0.5/§0.6：逐 test ID 制品与基线（聚合快照无法发现状态互换）。
 $baselineArtifact = 'docs/test262-baseline.jsonl'
 

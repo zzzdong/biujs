@@ -46,7 +46,7 @@ pub fn register_dataview_prototype(proto: &Gc<Object>, heap: &mut Heap) {
             proto,
             heap,
             name,
-            crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry(name).expect("legacy proto op")),
+            crate::vm::native::NativeEntry::VmDataView(crate::vm::native::DataViewOp::Get(_ty)),
         length, name);
     }
     let set_types: [(DataViewType, &str, usize); 8] = [
@@ -64,7 +64,7 @@ pub fn register_dataview_prototype(proto: &Gc<Object>, heap: &mut Heap) {
             proto,
             heap,
             name,
-            crate::vm::native::NativeEntry::Vm(crate::builtins::dispatch::legacy_proto_entry(name).expect("legacy proto op")),
+            crate::vm::native::NativeEntry::VmDataView(crate::vm::native::DataViewOp::Set(_ty)),
         length, name);
     }
     let desc = accessor(heap, DV_BUFFER_NATIVE, SpecialOp::DvBuffer);
@@ -73,6 +73,19 @@ pub fn register_dataview_prototype(proto: &Gc<Object>, heap: &mut Heap) {
     let _ = proto.borrow_mut().define_property(heap, PropertyKey::well_known("byteLength").expect("well-known name"), desc);
     let desc = accessor(heap, DV_BYTE_OFFSET_NATIVE, SpecialOp::DvByteOffset);
     let _ = proto.borrow_mut().define_property(heap, PropertyKey::well_known("byteOffset").expect("well-known name"), desc);
+    // ES 24.2.3.2：`DataView.prototype[Symbol.toStringTag] === "DataView"`。
+    let _ = proto.borrow_mut().define_property(
+        heap,
+        crate::builtins::to_string_tag_symbol_key(),
+        crate::vm::PropertyDescriptor {
+            value: Value::string("DataView"),
+            writable: false,
+            enumerable: false,
+            configurable: true,
+            getter: None,
+            setter: None,
+        },
+    );
 }
 
 pub fn register_arraybuffer_statics(ctor: &Value) {

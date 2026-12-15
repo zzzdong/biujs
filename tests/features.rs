@@ -29,6 +29,8 @@ mod b5_catch_scope;
 mod b7_regexp;
 #[path = "features/b9_date.rs"]
 mod b9_date;
+#[path = "features/b9_dataview.rs"]
+mod b9_dataview;
 #[path = "features/b9_assignment_reference.rs"]
 mod b9_assignment_reference;
 #[path = "features/b9_global_functions.rs"]

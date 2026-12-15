@@ -178,6 +178,122 @@ impl VM {
         self.date_numbers_max(args, 7, module)
     }
 
+    /// ES 7.1.22 `ToIndex`：undefined → 0；否则 ToInteger（可重入），
+    /// 负数 / 与 ToLength 不一致（±∞ 等）→ RangeError。
+    pub(crate) fn to_index_vm(
+        &mut self,
+        value: Option<&Value>,
+        module: &Module,
+    ) -> Result<usize, RuntimeError> {
+        let Some(value) = value else {
+            return Ok(0);
+        };
+        if matches!(value, Value::Undefined) {
+            return Ok(0);
+        }
+        let mut ops = RuntimeOps::new(self, module);
+        let number = ops.to_number(value)?;
+        let integer = if number.is_nan() { 0.0 } else { number.trunc() };
+        if integer < 0.0 {
+            return Err(RuntimeError::RangeError(
+                "DataView index must not be negative".to_string(),
+            ));
+        }
+        let length = integer.min(9_007_199_254_740_991.0);
+        if length != integer {
+            return Err(RuntimeError::RangeError(
+                "DataView index is out of range".to_string(),
+            ));
+        }
+        Ok(length as usize)
+    }
+
+    /// `DataView.prototype.get*/set*` 的 VM 宿主（ES 24.2.1.1 / 24.2.1.2）。
+    ///
+    /// 顺序就是规范的步骤序，每一处都可观察：
+    /// brand → `ToNumber(byteOffset)`（用户代码，Symbol 抛 TypeError）→
+    /// `ToIndex`（负数 / ±∞ → RangeError）→（set：`ToNumber(value)`）→
+    /// detached → TypeError → 越界 → RangeError → 读写。
+    pub(crate) fn data_view_host(
+        &mut self,
+        op: crate::vm::native::DataViewOp,
+        this: &Value,
+        args: &[Value],
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::DataViewOp;
+        // 步骤 1–3：brand check（无 detached 检查 —— 那在转换之后）。
+        let (byte_offset, byte_length, buffer) = {
+            let Value::Object(obj_ref) = this else {
+                return Err(RuntimeError::TypeError(
+                    "DataView method called on a non-object".to_string(),
+                ));
+            };
+            let borrowed = obj_ref.borrow();
+            let Some(dv) = borrowed.as_data_view() else {
+                return Err(RuntimeError::TypeError(
+                    "DataView method called on an object that is not a DataView".to_string(),
+                ));
+            };
+            (dv.byte_offset, dv.byte_length, dv.buffer)
+        };
+        // 步骤 4（GetViewValue）/ 3–5（SetViewValue）：ToNumber + ToIndex。
+        let index = self.to_index_vm(args.first(), module)?;
+        // SetViewValue 步骤 6：value 的 ToNumber 在 detached 检查**之前**。
+        let value = match op {
+            DataViewOp::Get(_) => None,
+            DataViewOp::Set(_) => {
+                let mut ops = RuntimeOps::new(self, module);
+                Some(ops.to_number(args.get(1).unwrap_or(&Value::Undefined))?)
+            }
+        };
+        // 步骤 7 / 10：detached → TypeError。
+        let is_detached = buffer
+            .borrow()
+            .as_array_buffer()
+            .is_some_and(|ab| ab.is_detached());
+        if is_detached {
+            return Err(RuntimeError::TypeError(
+                "DataView access after detachment".to_string(),
+            ));
+        }
+        let ty = match op {
+            DataViewOp::Get(ty) => ty,
+            DataViewOp::Set(ty) => ty,
+        };
+        // 步骤 13：越界 → RangeError。
+        if index + ty.bytes() > byte_length {
+            return Err(RuntimeError::RangeError(
+                "DataView access is outside the bounds of the buffer".to_string(),
+            ));
+        }
+        // littleEndian 是**第二个**实参（索引 1）：`getInt16(offset, littleEndian)`；
+        // `setInt16(offset, value, littleEndian)` 才是第三个。
+        let little_index = match op {
+            DataViewOp::Get(_) => 1,
+            DataViewOp::Set(_) => 2,
+        };
+        let little = args
+            .get(little_index)
+            .map(|v| v.to_boolean())
+            .unwrap_or(false);
+        let mut buffer = buffer.borrow_mut();
+        let Some(abuf) = buffer.as_array_buffer_mut() else {
+            return Err(RuntimeError::TypeError(
+                "DataView buffer is not an ArrayBuffer".to_string(),
+            ));
+        };
+        let at = byte_offset + index;
+        let data = abuf.data_mut();
+        Ok(match op {
+            DataViewOp::Get(ty) => Value::Number(ty.read(&data[at..at + ty.bytes()], little)),
+            DataViewOp::Set(ty) => {
+                ty.write(&mut data[at..at + ty.bytes()], value.unwrap_or(f64::NAN), little);
+                Value::Undefined
+            }
+        })
+    }
+
     /// `Date.parse` 的 `ToString`（深拷贝一次，避免借用冲突）。
     fn date_to_string_arg(
         &mut self,
