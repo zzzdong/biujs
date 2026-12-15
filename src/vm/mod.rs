@@ -7042,6 +7042,10 @@ pub(crate) fn promise_static_any(
             // ES 21.4.2.1：单个参数先 ToPrimitive(default)（可重入），但单个
             // Date 对象例外——直接复制其 [[DateValue]]，不能退化成日期字符串。
             let converted_args;
+            // 两个以上参数时，每个分量都要 `ToNumber`，而它有可观察的副作用
+            // （`coercion-order` / `coercion-errors` 两族用例数的就是调用次数
+            // 与顺序）—— 转换只能在这里做一次，内建层只看见原语。
+            let component_args;
             let args = if args.len() == 1
                 && !matches!(&args[0], Value::Object(obj) if obj.borrow().kind() == ObjectKind::Date)
             {
@@ -7051,6 +7055,17 @@ pub(crate) fn promise_static_any(
                 };
                 converted_args = vec![primitive];
                 &converted_args[..]
+            } else {
+                args
+            };
+            let args = if args.len() >= 2 {
+                let mut converted = Vec::with_capacity(args.len());
+                for value in args.iter() {
+                    let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+                    converted.push(Value::Number(ops.to_number(value)?));
+                }
+                component_args = converted;
+                &component_args[..]
             } else {
                 args
             };

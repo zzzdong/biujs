@@ -916,6 +916,34 @@ B9-ThrowTypeError（2026-12-15）：把 `%ThrowTypeError%` 从"每次 pending ge
 三级 lib 308 / features 734（1 ignored）/ guards 10 / golden 1，全绿；全量
 21478-13453-974（95.66%，护栏 0/0/3，逐套件与逐 test ID 无回退、+8），
 arguments-object 93→100、statements/class 1199→1200；基线已刷新。
+
+B9-Date（2026-12-15）：把 `Date` 的全族算法重写为**按规范分层**的实现，收口
+转换可观察性与极值语义。核心是把 `MakeDay`/`MakeTime`/`MakeDate`/`TimeClip`
+做成纯浮点管线（`vm::exotic::date::time_from_numbers`）：分量统一为
+`Option<f64>`（None = 未提供，与"提供了 NaN"严格区分 —— `Date.UTC(1970)` 的
+month 缺省为一月而 `Date.UTC(1970, NaN)` 是 NaN）、日历用整数
+`days_from_civil`/`civil_from_days` 自算（chrono 年域 ±262143 装不下 ES 的
+275760-09-13 = 8.64e15）、`MakeDate` 按规范分组做 float 算术（`fp-evaluation-order`
+用 2.1e11 天 + −2^64 ms 的灾难性抵消钉求值顺序）、最后 `TimeClip` 收口
+（|t| > 8.64e15 → NaN；-0 归 +0）。`parts` 同步改纯整数（旧版走 chrono，
+极端年份静默回退 1970）。setter/static 全部改走 VM 驱动的
+`NativeEntry::VmDate(DateOp)`：接收者校验先于实参转换、[[DateValue]] 先读后
+转换（`date-value-read-before-tonumber` 族）、每实参恰好一次可重入 ToNumber
+（`arg-to-number` / `arg-coercion-order` 族）、缺首实参 = NaN、其余缺省保留
+当前分量、越界分量按规范进位（`setDate(0)` / `setMonth(12)` / `setHours(25)`）；
+`setTime` 补 `TimeClip`。修复 `getTime`/`valueOf` 只返回毫秒分量的老 bug
+（分量表 index 8 语义），`Date.length` = 7、`Date.parse` = 1、`Date.UTC` = 7，
+构造器多参在 VM 侧逐分量 ToNumber。补 `Date.prototype[Symbol.toPrimitive]`
+（hint "default" ≡ "string"，描述符 {W:false,E:false,C:true}）。新增
+`tests/features/b9_date.rs`（7 组断言）钉住以上全部语义。
+三级 lib 308 / features 741（1 ignored）/ guards 10 / golden 1，全绿；全量
+21644-13453-808（96.40%，护栏 0/0/3，逐套件与逐 test ID 无回退、+34 对比
+上一轮基线）——本批累计 Date 380→546（+166），UTC/TimeClip/Symbol.toPrimitive/
+coercion-order/read-before-tonumber/getTime 各族全绿；基线已刷新。
+Date 剩余 37 条：parse 的年份 0 / −000001 与时间值上限（`parse_date_string`
+需按 21.4.1.15 全量重写）、setFullYear 对 invalid date 的分量写入语义、
+toJSON 的品牌检查顺序、toDateString 负年份四位补零 —— 下一批按根因拆分。
+
 ## 每批验收
 
 ```powershell

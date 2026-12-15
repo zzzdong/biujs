@@ -1,7 +1,7 @@
 mod array;
 mod dispatch;
 mod boolean;
-mod date;
+pub(crate) mod date;
 mod promise;
 mod regexp;
 mod error;
@@ -1067,7 +1067,9 @@ impl Builtins {
         // the object in the VM (`Date()` without `new` answers a *string*, so
         // the two cannot share `call_native`).
         let date_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("Date", NativeEntry::Builtin(GlobalBuiltin::Date), 0, "Date"),
+            // ES 17 / 21.4.2: the Date constructor's `length` is 7 (the number
+            // of calendar components it accepts).
+            NativeFunctionObject::new("Date", NativeEntry::Builtin(GlobalBuiltin::Date), 7, "Date"),
         )));
         date::register_date_prototype(&self.date_prototype, heap);
         date::register_date_statics(&date_fn_val, heap);

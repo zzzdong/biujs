@@ -72,7 +72,7 @@ language/source-text	1	0	0
 language/expressions/assignmenttargettype	305	19	0
 language/expressions/relational	1	0	0
 language/literals/regexp	60	163	15
-built-ins/Date	380	11	203
+built-ins/Date	546	11	37
 built-ins/RegExp	537	1084	258
 built-ins/encodeURI	31	0	0
 built-ins/isNaN	15	0	0

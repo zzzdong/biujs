@@ -315,6 +315,27 @@ pub(crate) enum NativeEntry {
     ErrorCtor(crate::vm::convert::ErrorType),
     /// 捕获状态的内建（`__bound__<id>` / `__revoke__<id>` 等的替代）。
     State(NativeState),
+    /// `Date` 原型方法 / 静态方法：实参转换会跑用户 `valueOf` / `toString`，
+    /// 因此必须由 VM 驱动（`RuntimeOps`），转换完再进纯算法。
+    VmDate(DateOp),
+}
+
+/// `Date` 的每个需要可重入转换的入口（ES 21.4）。
+///
+/// 分量类 setter 用 `SetParts { start, count, utc }` 表达"从哪个分量起覆盖
+/// 多少项"；`SetFullYear` 与 `SetOneComponent`（`setMonth` / `setDate`）的
+/// 分量组合方式不同，单独成立。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DateOp {
+    SetTime,
+    SetFullYear,
+    /// `start` / `count` 都是分量表下标（≤ 6），用 `u8` 保证 `NativeEntry`
+    /// 不因这个变体变大（`Object` 有 256 B 硬预算）。
+    SetParts { start: u8, count: u8, utc: bool },
+    SetOneComponent { which: u8 },
+    Parse,
+    Utc,
+    Now,
 }
 
 /// 内建构造器的身份。`None` 表示没有 `[[Construct]]`，其余变体取代
@@ -469,6 +490,7 @@ impl NativeEntry {
             NativeEntry::VmArray(op) => vm.array_proto_host(op, this, args, module),
             NativeEntry::VmString(op) => vm.string_proto_host(op, this, args, module),
             NativeEntry::VmSpecial(op) => vm.special_host(op, this, args, module),
+            NativeEntry::VmDate(op) => vm.date_proto_host(op, this, args, module),
             NativeEntry::VmCollection(op) => vm.collection_host(op, this, args, module),
             NativeEntry::ObjectStatic(data) => {
                 vm.object_static_vm(data.name, data.pure, data.coerce, data.desc, args, module)
@@ -802,6 +824,9 @@ pub(crate) enum SpecialOp {
     ObjectProtoSet,
     ThrowTypeError,
     SymbolDescription,
+    /// `Date.prototype[Symbol.toPrimitive]`（ES 21.4.4.46）：hint "default" 与
+    /// "string" 都走 toString（Date 是少数 default 优先字符串的类型）。
+    DateToPrimitive,
     MapSize,
     SetSize,
     TaLength,

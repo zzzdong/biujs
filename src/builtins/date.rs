@@ -10,15 +10,14 @@
 //! from `chrono`, which is the only place the process's timezone is available.
 
 pub use crate::vm::exotic::date::{date_as_function, date_to_string};
-pub(crate) use crate::vm::exotic::date::{as_date, date_value};
-
-use std::rc::Rc;
+pub(crate) use crate::vm::exotic::date::date_value;
 
 use chrono::{Datelike, Local, TimeZone, Timelike, Utc};
 
 use crate::RuntimeError;
 use crate::vm::gc::{Gc, Heap, Object};
 use crate::vm::native::NativeEntry;
+use crate::vm::object::NativeFunctionObject;
 use crate::vm::value::Value;
 
 
@@ -63,6 +62,10 @@ fn component(this: &Value, method: &str, index: usize, utc: bool) -> Result<Valu
     if value.is_nan() {
         return Ok(Value::Number(f64::NAN));
     }
+    // index 8 is `getTime` / `valueOf`: the whole time value, not a field.
+    if index == 8 {
+        return Ok(Value::Number(value));
+    }
     let ms = value as i64;
     let components = parts(ms, utc).ok_or_else(|| {
         RuntimeError::RangeError("Date: time value out of range".to_string())
@@ -99,26 +102,13 @@ fn timezone_offset(this: &Value) -> Result<Value, RuntimeError> {
 /// to 0, which is what lets `new Date(2020, -1, 40)` roll over instead of
 /// panicking.
 pub use crate::vm::exotic::date::date_construct_value;
-pub(crate) use crate::vm::exotic::date::{parse_date_string, time_from_components};
 
 
 
 
 
-pub fn date_now(_args: &[Value]) -> Result<Value, RuntimeError> {
-    Ok(Value::Number(Utc::now().timestamp_millis() as f64))
-}
 
-pub fn date_parse(args: &[Value]) -> Result<Value, RuntimeError> {
-    let text = args.first().map(|v| v.to_js_string_primitive()).unwrap_or_default();
-    Ok(Value::Number(
-        parse_date_string(&text).unwrap_or(f64::NAN),
-    ))
-}
 
-pub fn date_utc(args: &[Value]) -> Result<Value, RuntimeError> {
-    Ok(Value::Number(time_from_components(args, true)))
-}
 
 // ── prototype registration ─────────────────────────────────────────────────
 
@@ -160,32 +150,130 @@ pub fn register_date_prototype(proto: &Gc<Object>, heap: &mut Heap) {
         ("getUTCSeconds", 0, |_h, t, _a| component(t, "getUTCSeconds", 6, true)),
         ("getUTCMilliseconds", 0, |_h, t, _a| component(t, "getUTCMilliseconds", 7, true)),
         // Setters
-        ("setTime", 0, |_h, t, a| date_set_time(t, a)),
-        ("setFullYear", 0, |_h, t, a| date_set_full_year(t, a)),
-        ("setMonth", 0, |_h, t, a| date_set_month(t, a)),
-        ("setDate", 0, |_h, t, a| date_set_date(t, a)),
-        ("setHours", 0, |_h, t, a| date_set_parts(t, "setHours", a, 3, 4, false)),
-        ("setMinutes", 0, |_h, t, a| date_set_parts(t, "setMinutes", a, 4, 3, false)),
-        ("setSeconds", 0, |_h, t, a| date_set_parts(t, "setSeconds", a, 5, 2, false)),
-        ("setMilliseconds", 0, |_h, t, a| date_set_parts(t, "setMilliseconds", a, 6, 1, false)),
-        ("setUTCFullYear", 0, |_h, t, a| date_set_parts(t, "setUTCFullYear", a, 0, 3, true)),
-        ("setUTCMonth", 0, |_h, t, a| date_set_parts(t, "setUTCMonth", a, 1, 2, true)),
-        ("setUTCDate", 0, |_h, t, a| date_set_parts(t, "setUTCDate", a, 2, 1, true)),
-        ("setUTCHours", 0, |_h, t, a| date_set_parts(t, "setUTCHours", a, 3, 4, true)),
-        ("setUTCMinutes", 0, |_h, t, a| date_set_parts(t, "setUTCMinutes", a, 4, 3, true)),
-        ("setUTCSeconds", 0, |_h, t, a| date_set_parts(t, "setUTCSeconds", a, 5, 2, true)),
-        ("setUTCMilliseconds", 0, |_h, t, a| date_set_parts(t, "setUTCMilliseconds", a, 6, 1, true)),
     ];
     for (name, length, entry) in methods {
         set_prototype_method_impl(proto, heap, name, NativeEntry::Heap(*entry), *length, name);
+    }
+    // ES 21.4.4.46：`Date.prototype[Symbol.toPrimitive]` —— hint "default"
+    // 按 "string" 处理，这是 Date 独有的 ToPrimitive 重排。描述符
+    // {W:false, E:false, C:true}，length 1，name "[Symbol.toPrimitive]"。
+    let to_primitive = Value::Object(heap.alloc(Object::NativeFunction(
+        NativeFunctionObject::new(
+            "[Symbol.toPrimitive]",
+            NativeEntry::VmSpecial(crate::vm::native::SpecialOp::DateToPrimitive),
+            1,
+            "[Symbol.toPrimitive]",
+        ),
+    )));
+    let _ = proto.borrow_mut().define_property(
+        heap,
+        crate::vm::symbols::to_primitive_symbol_key(),
+        crate::vm::PropertyDescriptor {
+            value: to_primitive,
+            writable: false,
+            enumerable: false,
+            configurable: true,
+            getter: None,
+            setter: None,
+        },
+    );
+    // Setters need the VM: each argument's `ToNumber` is observable.
+    let setters: &[(&str, usize, crate::vm::native::DateOp)] = &[
+        ("setTime", 1, crate::vm::native::DateOp::SetTime),
+        (
+            "setFullYear",
+            3,
+            crate::vm::native::DateOp::SetFullYear,
+        ),
+        ("setMonth", 2, crate::vm::native::DateOp::SetOneComponent { which: 1 }),
+        ("setDate", 1, crate::vm::native::DateOp::SetOneComponent { which: 2 }),
+        (
+            "setHours",
+            4,
+            crate::vm::native::DateOp::SetParts { start: 3, count: 4, utc: false },
+        ),
+        (
+            "setMinutes",
+            3,
+            crate::vm::native::DateOp::SetParts { start: 4, count: 3, utc: false },
+        ),
+        (
+            "setSeconds",
+            2,
+            crate::vm::native::DateOp::SetParts { start: 5, count: 2, utc: false },
+        ),
+        (
+            "setMilliseconds",
+            1,
+            crate::vm::native::DateOp::SetParts { start: 6, count: 1, utc: false },
+        ),
+        (
+            "setUTCFullYear",
+            3,
+            crate::vm::native::DateOp::SetParts { start: 0, count: 3, utc: true },
+        ),
+        (
+            "setUTCMonth",
+            2,
+            crate::vm::native::DateOp::SetParts { start: 1, count: 2, utc: true },
+        ),
+        (
+            "setUTCDate",
+            1,
+            crate::vm::native::DateOp::SetParts { start: 2, count: 1, utc: true },
+        ),
+        (
+            "setUTCHours",
+            4,
+            crate::vm::native::DateOp::SetParts { start: 3, count: 4, utc: true },
+        ),
+        (
+            "setUTCMinutes",
+            3,
+            crate::vm::native::DateOp::SetParts { start: 4, count: 3, utc: true },
+        ),
+        (
+            "setUTCSeconds",
+            2,
+            crate::vm::native::DateOp::SetParts { start: 5, count: 2, utc: true },
+        ),
+        (
+            "setUTCMilliseconds",
+            1,
+            crate::vm::native::DateOp::SetParts { start: 6, count: 1, utc: true },
+        ),
+    ];
+    for (name, length, op) in setters {
+        set_prototype_method_impl(proto, heap, name, NativeEntry::VmDate(*op), *length, name);
     }
 }
 
 pub fn register_date_statics(ctor: &Value, heap: &mut Heap) {
     use super::set_static_method_impl;
-    set_static_method_impl(ctor, "now", heap, NativeEntry::Heap(|_h, _t, a| date_now(a)), 0, "now");
-    set_static_method_impl(ctor, "parse", heap, NativeEntry::Heap(|_h, _t, a| date_parse(a)), 0, "parse");
-    set_static_method_impl(ctor, "UTC", heap, NativeEntry::Heap(|_h, _t, a| date_utc(a)), 0, "UTC");
+    set_static_method_impl(
+        ctor,
+        "now",
+        heap,
+        NativeEntry::VmDate(crate::vm::native::DateOp::Now),
+        0,
+        "now",
+    );
+    set_static_method_impl(
+        ctor,
+        "parse",
+        heap,
+        NativeEntry::VmDate(crate::vm::native::DateOp::Parse),
+        1,
+        "parse",
+    );
+    set_static_method_impl(
+        ctor,
+        "UTC",
+        heap,
+        NativeEntry::VmDate(crate::vm::native::DateOp::Utc),
+        7,
+        "UTC",
+    );
 }
 
 // ── instance behaviour ─────────────────────────────────────────────────────
@@ -265,129 +353,7 @@ pub fn date_to_utc_string(this: &Value) -> Result<Value, RuntimeError> {
     ))
 }
 
-pub fn date_set_time(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
-    let time = args.first().map(|v| v.to_number_primitive()).unwrap_or(f64::NAN);
-    let mut date = as_date(this, "setTime")?;
-    date.time_value = time;
-    Ok(Value::Number(time))
-}
 
-/// `setFullYear(year[, month[, date]])` — the other fields are preserved.
-pub fn date_set_full_year(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
-    let mut date = as_date(this, "setFullYear")?;
-    let current = date.time_value;
-    if current.is_nan() {
-        return Ok(Value::Number(f64::NAN));
-    }
-    let (_, month, day, _, hour, min, sec, ms) =
-        parts(current as i64, false).unwrap_or((1970, 0, 1, 0, 0, 0, 0, 0));
-    let year = args.first().map(|v| v.to_number_primitive()).unwrap_or(f64::NAN);
-    let month = match args.get(1) {
-        Some(v) => v.to_number_primitive() as i64,
-        None => month as i64,
-    };
-    let day = match args.get(2) {
-        Some(v) => v.to_number_primitive() as i64,
-        None => day as i64,
-    };
-    let new = time_from_components(
-        &[
-            Value::Number(year),
-            Value::Number(month as f64),
-            Value::Number(day as f64),
-            Value::Number(hour as f64),
-            Value::Number(min as f64),
-            Value::Number(sec as f64),
-            Value::Number(ms as f64),
-        ],
-        false,
-    );
-    date.time_value = new;
-    Ok(Value::Number(new))
-}
 
-pub fn date_set_month(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
-    set_one_component(this, "setMonth", args, 1)
-}
 
-pub fn date_set_date(this: &Value, args: &[Value]) -> Result<Value, RuntimeError> {
-    set_one_component(this, "setDate", args, 2)
-}
 
-/// 其余 `set*` 的共用实现：从 `start` 这个分量起，用最多 `count` 个实参依次
-/// 覆盖，剩下的分量保持原值；`utc` 决定按 UTC 还是本地时间拆分/重建。
-///
-/// 分量数组顺序与 [`time_from_components`] 一致：
-/// `[year, month(0-based), date, hours, minutes, seconds, ms]`。
-/// 越界值由 `time_from_components` 按 ES 的进位规则处理（`setHours(25)` 是次日 1 点）。
-pub fn date_set_parts(
-    this: &Value,
-    method: &str,
-    args: &[Value],
-    start: usize,
-    count: usize,
-    utc: bool,
-) -> Result<Value, RuntimeError> {
-    let mut date = as_date(this, method)?;
-    let current = date.time_value;
-    if current.is_nan() {
-        return Ok(Value::Number(f64::NAN));
-    }
-    let (year, month, day, _, hour, min, sec, ms) =
-        parts(current as i64, utc).unwrap_or((1970, 0, 1, 0, 0, 0, 0, 0));
-    let mut components = [
-        year as f64, month as f64, day as f64, hour as f64, min as f64, sec as f64, ms as f64,
-    ];
-    for (offset, value) in args.iter().take(count).enumerate() {
-        components[start + offset] = value.to_number_primitive();
-    }
-    let values: Vec<Value> = components.iter().map(|n| Value::Number(*n)).collect();
-    let new = time_from_components(&values, utc);
-    date.time_value = new;
-    Ok(Value::Number(new))
-}
-
-/// Replace one calendar component, keeping the rest (an out-of-range value rolls
-/// over the way ES specifies: `setMonth(12)` is January of the next year).
-fn set_one_component(
-    this: &Value,
-    method: &str,
-    args: &[Value],
-    which: usize,
-) -> Result<Value, RuntimeError> {
-    let mut date = as_date(this, method)?;
-    let current = date.time_value;
-    if current.is_nan() {
-        return Ok(Value::Number(f64::NAN));
-    }
-    let parts_now = parts(current as i64, false).unwrap_or((1970, 0, 1, 0, 0, 0, 0, 0));
-    let new_value = args.first().map(|v| v.to_number_primitive()).unwrap_or(f64::NAN);
-    let mut components = [
-        Value::Number(parts_now.0 as f64),
-        Value::Number(parts_now.1 as f64),
-        Value::Number(parts_now.2 as f64),
-    ];
-    if which == 1 {
-        // `setMonth(month[, date])`
-        components[1] = Value::Number(new_value);
-        if let Some(d) = args.get(1) {
-            components[2] = Value::Number(d.to_number_primitive());
-        }
-    } else {
-        components[2] = Value::Number(new_value);
-    }
-    let new = time_from_components(
-        &[
-            components[0].clone(),
-            components[1].clone(),
-            components[2].clone(),
-            Value::Number(parts_now.4 as f64),
-            Value::Number(parts_now.5 as f64),
-            Value::Number(parts_now.6 as f64),
-            Value::Number(parts_now.7 as f64),
-        ],
-        false,
-    );
-    date.time_value = new;
-    Ok(Value::Number(new))
-}

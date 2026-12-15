@@ -30,12 +30,167 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::bytecode::Module;
-use crate::vm::native::{ArrayOp, CollectionOp, SpecialOp, StringOp, StringProtocolOp};
+use crate::vm::native::{ArrayOp, CollectionOp, DateOp, SpecialOp, StringOp, StringProtocolOp};
 use crate::vm::object::JSObject;
 use crate::vm::runtime_ops::RuntimeOps;
 use crate::vm::{ObjectKind, PropertyDescriptor, PropertyKey, RuntimeError, Value, VM};
 
 impl VM {
+    /// `Date` 原型 setter / 静态方法的 VM 宿主（ES 21.4）。
+    ///
+    /// 每个实参的 `ToNumber` / 字符串的 `ToString` 都会跑用户代码（`valueOf` /
+    /// `toString` / `@@toPrimitive`），它们的**调用次数与顺序**正是 test262 断言
+    /// 的对象（`arg-to-number` / `arg-coercion-order` 两族）。所以转换只能在这里
+    /// 做一次，纯算法随后只看见 `f64`。
+    pub(crate) fn date_proto_host(
+        &mut self,
+        op: DateOp,
+        this: &Value,
+        args: &[Value],
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        use crate::vm::native::DateOp;
+        match op {
+            DateOp::Now => Ok(Value::Number(
+                chrono::Utc::now().timestamp_millis() as f64,
+            )),
+            DateOp::Parse => {
+                let text = self.date_to_string_arg(args.first(), module)?;
+                Ok(Value::Number(
+                    crate::vm::exotic::date::date_parse_text(&text),
+                ))
+            }
+            DateOp::Utc => {
+                let numbers = self.date_numbers(args, module)?;
+                Ok(Value::Number(
+                    crate::vm::exotic::date::utc_from_numbers(&numbers),
+                ))
+            }
+            DateOp::SetTime => {
+                // ES 21.4.4.42：先校验接收者（第 1 步），再 ToNumber 实参（第 2 步）。
+                // `this-value-non-date` / `date-value-read-before-tonumber-*` 两族
+                // 断言的就是这个次序。
+                if !crate::vm::exotic::date::is_date_receiver(this) {
+                    return Err(RuntimeError::TypeError(
+                        "Date.prototype.setTime called on an incompatible receiver".to_string(),
+                    ));
+                }
+                let mut ops = RuntimeOps::new(self, module);
+                // ES 21.4.4.42 step 3：t = TimeClip(? ToNumber(time)) —— 超范围
+                // 是 NaN，不是存进去再由 getter 抛 RangeError。
+                let time =
+                    crate::vm::exotic::date::time_clip(ops.to_number(args.first().unwrap_or(
+                        &Value::Undefined,
+                    ))?);
+                crate::vm::exotic::date::date_set_time_number(this, time)
+            }
+            DateOp::SetFullYear => {
+                if !crate::vm::exotic::date::is_date_receiver(this) {
+                    return Err(RuntimeError::TypeError(
+                        "Date.prototype.setFullYear called on an incompatible receiver"
+                            .to_string(),
+                    ));
+                }
+                let current = crate::vm::exotic::date::date_value(this, "setFullYear")?;
+                let numbers = self.date_numbers_max(args, 3, module)?;
+                crate::vm::exotic::date::date_set_full_year_numbers(
+                    this,
+                    &numbers,
+                    current,
+                )
+            }
+            DateOp::SetOneComponent { which } => {
+                if !crate::vm::exotic::date::is_date_receiver(this) {
+                    return Err(RuntimeError::TypeError(
+                        "Date.prototype.setDate called on an incompatible receiver".to_string(),
+                    ));
+                }
+                let current = crate::vm::exotic::date::date_value(this, "setDate")?;
+                let numbers = self.date_numbers_max(args, 2, module)?;
+                // setDate / setMonth 的第一个实参没有缺省：缺失 = ToNumber(undefined)
+                // = NaN（与 `Date.UTC` 的 month 缺省不同）。
+                if numbers[0].is_none() {
+                    return Ok(Value::Number(f64::NAN));
+                }
+                crate::vm::exotic::date::date_set_one_component_numbers(
+                    this,
+                    "setDate",
+                    &numbers,
+                    current,
+                    which as usize,
+                )
+            }
+            DateOp::SetParts { start, count, utc } => {
+                if !crate::vm::exotic::date::is_date_receiver(this) {
+                    return Err(RuntimeError::TypeError(
+                        "Date.prototype.setMonth called on an incompatible receiver".to_string(),
+                    ));
+                }
+                // ES 步骤 3：先读 [[DateValue]]（第 3 步），再 ToNumber 每个实参
+                // （第 4 步起）—— `date-value-read-before-tonumber-*` 一族断言的
+                // 正是在 valueOf 内部改 [[DateValue]] 不影响本次结果。
+                let current = crate::vm::exotic::date::date_value(this, "setParts")?;
+                let numbers = self.date_numbers_max(args, count as usize, module)?;
+                // 每个 setter 的第一个实参没有缺省：缺失 = ToNumber(undefined)
+                // = NaN（`setHours()` 族的最后一条断言）；其余缺省 = 保留当前值。
+                if numbers[0].is_none() {
+                    return Ok(Value::Number(f64::NAN));
+                }
+                crate::vm::exotic::date::date_set_parts_numbers(
+                    this,
+                    "setParts",
+                    &numbers,
+                    current,
+                    start as usize,
+                    utc,
+                )
+            }
+        }
+    }
+
+    /// `ToNumber` 每个实参，最多 `max` 个（`Date` 分量族）。
+    fn date_numbers_max(
+        &mut self,
+        args: &[Value],
+        max: usize,
+        module: &Module,
+    ) -> Result<Vec<crate::vm::exotic::date::Component>, RuntimeError> {
+        let mut out = Vec::with_capacity(max);
+        for index in 0..max {
+            match args.get(index) {
+                Some(arg) => {
+                    let mut ops = RuntimeOps::new(self, module);
+                    out.push(Some(ops.to_number(arg)?));
+                }
+                // None = 未提供（与"提供了 NaN"严格区分）。
+                None => out.push(None),
+            }
+        }
+        Ok(out)
+    }
+
+    /// `Date.UTC`：最多 7 个分量。
+    fn date_numbers(
+        &mut self,
+        args: &[Value],
+        module: &Module,
+    ) -> Result<Vec<crate::vm::exotic::date::Component>, RuntimeError> {
+        self.date_numbers_max(args, 7, module)
+    }
+
+    /// `Date.parse` 的 `ToString`（深拷贝一次，避免借用冲突）。
+    fn date_to_string_arg(
+        &mut self,
+        arg: Option<&Value>,
+        module: &Module,
+    ) -> Result<String, RuntimeError> {
+        let mut ops = RuntimeOps::new(self, module);
+        match arg {
+            Some(value) => ops.to_string(value),
+            None => Ok(String::new()),
+        }
+    }
+
     /// Array `length` 的 [[Value]] 必须先走 ES `ToNumber`：描述符里可以是一个带
     /// `valueOf` / `toString` / `Symbol.toPrimitive` 的对象，而
     /// `ArrayObject::define_property` 只有 Rust 层的 `to_number()`（不跑用户代码，
@@ -551,6 +706,30 @@ impl VM {
                 "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions".to_string(),
             )),
             Op::SymbolDescription => crate::vm::symbols::symbol_description(this),
+            Op::DateToPrimitive => {
+                // ES 21.4.4.46 step 1：brand check（this-val-non-obj）。
+                if !crate::vm::exotic::date::is_date_receiver(this) {
+                    return Err(RuntimeError::TypeError(
+                        "Date.prototype[Symbol.toPrimitive] called on an incompatible receiver"
+                            .to_string(),
+                    ));
+                }
+                match args.first().cloned().unwrap_or(Value::Undefined) {
+                    // "default" 与 "string" 同序（Date 覆盖 OrdinaryToPrimitive
+                    // 的 hint 重排）；其余 hint 是 TypeError（hint-invalid）。
+                    Value::String(hint) if hint.as_str() == Some("number") => {
+                    crate::vm::exotic::date::date_value_of(this)
+                    }
+                    Value::String(hint)
+                        if hint.as_str() == Some("string") || hint.as_str() == Some("default") =>
+                    {
+                        crate::vm::exotic::date::date_to_string(this, &[])
+                    }
+                    _ => Err(RuntimeError::TypeError(
+                        "invalid hint for Date.prototype[Symbol.toPrimitive]".to_string(),
+                    )),
+                }
+            }
             Op::MapSize => crate::vm::algorithms::object::map_size(this),
             Op::SetSize => crate::vm::algorithms::object::set_size(this),
             Op::TaLength => crate::vm::exotic::typedarray::ta_length(this),
@@ -669,7 +848,7 @@ impl VM {
         op.call(&mut self.heap, &Value::String(std::rc::Rc::new(text)), dispatch_args)
     }
 
-/// `Array.prototype` / `%TypedArray%.prototype` 的**索引类**参数转换
+    /// `Array.prototype` / `%TypedArray%.prototype` 的**索引类**参数转换
     /// （ES 23.1.3.x / 23.2.3.x 的 `ToIntegerOrInfinity` / `ToNumber`）。
     ///
     /// 对象参数要跑 `valueOf` / `toString` / `@@toPrimitive` —— 可以抛（
