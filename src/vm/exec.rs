@@ -1229,11 +1229,14 @@ impl VM {
                             "Getter or setter is not callable".to_string(),
                         ));
                     }
-                    raw
+                    raw.clone()
                 }
-                "value" => raw,
+                "value" => raw.clone(),
                 _ => Value::Bool(raw.to_boolean()),
             };
+            match name {
+                _ => {}
+            }
             if let Value::Object(desc_ref) = &desc {
                 let _ = desc_ref.borrow_mut().property_set(&mut self.heap, key, converted);
             }
@@ -2451,9 +2454,20 @@ impl VM {
                     // Concatenation is over UTF-16 code units: lone surrogates
                     // must survive `"a" + "\uD800"` (and this avoids two lossy
                     // UTF-8 copies per `+` in hot string-building loops).
-                    let mut out = crate::vm::convert::to_string_throwing_wtf8(&lprim)?;
-                    out.push_wtf8(&crate::vm::convert::to_string_throwing_wtf8(&rprim)?);
-                    Value::string_from_wtf8(out)
+                    // 两个都是字符串时直接接字节（省掉一次完整 clone + 一次
+                    // 逐码元重拷贝）—— 字符串 `+` 是 harness 辅助函数的主要热点。
+                    match (&lprim, &rprim) {
+                        (Value::String(left), Value::String(right)) => {
+                            let mut out = left.as_ref().clone();
+                            out.append_wtf8(right);
+                            Value::string_from_wtf8(out)
+                        }
+                        _ => {
+                            let mut out = crate::vm::convert::to_string_throwing_wtf8(&lprim)?;
+                            out.append_wtf8(&crate::vm::convert::to_string_throwing_wtf8(&rprim)?);
+                            Value::string_from_wtf8(out)
+                        }
+                    }
                 } else if has_symbol {
                     return Err(RuntimeError::TypeError(
                         "Cannot convert a Symbol value to a number".to_string(),

@@ -1875,6 +1875,22 @@ impl VM {
             // `Reflect.defineProperty` 的描述符由 `reflect_static` 在 VM 里处理，
             // 只有 `Object.defineProperty` 走这里再落到 builtin 表。
             DescKind::DefineProperty if name == "Object.defineProperty" && args.len() >= 3 => {
+                // 整数索引 exotic 对象（TypedArray）的数值索引要走 VM 路径：
+                // 元素值的 `ToNumber` 是可观察操作（用户的 `valueOf` 会跑、
+                // `Symbol` 要抛 TypeError），内建层没有 module 做不了。
+                if let Some(result) = self.define_integer_indexed_property(
+                    &args[0], args.get(1), &args[2], module,
+                )? {
+                    // 定义不成立 → `Object.defineProperty` 抛 TypeError
+                    // （`Reflect.defineProperty` 则是答 false）。
+                    if !result.to_boolean() {
+                        return Err(RuntimeError::TypeError(
+                            "Object.defineProperty: the descriptor cannot be applied to this index"
+                                .to_string(),
+                        ));
+                    }
+                    return Ok(Value::Undefined);
+                }
                 let descriptor = self.to_property_descriptor(&args[2], module)?;
                 if matches!(&args[1], Value::String(s) if s.as_str() == Some("length")) {
                     self.normalize_array_length_value(&args[0], &descriptor, module)?;

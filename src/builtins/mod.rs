@@ -845,7 +845,9 @@ impl Builtins {
             // 具体 prototype 继承 `%TypedArray%.prototype`，而非 `Object.prototype`。
             let proto = new_proto(heap, Some(ta_proto));
             let ctor_val = Value::Object(heap.alloc(Object::NativeFunction(
-                NativeFunctionObject::new(name, NativeEntry::Vm(crate::vm::native::requires_new), 0, name.to_string()),
+            // ES 17 / 23.2.5.1：具体构造器的 `length` 是 3
+            // (buffer, byteOffset, byteLength)。
+            NativeFunctionObject::new(name, NativeEntry::Vm(crate::vm::native::requires_new), 3, name.to_string()),
             )));
             // 构造器的 `[[Prototype]]` 指向 `%TypedArray%` —— `Object
             // .getPrototypeOf(Uint8Array)` 必须拿到它。

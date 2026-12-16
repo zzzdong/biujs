@@ -93,6 +93,30 @@ impl PropertyKey {
         }
     }
 
+    /// `CanonicalNumericIndexString`（ES 6.1.6.1.12）：把字符串键解析成
+    /// "数值索引"（**不要求**是整数），返回 `None` 表示它不是数值索引。
+    ///
+    /// 与 `array_index()` 的区别：数值索引还包括 `"-0"`、`"1.5"` 这些
+    /// **非规范**的整数形式与非整数形式 —— 它们在整数索引 exotic 对象的
+    /// `[[DefineOwnProperty]]` 里有一整套专门的拒绝规则
+    /// （`key-is-numericindex-*` 一族）。
+    ///
+    /// 语义照 ES 6.1.6.1.12：`ToNumber` 之后 NaN → undefined，其余原样
+    /// 返回（`-0` 也原样保留 —— 9.4.5.3 的 `intIndex = -0` 检查要靠它）。
+    pub fn canonical_numeric_index(&self, heap: &Heap) -> Option<f64> {
+        // 数字索引键（`PropertyKey::Index`）已经是规范索引形式。
+        if let Some(index) = self.array_index() {
+            return Some(index as f64);
+        }
+        let name = self.resolve(heap)?;
+        let number = crate::vm::value::string_numeric_literal(name.trim());
+        if number.is_nan() {
+            None
+        } else {
+            Some(number)
+        }
+    }
+
     /// 键的字符串形式；`None` 表示这是索引或 Symbol 键。
     ///
     /// 需要堆（`Atom` 只是 id）。比较常用名请用 [`PropertyKey::is`] 而不是先解析再比。
@@ -143,6 +167,49 @@ pub struct PropertyDescriptor {
     pub configurable: bool,
     pub getter: Option<Value>,
     pub setter: Option<Value>,
+}
+
+/// `ToPropertyDescriptor` 的结果：**保留字段是否存在**。
+///
+/// ES 的 `ToPropertyDescriptor`（7.3.3）只把描述符对象里**存在**的字段放进
+/// 结果，缺失的字段不存在（不是 false）。普通对象路径把它们当作 false 即可，
+/// 但整数索引的 exotic 对象（TypedArray）需要区分"缺失"与"false" ——
+/// `Reflect.defineProperty(ta, "0", {value: 1})` 的 `writable` / `enumerable` /
+/// `configurable` 都**缺失**，元素保持原有的 true。
+#[derive(Clone, Debug, Default)]
+pub struct PartialPropertyDescriptor {
+    pub value: Option<Value>,
+    pub writable: Option<bool>,
+    pub enumerable: Option<bool>,
+    pub configurable: Option<bool>,
+    /// `get` / `set` 字段。`None` = 字段**缺失**；`Some(v)` = 字段存在，
+    /// 值为 `v`（可能是 `undefined` —— `{get: undefined}` 与"没有 get 字段"
+    /// 不是一回事：前者是 accessor 描述符）。
+    ///
+    /// 注意这与 `PropertyDescriptor` 的 `getter: Option<Value>` 语义**不同**：
+    /// 后者的 `None` 表示"不是 accessor 描述符"，无法表达"getter 存在但为
+    /// undefined"。`PartialPropertyDescriptor` 用"字段存在性"承载这个信息。
+    pub getter: Option<Value>,
+    pub setter: Option<Value>,
+}
+
+impl PartialPropertyDescriptor {
+    /// 折叠成完整描述符（缺失字段按 false / undefined）。
+    pub fn to_full(&self) -> PropertyDescriptor {
+        PropertyDescriptor {
+            value: self.value.clone().unwrap_or(Value::Undefined),
+            writable: self.writable.unwrap_or(false),
+            enumerable: self.enumerable.unwrap_or(false),
+            configurable: self.configurable.unwrap_or(false),
+            getter: self.getter.clone(),
+            setter: self.setter.clone(),
+        }
+    }
+
+    /// `IsAccessorDescriptor`。
+    pub fn is_accessor(&self) -> bool {
+        self.getter.is_some() || self.setter.is_some()
+    }
 }
 
 impl PropertyDescriptor {

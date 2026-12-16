@@ -970,6 +970,47 @@ Reflect.construct / DataView / arrow-function / ArrayBuffer），特征门控拦
 21752-13455-698（96.89%，护栏 0/0/3，逐套件与逐 test ID 无回退、+108），
 DataView 267→375（**375/375 = 100%**）；基线已刷新。
 
+B9-TypedArray（2026-12-16 ~ 12-17）：把 TypedArray 的**构造器**与
+**`[[DefineOwnProperty]]`** 两条路径都改成"规范步骤序 + VM 驱动转换"。
+构造器（ES 23.2.5.1）拆成四条规范路径，全部由 VM 侧按顺序执行：
+`new TA(buffer, byteOffset, length)`（byteOffset / length 走 VM 侧 `ToIndex`，
+detached 检查在取原型前后各一次——取 `newTarget.prototype` 会跑用户代码，
+可能 detach）、`new TA(length)`（ToIndex + 尺寸上限）、`new TA(arrayLike)`
+（`Get(length)` → ToLength → 逐元素 `Get` + `ToNumber`，accessor 会执行）、
+`new TA(iterable)`（`GetIterator` + 逐元素 `ToNumber`）。内建层只保留**纯
+构建**函数（`typedarray_view` / `typedarray_from_numbers` /
+`typedarray_source_elements`），转换一律不进内建层（内建层没有 module，
+做不了可重入 ToNumber）。修掉三个真根因：① littleEndian 取错了实参下标
+（get 是索引 1、set 是索引 2）——那是 DataView 批；② `@@iterator` 存在但
+**不可调用**要 TypeError，而"没有 @@iterator"（含 `null`）要走 array-like
+路径——之前把两者混为一谈，`iterator-is-null-as-array-like` 因此回退；
+③ `new TA()`（无参）曾落到兜底分支抛 TypeError。
+`[[DefineOwnProperty]]`（ES 9.4.5.3）按整数索引 exotic 对象的规则重写：
+架构上把"描述符**字段存在性**"提升为一等信息 —— 新增
+`PartialPropertyDescriptor`（`Option` 字段 = 存在性）与
+`PropertyKey::canonical_numeric_index`（`CanonicalNumericIndexString`），
+对象层用 `JSObject::define_integer_indexed` 自己实现数值索引规则（缺省
+字段 = 保持元素当前属性、accessor 描述符一律拒绝、显式 false 的属性拒绝、
+越界 / 非整数 / `-0` 一律拒绝），而**值的 `ToNumber` 留在 VM 侧**
+（`VM::define_integer_indexed_property`）——它是可观察操作（用户的
+`valueOf` 会跑、`Symbol` 要抛 TypeError），内建层做不了。普通对象仍走
+`apply_property_descriptor`（"缺失 = 不修改"），两条路径各司其职。
+顺带修掉 `Reflect.set` 写不进 TypedArray 元素的老 bug（`CreateDataProperty`
+走完整描述符路径，漏了整数索引规则）。
+另：字符串 `+` 拼接改字节级快路径（`Wtf8Buf::append_wtf8`，省掉一次完整
+clone + 逐码元重拷贝），并按 WTF-8 的字节形态判断代理边界（**完整**代理对
+是四字节 UTF-8，**孤立**代理才是三字节 —— 用 `units()` 判断会漏）。
+新增 `tests/features/b9_typedarray.rs`（7 组）、`b9_typedarray_define.rs`
+（8 组）、`b9_string_concat.rs`（4 组）断言。
+三级 lib 308 / features 769（1 ignored）/ guards 10 / golden 1，全绿；全量
+21794-13455-656（97.08%，护栏 0/0/3，逐套件与逐 test ID 无回退、+8 对比
+上一轮基线）——TypedArrayConstructors 234→277（+43），TypedArray 650 无回退；
+基线已刷新。
+TypedArrayConstructors 剩余 32 条：`from` / `of` 的 `@@species` 语义、
+`Set` 族对 Proxy / 原型链的处理、`Get` 族对非规范数值键的 OrdinaryGet、
+ES2024 语义的 `key-is-not-canonical-index`（与 ES2016 的
+`CanonicalNumericIndexString` 互斥，按承诺面取 ES2016）——下一批按根因拆分。
+
 ## 每批验收
 
 ```powershell

@@ -142,6 +142,44 @@ impl Wtf8Buf {
         }
     }
 
+    /// 追加另一段 WTF-8（**字节级**快路径）。
+    ///
+    /// 只有当 `self` 的末尾不是"高位代理"、且 `other` 的开头不是"低位代理"时，
+    /// 两段才可以直接按字节拼接（不会出现需要合并的代理对）。否则退回逐码元
+    /// 路径（`push_wtf8`），它会正确合并。
+    pub fn append_wtf8(&mut self, other: &Self) {
+        // 注意：WTF-8 的字节表示里，**完整代理对**是四字节 UTF-8，而**孤立**
+        // 高位代理是三字节（ED A0 80..ED BF BF）。所以"末尾是孤立高位代理"
+        // 必须看字节，不能看 `units()` —— 后者对完整代理对会吐出 D83D + DE00
+        // 两个码元，末尾是低位代理，判断会漏（拼接边界上的代理对就不合并了）。
+        let self_ends_high = self.ends_with_lone_high_surrogate();
+        let other_starts_low = other.starts_with_lone_low_surrogate();
+        if self_ends_high || other_starts_low {
+            self.push_wtf8(other);
+            return;
+        }
+        self.bytes.extend_from_slice(&other.bytes);
+    }
+
+    /// 末尾是否是**孤立**高位代理（三字节 WTF-8 序列）。
+    fn ends_with_lone_high_surrogate(&self) -> bool {
+        let n = self.bytes.len();
+        if n < 3 {
+            return false;
+        }
+        let tail = &self.bytes[n - 3..];
+        tail[0] == 0xED && (tail[1] & 0xF0) == 0xA0
+    }
+
+    /// 开头是否是**孤立**低位代理（三字节 WTF-8 序列）。
+    fn starts_with_lone_low_surrogate(&self) -> bool {
+        if self.bytes.len() < 3 {
+            return false;
+        }
+        let head = &self.bytes[..3];
+        head[0] == 0xED && (head[1] & 0xF0) == 0xB0
+    }
+
     /// 按 **UTF-16 码元**搜索 `needle`，从码元下标 `from` 开始，返回码元下标。
     ///
     /// 空 `needle` 在钳制后的 `from` 处匹配。

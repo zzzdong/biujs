@@ -47,7 +47,7 @@ RegExp 翻译层、精确数字格式化与剩余内建语义。P0–P6 已收�
 
 当前 `docs/phase2-status.tsv` 快照：
 
-<!-- doc-numbers -->**96.89%**（21752 / 执行 22450；跳过 13455；2026-12-15 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
+<!-- doc-numbers -->**97.08%**（21794 / 执行 22450；跳过 13455；2026-12-17 基线，TEST262_MEMORY_MB=384）<!-- /doc-numbers -->。
 
 快照头部记录护栏配置：timeout 0、step-limit 0、memory 3。
 

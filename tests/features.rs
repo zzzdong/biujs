@@ -39,6 +39,12 @@ mod b9_global_functions;
 mod b9_iterator_prototypes;
 #[path = "features/b9_string_protocol.rs"]
 mod b9_string_protocol;
+#[path = "features/b9_string_concat.rs"]
+mod b9_string_concat;
+#[path = "features/b9_typedarray.rs"]
+mod b9_typedarray;
+#[path = "features/b9_typedarray_define.rs"]
+mod b9_typedarray_define;
 #[path = "features/arrow_functions.rs"]
 mod arrow_functions;
 #[path = "features/arrow_functions_return.rs"]

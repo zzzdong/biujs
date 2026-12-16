@@ -980,6 +980,22 @@ impl Object {
         forward!(self, define_property, heap, key, desc)
     }
 
+    /// `true` for integer-indexed exotic objects (ES 9.4.5).
+    pub fn is_integer_indexed(&self) -> bool {
+        forward!(self, is_integer_indexed)
+    }
+
+    /// `[[DefineOwnProperty]]` 的整数索引分支（ES 9.4.5.3）。
+    pub fn define_integer_indexed(
+        &mut self,
+        heap: &mut Heap,
+        key: PropertyKey,
+        index: f64,
+        desc: &crate::vm::property::PartialPropertyDescriptor,
+    ) -> Result<Option<(usize, Value)>, PropertyError> {
+        forward!(self, define_integer_indexed, heap, key, index, desc)
+    }
+
     pub fn property_delete(&mut self, heap: &mut Heap, key: &PropertyKey) -> bool {
         forward!(self, property_delete, heap, key)
     }

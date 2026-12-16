@@ -473,7 +473,12 @@ fn leave_to_string() {
 /// non-finite names, all of which the grammar accepts (`Number("0x10")` is 16,
 /// `Number("Infinity")` is `+∞`). `text` must already be trimmed; an empty
 /// string is 0.
-fn string_numeric_literal(text: &str) -> f64 {
+/// ES `ToNumber(String)` —— `StringNumericLiteral` 的完整语义
+/// （十进制 / 十六进制 / 八进制 / 二进制字面量、`Infinity`、空串 → 0）。
+///
+/// Rust 的 `f64::from_str` 与它有三处不一致（接受 `inf` / `nan`、不认
+/// `0x` 前缀、接受 `5.`），所以字符串→数字只有这一处实现。
+pub(crate) fn string_numeric_literal(text: &str) -> f64 {
     if text.is_empty() {
         return 0.0;
     }

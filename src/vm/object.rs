@@ -408,6 +408,40 @@ pub trait JSObject: fmt::Debug {
         desc: PropertyDescriptor,
     ) -> Result<bool, PropertyError>;
 
+    /// `true` when this object is an **integer-indexed exotic object**
+    /// (ES 9.4.5) — i.e. its `[[DefineOwnProperty]]` needs the *field
+    /// presence* of the descriptor rather than a filled-in one.
+    ///
+    /// Only `TypedArray` qualifies. Ordinary objects use "a missing field
+    /// means *leave the current attribute alone*", which `PropertyDescriptor`
+    /// already expresses with `false` / `undefined`.
+    fn is_integer_indexed(&self) -> bool {
+        false
+    }
+
+    /// `[[DefineOwnProperty]]` 的**整数索引分支**（ES 9.4.5.3）。
+    ///
+    /// `index` 是 `CanonicalNumericIndexString(key)` 的结果（非 undefined）。
+    /// 描述符的字段**存在性**必须保留：缺失的 `writable` / `enumerable` /
+    /// `configurable` 表示"保持当前值"（元素恒为 true），不是 false。
+    ///
+    /// 返回值是**待写入的**（索引, 值）：值的 `ToNumber` 是可观察操作
+    /// （用户的 `valueOf` 会跑、Symbol 要抛 TypeError），所以转换必须由
+    /// 调用方（VM 侧）完成 —— 对象层没有 module。
+    ///
+    /// 默认实现退到普通定义 —— 真正需要它的是 TypedArray。
+    fn define_integer_indexed(
+        &mut self,
+        heap: &mut Heap,
+        key: PropertyKey,
+        index: f64,
+        desc: &crate::vm::property::PartialPropertyDescriptor,
+    ) -> Result<Option<(usize, Value)>, PropertyError> {
+        let _ = index;
+        self.define_property(heap, key, desc.to_full())?;
+        Ok(None)
+    }
+
     /// Delete a property, returns true if the property was successfully deleted
     fn property_delete(&mut self, heap: &mut Heap, key: &PropertyKey) -> bool;
 
@@ -3395,11 +3429,50 @@ impl TypedArrayObject {
     fn canonical_index(key: &PropertyKey) -> Option<usize> {
         key.array_index().map(|index| index as usize)
     }
+
+    /// `CanonicalNumericIndexString`（ES 6.1.6.1.12）：把字符串键解析成
+    /// "数值索引"（**不要求**是整数），返回 `None` 表示它不是数值索引。
+    ///
+    /// 与 `array_index()` 的区别：数值索引还包括 `"-0"`、`"1.5"`、`"NaN"`、
+    /// `"Infinity"` 这些**非整数**形式 —— 它们在 `[[DefineOwnProperty]]` 里
+    /// 有一整套专门的拒绝规则（`key-is-numericindex-*` 一族）。
+    fn canonical_numeric_index(key: &PropertyKey, heap: &Heap) -> Option<f64> {
+        // 数字索引键（`PropertyKey::Index`）已经是规范索引形式。
+        if let Some(index) = key.array_index() {
+            return Some(index as f64);
+        }
+        let name = key.resolve(heap)?;
+        if name.is_empty() {
+            return None;
+        }
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        // 十六进制 / 八进制 / 二进制字面量不是数字字符串（ToNumber 也不接受）。
+        if lower.starts_with("0x") || lower.starts_with("0o") || lower.starts_with("0b") {
+            return None;
+        }
+        let parsed = match lower.as_str() {
+            "infinity" | "+infinity" => Some(f64::INFINITY),
+            "-infinity" => Some(f64::NEG_INFINITY),
+            _ => trimmed.parse::<f64>().ok(),
+        }?;
+        // `NaN` 不是数值索引（规范要求"不是 NaN"）。
+        if parsed.is_nan() {
+            return None;
+        }
+        Some(parsed)
+    }
 }
 
 impl JSObject for TypedArrayObject {
     fn kind(&self) -> ObjectKind {
         ObjectKind::TypedArray
+    }
+    fn is_integer_indexed(&self) -> bool {
+        true
     }    fn property_get(&self, key: &PropertyKey) -> Option<PropertyDescriptor> {
         if let Some(index) = Self::canonical_index(key) {
             if index < self.length {
@@ -3436,21 +3509,77 @@ impl JSObject for TypedArrayObject {
         key: PropertyKey,
         descriptor: PropertyDescriptor,
     ) -> Result<bool, PropertyError> {
-        // An integer-indexed own property cannot be made non-writable or
-        // non-configurable, and its value is stored as an element. Keeping the
-        // *element* shape is what `JSON.stringify` and `Object.keys` rely on.
-        if let Some(index) = Self::canonical_index(&key) {
-            if index < self.length {
-                // `value` is `Undefined` for an accessor descriptor, which
-                // carries no value to store.
-                if !descriptor.value.is_undefined() {
-                    self.set_element(index, descriptor.value.clone());
-                }
-                return Ok(true);
+        // 完整描述符（每个字段都"存在"）走整数索引规则 —— `Reflect.set` 的
+        // `CreateDataProperty` 就是这条路，元素必须真的被写进去
+        // （`callbackfn-set-value-during-interaction` 一族）。
+        if let Some(index) = key.canonical_numeric_index(heap) {
+            let partial = crate::vm::property::PartialPropertyDescriptor {
+                value: Some(descriptor.value.clone()),
+                writable: Some(descriptor.writable),
+                enumerable: Some(descriptor.enumerable),
+                configurable: Some(descriptor.configurable),
+                getter: descriptor.getter.clone(),
+                setter: descriptor.setter.clone(),
+            };
+            // 完整描述符的每个字段都"存在" → 值一定要写进去。
+            let pending = self.define_integer_indexed(heap, key, index, &partial)?;
+            if let Some((element_index, value)) = pending {
+                self.set_element(element_index, value);
             }
-            return Ok(false);
+            return Ok(true);
         }
         self.base.define_property(heap, key, descriptor)
+    }
+
+    /// ES 9.4.5.3 `[[DefineOwnProperty]]` 的整数索引分支。
+    ///
+    /// `index` 是 `CanonicalNumericIndexString(key)` 的结果（非 undefined）：
+    /// 它**不要求**是整数（`"-0"` / `"1.5"` 也算数），所以这里要自己判定
+    /// "是不是有效整数索引"。
+    fn define_integer_indexed(
+        &mut self,
+        heap: &mut Heap,
+        key: PropertyKey,
+        index: f64,
+        desc: &crate::vm::property::PartialPropertyDescriptor,
+    ) -> Result<Option<(usize, Value)>, PropertyError> {
+        let _ = (heap, key);
+        // 步骤 (c)：`IsInteger(numericIndex)` 为假 → false。
+        if index.fract() != 0.0 {
+            return Err(PropertyError::type_error(
+                "the descriptor cannot be applied to this index",
+            ));
+        }
+        // 步骤 (d)：`intIndex = numericIndex`；`-0` → false。
+        if index == 0.0 && index.is_sign_negative() {
+            return Err(PropertyError::type_error(
+                "the descriptor cannot be applied to this index",
+            ));
+        }
+        // 步骤 (e)：超出视图长度 → false。
+        if index < 0.0 || index >= self.length as f64 {
+            return Err(PropertyError::type_error(
+                "the descriptor cannot be applied to this index",
+            ));
+        }
+        // 步骤 (f)：accessor 描述符 → false。
+        if desc.is_accessor() {
+            return Err(PropertyError::type_error(
+                "the descriptor cannot be applied to this index",
+            ));
+        }
+        // 步骤 (g)(h)(i)：显式为 false 的属性 → false。
+        if desc.configurable == Some(false)
+            || desc.enumerable == Some(false)
+            || desc.writable == Some(false)
+        {
+            return Err(PropertyError::type_error(
+                "the descriptor cannot be applied to this index",
+            ));
+        }
+        // 步骤 (j)：有 value 字段就写进去 —— 值的 `ToNumber` 由调用方做
+        // （它可观察：用户的 `valueOf` 会跑、Symbol 要抛 TypeError）。
+        Ok(desc.value.as_ref().map(|value| (index as usize, value.clone())))
     }
     fn property_delete(&mut self, heap: &mut Heap, key: &PropertyKey) -> bool {
         if let Some(index) = Self::canonical_index(key) {

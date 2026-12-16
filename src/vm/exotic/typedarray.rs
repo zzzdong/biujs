@@ -271,7 +271,10 @@ fn as_typedarray<'a>(this: &'a Value, method: &str) -> Result<std::cell::RefMut<
 const MAX_BUFFER_BYTES: usize = 1 << 30;
 
 /// 一次尺寸请求是否合法 + 分配得出来。两件事分开是为了让错误信息能指出区别。
-fn checked_byte_length(requested: f64, bytes_per_element: usize) -> Result<usize, RuntimeError> {
+pub(crate) fn checked_byte_length(
+    requested: f64,
+    bytes_per_element: usize,
+) -> Result<usize, RuntimeError> {
     // ES 7.1.22 `ToIndex`：NaN → 0；负数 / +∞ / 超过 2^53-1 → RangeError。
     if requested.is_nan() {
         return Ok(0);
@@ -297,6 +300,58 @@ fn checked_byte_length(requested: f64, bytes_per_element: usize) -> Result<usize
         ));
     }
     Ok(total)
+}
+
+/// The numbers a TypedArray constructor should copy: the elements of another
+/// TypedArray (read as elements, not as properties — `length` is a prototype
+/// getter and would read as 0) or of an array-like.
+///
+/// **只服务于 `TypedArray.prototype.set`**（构造器的源转换在 VM 侧做 ——
+/// 见 `VM::typedarray_array_like_numbers`，因为那里的 `Get` / `ToNumber`
+/// 是可观察的）。
+///
+/// `bytes_per_element` 是进来就先的那道闸：类数组的 `length` 也是**请求尺寸**
+/// 的一种写法（`new Uint8Array({ length: 2 ** 31 })`），所以它也必须在
+/// `MAX_BUFFER_BYTES` 之前被拦住 —— 实测 `length-excessive-throws.js` 就是靠这个
+/// 形状把整个分片干掉的（2GiB）。
+fn source_numbers(
+    heap: &mut Heap,
+    value: &Value,
+    bytes_per_element: usize,
+) -> Result<Vec<f64>, RuntimeError> {
+    let mut out = Vec::new();
+    let Value::Object(obj_ref) = value else {
+        return Ok(out);
+    };
+    // A TypedArray source: read through the view.
+    if obj_ref.borrow().is_typed_array() {
+        let ta = obj_ref.borrow();
+        let ta = ta.as_typed_array().expect("checked above");
+        for i in 0..ta.length {
+            out.push(match ta.get_element(i) {
+                Value::Number(n) => n,
+                other => other.to_number_primitive(),
+            });
+        }
+        return Ok(out);
+    }
+    let borrowed = obj_ref.borrow();
+    let length = borrowed
+        .property_get(&PropertyKey::well_known("length").expect("well-known name"))
+        .map(|d| d.value.to_number_primitive())
+        .unwrap_or(0.0);
+    if length.is_nan() || length <= 0.0 {
+        return Ok(out);
+    }
+    let length = checked_byte_length(length, bytes_per_element)? / bytes_per_element;
+    for i in 0..length {
+        let element = borrowed
+            .property_get(&PropertyKey::element(heap, i as u64))
+            .map(|d| d.value.to_number_primitive())
+            .unwrap_or(f64::NAN);
+        out.push(element);
+    }
+    Ok(out)
 }
 
 /// `new ArrayBuffer(byteLength)`.
@@ -384,139 +439,58 @@ pub fn dv_byte_offset(this: &Value) -> Result<Value, RuntimeError> {
 
 
 
-/// The numbers a TypedArray constructor should copy: the elements of another
-/// TypedArray (read as elements, not as properties — `length` is a prototype
-/// getter and would read as 0) or of an array-like.
-///
-/// `bytes_per_element` 是进来就先的那道闸：类数组的 `length` 也是**请求尺寸**
-/// 的一种写法（`new Uint8Array({ length: 2 ** 31 })`），所以它也必须在
-/// `MAX_BUFFER_BYTES` 之前被拦住 —— 实测 `length-excessive-throws.js` 就是靠这个
-/// 形状把整个分片干掉的（2GiB）。
-fn source_numbers(
-    heap: &mut Heap,
-    value: &Value,
-    bytes_per_element: usize,
-) -> Result<Vec<f64>, RuntimeError> {
-    let mut out = Vec::new();
-    let Value::Object(obj_ref) = value else {
-        return Ok(out);
-    };
-    // A TypedArray source: read through the view.
-    if obj_ref.borrow().is_typed_array() {
-        let ta = obj_ref.borrow();
-        let ta = ta.as_typed_array()
-            .expect("checked above");
-        for i in 0..ta.length {
-            out.push(match ta.get_element(i) {
-                Value::Number(n) => n,
-                other => other.to_number_primitive(),
-            });
-        }
-        return Ok(out);
-    }
-    let borrowed = obj_ref.borrow();
-    let length = borrowed
-        .property_get(&PropertyKey::well_known("length").expect("well-known name"))
-        .map(|d| d.value.to_number_primitive())
-        .unwrap_or(0.0);
-    if length.is_nan() || length <= 0.0 {
-        return Ok(out);
-    }
-    let length = checked_byte_length(length, bytes_per_element)? / bytes_per_element;
-    for i in 0..length {
-        let element = borrowed
-            .property_get(&PropertyKey::element(heap, i as u64))
-            .map(|d| d.value.to_number_primitive())
-            .unwrap_or(f64::NAN);
-        out.push(element);
-    }
-    Ok(out)
-}
 
-/// `new Uint8Array(…)` and friends (ES 23.2.5.1): a length, another TypedArray,
-/// an array-like / iterable, or a buffer with an optional byte offset and length.
-pub fn typedarray_construct(
+/// `new TA(buffer, byteOffset, length)` 的**纯构建**部分（ES 23.2.5.1 步骤 10
+/// 之后）：byteOffset / length 已在 VM 侧按规范顺序转成整数。
+pub fn typedarray_view(
     heap: &mut Heap,
     kind: TypedArrayKind,
-    args: &[Value],
+    buffer: Gc<Object>,
+    buffer_len: usize,
+    byte_offset: usize,
+    length: Option<usize>,
     proto: Option<Value>,
 ) -> Result<Value, RuntimeError> {
     let size = kind.bytes_per_element();
-    let first = args.first().cloned().unwrap_or(Value::Undefined);
-
-    // `new TA(buffer, byteOffset, length)` — a *view*, not a copy.
-    if is_arraybuffer_receiver(&first) {
-        let Value::Object(buffer) = first else {
-            unreachable!()
-        };
-        let buffer_len = {
-            let borrowed = buffer.borrow();
-            borrowed.as_array_buffer()
-                .map(|b| b.byte_length())
-                .unwrap_or(0)
-        };
-        let offset = args.get(1).map(|v| v.to_number_primitive()).unwrap_or(0.0);
-        let offset = if offset.is_nan() { 0.0 } else { offset };
-        if offset < 0.0 || offset as usize > buffer_len {
-            return Err(RuntimeError::RangeError(
-                "Invalid typed array byte offset".to_string(),
-            ));
-        }
-        let mut byte_offset = offset as usize;
-        // A byte offset that is not a multiple of the element size is a RangeError
-        // (ES 23.2.5.1 step 12).
-        if byte_offset % size != 0 {
-            return Err(RuntimeError::RangeError(
-                "Start offset must be a multiple of the element size".to_string(),
-            ));
-        }
-        let available = buffer_len.saturating_sub(byte_offset) / size;
-        let length = match args.get(2) {
-            None => available,
-            Some(v) => {
-                let requested = v.to_number_primitive();
-                if requested.is_nan() {
-                    0
-                } else if requested < 0.0 || requested as usize > available {
-                    return Err(RuntimeError::RangeError(
-                        "Invalid typed array length".to_string(),
-                    ));
-                } else {
-                    requested as usize
-                }
-            }
-        };
-        let _ = byte_offset;
-        byte_offset = byte_offset.min(buffer_len);
-        return Ok(make_view(heap, kind, buffer, byte_offset, length, proto));
+    if byte_offset > buffer_len {
+        return Err(RuntimeError::RangeError(
+            "Invalid typed array byte offset".to_string(),
+        ));
     }
-
-    // Anything else is a length or something to copy — both get their own buffer.
-    let numbers = match &first {
-        Value::Undefined => Vec::new(),
-        // A number (or a numeric string) is a *length*; an object is a source to
-        // copy, which is why the two cases cannot share a branch.
-        other if !matches!(other, Value::Object(_)) => {
-            let requested = other.to_number_primitive();
-            if requested.is_nan() {
-                Vec::new()
-            } else if requested < 0.0 || requested.fract() != 0.0 {
+    // A byte offset that is not a multiple of the element size is a RangeError
+    // (ES 23.2.5.1 step 12).
+    if byte_offset % size != 0 {
+        return Err(RuntimeError::RangeError(
+            "Start offset must be a multiple of the element size".to_string(),
+        ));
+    }
+    let available = buffer_len.saturating_sub(byte_offset) / size;
+    let length = match length {
+        None => available,
+        Some(len) => {
+            if len > available {
                 return Err(RuntimeError::RangeError(
                     "Invalid typed array length".to_string(),
                 ));
-            } else {
-                // 同上：`new Uint8Array(2**32)` 以前会真的去要 4GB。
-                // `checked_byte_length` 同时负责 ToIndex 的上界与"分配不出来"。
-                let length = checked_byte_length(requested, size)? / size;
-                vec![0.0; length]
             }
+            len
         }
-        other => source_numbers(heap, other, size)?,
     };
+    Ok(make_view(heap, kind, buffer, byte_offset, length, proto))
+}
 
+/// `new TA(arrayLike)` 的**纯构建**部分（ES 23.2.5.1 步骤 8–9）：元素已经
+/// 逐个 `ToNumber` 过（VM 侧做的，可观察）。
+pub fn typedarray_from_numbers(
+    heap: &mut Heap,
+    kind: TypedArrayKind,
+    numbers: &[f64],
+    proto: Option<Value>,
+) -> Value {
+    let size = kind.bytes_per_element();
     let buffer = make_buffer(heap, numbers.len() * size, None);
     let Value::Object(buffer_obj) = buffer else {
-        unreachable!()
+        unreachable!("make_buffer returns an object");
     };
     let view = make_view(heap, kind, buffer_obj, 0, numbers.len(), proto);
     if let Value::Object(view_ref) = &view {
@@ -532,7 +506,22 @@ pub fn typedarray_construct(
             }
         }
     }
-    Ok(view)
+    view
+}
+
+/// `new TA(otherTypedArray)` 的元素读取：视图元素恒为数字，没有用户代码
+/// 可跑，所以直接读即可（ES 23.2.5.1 步骤 8）。
+pub fn typedarray_source_elements(source: &Gc<Object>) -> Vec<f64> {
+    let borrowed = source.borrow();
+    let Some(ta) = borrowed.as_typed_array() else {
+        return Vec::new();
+    };
+    (0..ta.length)
+        .map(|i| match ta.get_element(i) {
+            Value::Number(n) => n,
+            other => other.to_number_primitive(),
+        })
+        .collect()
 }
 
 fn make_view(

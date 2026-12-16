@@ -1249,6 +1249,14 @@ impl VM {
                 // present decides whether this is a data or accessor descriptor),
                 // and that is the VM's `to_property_descriptor`.
                 let descriptor = self.to_property_descriptor(&attributes, module)?;
+                // 整数索引 exotic 对象（TypedArray）的数值索引要走 VM 路径：
+                // 元素值的 `ToNumber` 是可观察操作（用户的 `valueOf` 会跑、
+                // Symbol 要抛 TypeError），内建层没有 module 做不了。
+                if let Some(result) = self.define_integer_indexed_property(
+                    &args[0], args.get(1), &attributes, module,
+                )? {
+                    return Ok(Some(result));
+                }
                 // A refused definition answers `false` instead of throwing, which
                 // is the point of the `Reflect` form (ES 28.1.4) — so the throw
                 // `Object.defineProperty` raises on refusal becomes `false` here.
@@ -1266,6 +1274,96 @@ impl VM {
     ///
     /// `Reflect.get(t, {toString(){throw x}})` has to throw `x`, and only the
     /// VM can run the conversion (ES 28.1.6 step 2).
+    /// `Reflect.defineProperty` / `Object.defineProperty` 在**整数索引 exotic
+    /// 对象**（TypedArray）上的专用路径（ES 9.4.5.3）。
+    ///
+    /// 返回 `None` 表示"不是整数索引对象"（调用方走普通路径）。否则返回
+    /// `Some(结果)`：结果是定义是否**成立**（`Reflect` 答 false，
+    /// `Object.defineProperty` 把它变成 TypeError）。
+    ///
+    /// 为什么必须走 VM：元素值的 `ToNumber` 是可观察操作 —— 用户的
+    /// `valueOf` 会跑、`Symbol` 要抛 TypeError。内建层没有 module，做不了。
+    fn define_integer_indexed_property(
+        &mut self,
+        target: &Value,
+        key_arg: Option<&Value>,
+        attributes: &Value,
+        module: &Module,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let Value::Object(target_ref) = target else {
+            return Ok(None);
+        };
+        {
+            let borrowed = target_ref.borrow();
+            if !borrowed.is_integer_indexed() || borrowed.is_proxy() {
+                return Ok(None);
+            }
+        }
+        let key = RuntimeOps::new(self, module)
+            .to_property_key(key_arg.unwrap_or(&Value::Undefined))?;
+        let Some(index) = key.canonical_numeric_index(&self.heap) else {
+            return Ok(None);
+        };
+        // 描述符的字段**存在性**（`ToPropertyDescriptor` 只复制存在的字段）。
+        let desc = crate::vm::property::PartialPropertyDescriptor {
+            value: self.desc_field(attributes, "value", module)?,
+            writable: self.desc_flag(attributes, "writable", module)?,
+            enumerable: self.desc_flag(attributes, "enumerable", module)?,
+            configurable: self.desc_flag(attributes, "configurable", module)?,
+            getter: self.desc_field(attributes, "get", module)?,
+            setter: self.desc_field(attributes, "set", module)?,
+        };
+        let pending = {
+            let mut borrowed = target_ref.borrow_mut();
+            borrowed.define_integer_indexed(&mut self.heap, key, index, &desc)
+        };
+        let pending = match pending {
+            Ok(pending) => pending,
+            // 拒绝（规范里的 `return false`）→ 定义不成立。
+            Err(_) => return Ok(Some(Value::Bool(false))),
+        };
+        if let Some((element_index, value)) = pending {
+            // `IntegerIndexedElementSet` 的 `ToNumber`：可重入。
+            let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+            let number = ops.to_number(&value)?;
+            let mut borrowed = target_ref.borrow_mut();
+            if let Some(ta) = borrowed.as_typed_array_mut() {
+                ta.set_element(element_index, Value::Number(number));
+            }
+        }
+        Ok(Some(Value::Bool(true)))
+    }
+
+    /// 描述符对象的某个字段（`ToPropertyDescriptor` 的 `[[Get]]`）。
+    fn desc_field(
+        &mut self,
+        attributes: &Value,
+        name: &str,
+        module: &Module,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let key = PropertyKey::intern(&mut self.heap, name);
+        let present = match attributes {
+            Value::Object(obj) => {
+                crate::vm::prototype::internal_has_property(*obj, &key).unwrap_or(false)
+            }
+            _ => false,
+        };
+        if !present {
+            return Ok(None);
+        }
+        Ok(Some(self.get_member(attributes, &key, module)?))
+    }
+
+    /// 描述符对象的某个布尔字段。
+    fn desc_flag(
+        &mut self,
+        attributes: &Value,
+        name: &str,
+        module: &Module,
+    ) -> Result<Option<bool>, RuntimeError> {
+        Ok(self.desc_field(attributes, name, module)?.map(|v| v.to_boolean()))
+    }
+
     fn reflect_key_args(
         &mut self,
         args: &[Value],
@@ -5933,6 +6031,45 @@ pub(crate) fn promise_static_any(
         Ok(if value.is_object() { Some(value) } else { None })
     }
 
+    /// `new TA(arrayLike)` 的 array-like 路径（ES 23.2.5.1 步骤 5–10）。
+    ///
+    /// `Get(arrayLike, "length")` → `ToLength` → 逐个 `Get(arrayLike, k)` +
+    /// `ToNumber`。两处转换都可观察（accessor 会执行、`valueOf` 会跑用户
+    /// 代码），所以只能在这里做 —— 内建层没有 module，只能做近似转换。
+    fn typedarray_array_like_numbers(
+        &mut self,
+        source: &Value,
+        module: &Module,
+    ) -> Result<Vec<f64>, RuntimeError> {
+        let length_key = PropertyKey::well_known("length").expect("well-known name");
+        let length_value = self.get_member(source, &length_key, module)?;
+        let length = match length_value {
+            Value::Number(n) => {
+                if n.is_nan() {
+                    0.0
+                } else {
+                    n.trunc().max(0.0)
+                }
+            }
+            other => {
+                let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+                let n = ops.to_number(&other)?;
+                if n.is_nan() { 0.0 } else { n.trunc().max(0.0) }
+            }
+        };
+        // ES 23.2.5.1 步骤 7：尺寸上限在分配之前拦（`new Uint8Array({length:
+        // 2 ** 31})` 以前会真的去要 2GiB，把整个分片干掉）。
+        let count = crate::vm::exotic::typedarray::checked_byte_length(length, 1)? as usize;
+        let mut out = Vec::with_capacity(count.min(1 << 20));
+        for index in 0..count {
+            let key = PropertyKey::element(&mut self.heap, index as u64);
+            let element = self.get_member(source, &key, module)?;
+            let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+            out.push(ops.to_number(&element)?);
+        }
+        Ok(out)
+    }
+
     /// Lift the frame currently on top of the value stack out of it, so the
     /// stack can be rewound to the resumer's position.
     fn extract_generator_frame(
@@ -7036,7 +7173,100 @@ pub(crate) fn promise_static_any(
             );
         }
         if let NativeConstruct::TypedArray(kind) = construct {
-            let proto = self.prototype_from_constructor(constructor_val, new_target);
+            // ES 23.2.5.1 的步骤序全部可观察，先把"纯分配"之外的部分做完：
+            // brand → ToIndex(byteOffset) → buffer detached → ToIndex(length)
+            // → 取原型（`[[Get]]`，accessor 会执行）→ 再查 detached → 分配。
+            let first = args.first().cloned().unwrap_or(Value::Undefined);
+            if crate::vm::exotic::typedarray::is_arraybuffer_receiver(&first) {
+                let Value::Object(buffer_obj) = &first else {
+                    unreachable!("is_arraybuffer_receiver implies Object");
+                };
+                // 步骤 10：byteOffset = ToIndex(byteOffset)。
+                let byte_offset = self.to_index_vm(args.get(1), module)?;
+                // 步骤 11：buffer detached → TypeError。
+                let (buffer_len, detached) = {
+                    let borrowed = buffer_obj.borrow();
+                    let buffer = borrowed
+                        .as_array_buffer()
+                        .expect("is_arraybuffer_receiver implies ArrayBuffer");
+                    (buffer.byte_length(), buffer.is_detached())
+                };
+                if detached {
+                    return Err(RuntimeError::TypeError(
+                        "TypedArray cannot view a detached ArrayBuffer".to_string(),
+                    ));
+                }
+                // 步骤 14：length = ToIndex(length)（undefined → 剩余元素数）。
+                let length = match args.get(2) {
+                    None | Some(Value::Undefined) => None,
+                    Some(v) => Some(self.to_index_vm(Some(v), module)?),
+                };
+                // 步骤 9：取原型会跑用户代码（可能 detach buffer）。
+                let proto =
+                    self.prototype_from_constructor_get(constructor_val, new_target, module)?;
+                if buffer_obj
+                    .borrow()
+                    .as_array_buffer()
+                    .is_some_and(|ab| ab.is_detached())
+                {
+                    return Err(RuntimeError::TypeError(
+                        "TypedArray cannot view a detached ArrayBuffer".to_string(),
+                    ));
+                }
+                return crate::vm::exotic::typedarray::typedarray_view(
+                    &mut self.heap,
+                    kind,
+                    *buffer_obj,
+                    buffer_len,
+                    byte_offset,
+                    length,
+                    proto,
+                );
+            }
+            let proto = self.prototype_from_constructor_get(constructor_val, new_target, module)?;
+            let size = kind.bytes_per_element();
+            // `new TA(length)`：length 是 ToIndex（可重入的 ToNumber），而且
+            // 尺寸上限必须在这里拦（`new Uint8Array(2 ** 32)` 会真的去要 4GB）。
+            // `new TA()`（无参）→ 长度 0；`new TA(length)` → 长度由 ToIndex 决定。
+            if !args.first().is_some_and(|first| matches!(first, Value::Object(_))) {
+                let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+                let requested = match args.first() {
+                    Some(first) => ops.to_number(first)?,
+                    None => 0.0,
+                };
+                let length = if requested.is_nan() {
+                    0
+                } else if requested < 0.0 || requested.fract() != 0.0 {
+                    return Err(RuntimeError::RangeError(
+                        "Invalid typed array length".to_string(),
+                    ));
+                } else {
+                    requested as usize
+                };
+                // `checked_byte_length` 负责 ToIndex 的上界与"分配不出来"。
+                let length =
+                    crate::vm::exotic::typedarray::checked_byte_length(requested, size)? / size;
+                let _ = length;
+                return Ok(crate::vm::exotic::typedarray::typedarray_from_numbers(
+                    &mut self.heap,
+                    kind,
+                    &vec![0.0; length],
+                    proto,
+                ));
+            }
+            // `new TA(otherTypedArray)`：逐元素复制（源的元素恒为数字，
+            // 没有用户代码可跑，所以内建层的纯读取就够）。
+            if let Some(Value::Object(src)) = args.first()
+                && src.borrow().is_typed_array()
+            {
+                let numbers = crate::vm::exotic::typedarray::typedarray_source_elements(src);
+                return Ok(crate::vm::exotic::typedarray::typedarray_from_numbers(
+                    &mut self.heap,
+                    kind,
+                    &numbers,
+                    proto,
+                ));
+            }
             // `new TA(items)`（ES 23.2.5.1）：`items` 是**可迭代**对象时走
             // `GetIterator` + 逐次 `next()`，不是只读 `length`/下标 —— 内建层
             // 的 `source_numbers` 只认后者，于是 `new Uint8Array(new Set([…]))`
@@ -7045,7 +7275,8 @@ pub(crate) fn promise_static_any(
             //
             // 先把可迭代对象展开成一份临时的密集数组，再交给内建层统一做
             // `ToNumber` + 分配缓冲区（数值转换与类型化写入已经有实现）。
-            let mut dispatch_args = args.to_vec();
+            // 元素已经是转好的数字，直接交给纯构建函数 —— 不再绕回内建层
+            // 重读一遍（那条路是给"未经转换的源"准备的，而这里已经是 `f64`）。
             if let Some(items) = args.first() {
                 let is_view_or_buffer = match items {
                     Value::Object(obj_ref) => matches!(
@@ -7056,7 +7287,26 @@ pub(crate) fn promise_static_any(
                 };
                 if !is_view_or_buffer && matches!(items, Value::Object(_)) {
                     let factory = self.get_member(items, &iterator_symbol_key(), module)?;
-                    if factory.is_callable() {
+                    if factory.is_undefined() || factory.is_null() {
+                        // ES 23.2.5.1 步骤 5：源对象**没有** @@iterator 时走
+                        // array-like 路径（`Get(length)` + 逐元素 Get/ToNumber）。
+                        // `null` 也算"没有"（`GetMethod` 的规则：null → undefined）。
+                        let numbers =
+                            self.typedarray_array_like_numbers(items, module)?;
+                        return Ok(crate::vm::exotic::typedarray::typedarray_from_numbers(
+                            &mut self.heap,
+                            kind,
+                            &numbers,
+                            proto,
+                        ));
+                    }
+                    if !factory.is_callable() {
+                        // ES 23.2.5.1 步骤 6：@@iterator 存在但不可调用 → TypeError。
+                        return Err(RuntimeError::TypeError(
+                            "TypedArray source @@iterator is not callable".to_string(),
+                        ));
+                    }
+                    {
                         // 普通数组 + 默认 @@iterator：内建层的 array-like 分支
                         // 语义等价（空位 → NaN），省掉一份 10000 元素的临时
                         // Value 清单 —— `copyWithin/coerced-values-*-detached`
@@ -7074,13 +7324,21 @@ pub(crate) fn promise_static_any(
                             module,
                         )?;
                         if plain_array && factory.strict_eq(&default_factory) {
-                            return crate::vm::exotic::typedarray::typedarray_construct(
-                                &mut self.heap, kind, args, proto,
-                            );
+                            // 仍是 array-like 路径（规范不要求迭代器协议）：
+                            // `Get(length)` → ToLength → 逐元素 `Get` + ToNumber。
+                            let numbers = self.typedarray_array_like_numbers(items, module)?;
+                            return Ok(crate::vm::exotic::typedarray::typedarray_from_numbers(
+                                &mut self.heap,
+                                kind,
+                                &numbers,
+                                proto,
+                            ));
                         }
                         let iterator = self.make_iterator_with(items.clone(), factory, module)?;
                         let _root_iterator = self.root(&iterator);
-                        let mut values = Vec::new();
+                        // 元素直接以 `f64` 收集：`ToNumber` 在循环里做（可观察），
+                        // 结果不再经过 `Value` 中转。
+                        let mut numbers: Vec<f64> = Vec::new();
                         // 迭代步会调用用户 `next()`（可能分配 / GC），已收集的值
                         // 必须全程是根。
                         let mut keep = self.roots();
@@ -7098,22 +7356,29 @@ pub(crate) fn promise_static_any(
                                 break;
                             }
                             keep.push(&step.0);
-                            values.push(step.0);
-                            if values.len() >= (1 << 24) {
+                            // ES 23.2.5.1 步骤 10：每个元素 `ToNumber`（可观察 ——
+                            // 元素的 valueOf 会跑用户代码，`throws-setting-obj-*`
+                            // 一族钉的就是它）。转换结果直接以 `f64` 存，
+                            // 后面不再转回去。
+                            let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+                            let number = ops.to_number(&step.0)?;
+                            numbers.push(number);
+                            if numbers.len() >= (1 << 24) {
                                 self.iterator_close(iterator.clone(), None, false, module)?;
                                 break;
                             }
                         }
-                        let source = Value::Object(self.heap.alloc(Object::Array(
-                            crate::vm::object::ArrayObject::from_vec(values),
-                        )));
-                        dispatch_args[0] = source;
+                        return Ok(crate::vm::exotic::typedarray::typedarray_from_numbers(
+                            &mut self.heap, kind, &numbers, proto,
+                        ));
                     }
                 }
             }
-            return crate::vm::exotic::typedarray::typedarray_construct(
-                &mut self.heap, kind, &dispatch_args, proto,
-            );
+            // 到这里只剩"源是对象但既不是 TypedArray / ArrayBuffer，也没有
+            // @@iterator" —— 那条路已经在上面的 array-like 分支返回了。
+            return Err(RuntimeError::TypeError(
+                "TypedArray constructor received an unsupported source".to_string(),
+            ));
         }
         // `new Date(...)` builds the object itself: `Date()` without `new`
         // answers a *string*, so `call_native` cannot serve both
