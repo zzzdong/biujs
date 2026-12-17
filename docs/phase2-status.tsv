@@ -1,7 +1,7 @@
 # 阶段二基线快照 —— 由 scripts/phase2-status.sh --update 生成
 # 格式：suite<TAB>passed<TAB>skipped<TAB>failed
 # 最近更新：2026-12-17
-# guards: timeout 1 step-limit 0 memory 3 (TEST262_TIMEOUT_MS=15000 TEST262_STEP_LIMIT=0 TEST262_MEMORY_MB=384)
+# guards: timeout 0 step-limit 0 memory 3 (TEST262_TIMEOUT_MS=15000 TEST262_STEP_LIMIT=0 TEST262_MEMORY_MB=384)
 language/statements/for-of	623	99	29
 language/statements/for-in	73	34	8
 language/expressions/assignment	350	116	19
@@ -26,7 +26,7 @@ language/computed-property-names	45	0	3
 built-ins/Array	2591	459	31
 built-ins/JSON	132	29	4
 built-ins/WeakSet	77	8	0
-built-ins/Number	299	38	3
+built-ins/Number	299	39	2
 built-ins/Proxy	237	52	22
 language/comments	18	34	0
 language/identifier-resolution	7	6	1
@@ -36,7 +36,7 @@ language/expressions/member-expression	1	0	0
 language/statements/labeled	11	13	0
 built-ins/DataView	375	186	0
 built-ins/NaN	4	2	0
-built-ins/decodeURIComponent	55	0	1
+built-ins/decodeURIComponent	56	0	0
 built-ins/isFinite	15	0	0
 built-ins/undefined	4	4	0
 built-ins/StringIteratorPrototype	7	0	0
@@ -63,7 +63,7 @@ language/literals/string	53	20	0
 language/function-code	94	123	0
 built-ins/Boolean	48	3	0
 built-ins/Map	153	51	0
-built-ins/TypedArray	650	772	24
+built-ins/TypedArray	652	772	22
 built-ins/Object	3233	152	26
 built-ins/String	1029	190	4
 language/directive-prologue	0	62	0
@@ -111,7 +111,7 @@ language/expressions/compound-assignment	319	135	0
 language/expressions/super	42	26	26
 built-ins/ArrayBuffer	55	142	24
 built-ins/GeneratorPrototype	60	0	1
-built-ins/TypedArrayConstructors	277	429	32
+built-ins/TypedArrayConstructors	295	432	11
 built-ins/encodeURIComponent	31	0	0
 built-ins/parseFloat	38	16	0
 built-ins/MapIteratorPrototype	11	0	0

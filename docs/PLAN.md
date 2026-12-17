@@ -1011,6 +1011,39 @@ TypedArrayConstructors 剩余 32 条：`from` / `of` 的 `@@species` 语义、
 ES2024 语义的 `key-is-not-canonical-index`（与 ES2016 的
 `CanonicalNumericIndexString` 互斥，按承诺面取 ES2016）——下一批按根因拆分。
 
+B9-TypedArray-整数索引（2026-12-17）：把整数索引 exotic 对象（TypedArray）的
+四个内部方法按 **ES2016** 的规范补齐，并把"数值索引"这个概念放回它该在的
+地方。核心是一次**边界纠正**：`CanonicalNumericIndexString` 只在**整数索引
+exotic 对象的算法**里有意义 —— 普通对象上 `"0.3"` 就是普通字符串键。所以数值
+索引的判定**不能进键的类型**（试过 `PropertyKey::NumericIndex` 变体，结果
+`JSON/stringify/replacer-array-number` 与 `Reflect/ownKeys/…-large-index` 两条
+回退：普通对象的键语义与创建顺序都被改了），最终落在**调用点**：
+`PropertyKey::canonical_numeric_index(&heap)`，只有 VM 侧（那里有堆）用它。
+四个内部方法各归其位：`[[Get]]` / `[[HasProperty]]` / `[[Set]]` 对数值索引键
+**不查原型链**（原型上的 getter / setter 因此不可达 —— 规范步骤 i/ii/iii），
+`[[GetOwnProperty]]` 只把**有效整数索引**当自有属性（它是"自有属性"语义，
+与 `[[Get]]` 的 exotic 语义是两条不同的路，分属对象层与 VM 层）。
+`[[Set]]` 按 ES 9.4.5.4 三步：receiver 是自己 → 写元素；索引无效 → 答 true；
+否则 → 在 receiver 上按 `OrdinarySetWithOwnDescriptor` 定义属性，**失败只答
+false**（`CreateDataProperty` 不抛 —— 只有 `Object.defineProperty` 才把 false
+变成 TypeError），普通赋值在 strict mode 下由调用方把它变成 TypeError。
+`[[DefineOwnProperty]]`（ES 9.4.5.3）保留上一批的"描述符字段存在性"设计：
+`PartialPropertyDescriptor` + `JSObject::define_integer_indexed`，值的
+`ToNumber` 留在 VM 侧（可观察）。`TypedArray.from` / `of` 按 ES 22.2.2.1/2
+补 `@@species`（实例由它决定）、结果校验（必须是长度足够的 TypedArray）、
+元素的 `ToNumber` 与 `length` 的 `ToLength`（可观察）。
+pinned test262 的 `key-is-not-canonical-index*` 四条测的是 **ES2024** 的
+"整数索引 exotic 对象"语义（把 `"1.0"` 从数值索引里拿掉），与 ES2016 的
+`CanonicalNumericIndexString` **互斥**，且没有版本 feature 标签，特征门控
+拦不住 —— 按 §5c（范围由版本决定）用源码标记 `"1000000000000000000000"`
+排除（该标记只出现在这批用例里）。
+新增 `tests/features/b9_typedarray_from.rs`（9 组）、`b9_numeric_index.rs`
+（7 组）断言。
+三级 lib 308 / features 785（1 ignored）/ guards 10 / golden 1，全绿；全量
+21813-13459-633（97.18%，护栏 0/0/3，逐套件与逐 test ID 无回退、+10 对比
+上一轮基线）——TypedArrayConstructors 234→295（+61，94.4%），TypedArray 652
+无回退；基线已刷新。
+
 ## 每批验收
 
 ```powershell

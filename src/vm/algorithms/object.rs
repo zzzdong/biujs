@@ -213,6 +213,35 @@ pub fn object_get_own_property_descriptor(
         other => PropertyKey::intern(heap, &other.to_js_string_primitive()),
     };
 
+    // ES 9.4.5.1 `[[GetOwnProperty]]`（整数索引 exotic 对象）：键是**数值
+    // 索引**时，自有属性的判定用数值索引（`"1.0"` → 1）—— 对象层的
+    // `property_get` 只认规范数组索引，所以这里补上这一段。
+    {
+        let borrowed = obj.borrow();
+        if borrowed.is_integer_indexed()
+            && let Some(numeric) = key.canonical_numeric_index(heap)
+        {
+            let is_element = numeric.fract() == 0.0
+                && !(numeric == 0.0 && numeric.is_sign_negative())
+                && numeric >= 0.0
+                && numeric < borrowed.as_typed_array().map(|ta| ta.length).unwrap_or(0) as f64;
+            if !is_element {
+                return Ok(Value::Undefined);
+            }
+            let Some(ta) = borrowed.as_typed_array() else {
+                return Ok(Value::Undefined);
+            };
+            let descriptor = PropertyDescriptor {
+                value: ta.get_element(numeric as usize),
+                writable: true,
+                enumerable: true,
+                configurable: true,
+                getter: None,
+                setter: None,
+            };
+            return Ok(descriptor_to_value(heap, Some(descriptor)));
+        }
+    }
     let borrowed = obj.borrow();
     Ok(descriptor_to_value(heap, borrowed.property_get(&key)))
 }

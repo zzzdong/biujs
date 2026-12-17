@@ -244,6 +244,11 @@ fn to_length_from(n: f64) -> u64 {
     }
 }
 
+/// ES 7.1.20 `ToLength` 的数值分支：`ToNumber` 之后的结果转成长度。
+pub fn to_length_from_number(n: f64) -> u64 {
+    to_length_from(n)
+}
+
 pub fn method_descriptor(value: Value) -> PropertyDescriptor {
     PropertyDescriptor {
         value,

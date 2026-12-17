@@ -669,8 +669,9 @@ impl VM {
                     .unwrap_or(0);
                 (0..len)
                     .filter_map(|i| {
+                        let element_key = PropertyKey::element(&mut self.heap, i as u64);
                         borrowed
-                            .property_get(&PropertyKey::element(&mut self.heap, i as u64))
+                            .property_get(&element_key)
                             .map(|d| (i, d.value))
                     })
                     .collect()

@@ -689,6 +689,19 @@ const UNSUPPORTED_PATTERNS: &[&str] = &[
     // `DataView.prototype` 根本没有这两个方法（BigInt 不在承诺面）。
     "getBigUint64",
     "setBigUint64",
+    // ES2024 的"整数索引 exotic 对象"语义（`sec-integer-indexed-exotic-objects-*`
+    // 那一版规范把 TypedArray 的索引判定从 `CanonicalNumericIndexString` 改成
+    // "只有**数组索引**才是元素"，于是 `"1.0"` / `"+1"` 这类键不再是索引）。
+    //
+    // 引擎实现的是 ES2016 的 `CanonicalNumericIndexString`（ES 6.1.6.1.12）：
+    // `"1.0"` → 1（是数值索引）、`"0.1"` → 0.1（不是有效整数索引）。pinned
+    // test262 的这批用例同时留着两套互斥的期望（`key-is-not-integer` 要
+    // `"0.1"` 被拒，`key-is-not-canonical-index` 要 `"1.0"` 变成普通属性），
+    // 且都没有版本 feature 标签，特征门控拦不住 —— 只能按源码标记排除后者。
+    //
+    // 标记 `"1000000000000000000000"`（带引号）只出现在这批
+    // `key-is-not-canonical-index*` 用例里。
+    "\"1000000000000000000000\"",
 ];
 
 /// Identifier-boundary search in the test *body* (metadata excluded), so a

@@ -45,6 +45,10 @@ mod b9_string_concat;
 mod b9_typedarray;
 #[path = "features/b9_typedarray_define.rs"]
 mod b9_typedarray_define;
+#[path = "features/b9_typedarray_from.rs"]
+mod b9_typedarray_from;
+#[path = "features/b9_numeric_index.rs"]
+mod b9_numeric_index;
 #[path = "features/arrow_functions.rs"]
 mod arrow_functions;
 #[path = "features/arrow_functions_return.rs"]

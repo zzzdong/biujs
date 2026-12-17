@@ -66,6 +66,28 @@ impl PropertyKey {
         }
     }
 
+    /// `CanonicalNumericIndexString`（ES 6.1.6.1.12）的结果：键是不是
+    /// 数值索引，以及它是多少。
+    ///
+    /// * `Index(i)` → `Some(i)`（数组索引一定是数值索引）。
+    /// * `Str(atom)` → 字符串的 `ToNumber`（NaN → `None`）。
+    /// * `Symbol(_)` → `None`。
+    ///
+    /// **注意这个判定只对整数索引 exotic 对象有意义**：普通对象上
+    /// `"0.3"` 就是普通字符串键（ES 的 `CanonicalNumericIndexString` 只在
+    /// 整数索引 exotic 对象的算法里出现）。所以它留在**调用点**（VM 侧，
+    /// 那里有堆），而不是进键的类型 —— 键的类型只表达"身份"。
+    pub fn canonical_numeric_index(&self, heap: &Heap) -> Option<f64> {
+        match self {
+            PropertyKey::Index(index) => Some(*index as f64),
+            PropertyKey::Str(atom) => {
+                let number = crate::vm::value::string_numeric_literal(heap.resolve(*atom).trim());
+                if number.is_nan() { None } else { Some(number) }
+            }
+            PropertyKey::Symbol(_) => None,
+        }
+    }
+
     pub fn from_index(index: u32) -> Self {
         PropertyKey::Index(index)
     }
@@ -90,30 +112,6 @@ impl PropertyKey {
         match self {
             PropertyKey::Index(index) => Some(*index),
             _ => None,
-        }
-    }
-
-    /// `CanonicalNumericIndexString`（ES 6.1.6.1.12）：把字符串键解析成
-    /// "数值索引"（**不要求**是整数），返回 `None` 表示它不是数值索引。
-    ///
-    /// 与 `array_index()` 的区别：数值索引还包括 `"-0"`、`"1.5"` 这些
-    /// **非规范**的整数形式与非整数形式 —— 它们在整数索引 exotic 对象的
-    /// `[[DefineOwnProperty]]` 里有一整套专门的拒绝规则
-    /// （`key-is-numericindex-*` 一族）。
-    ///
-    /// 语义照 ES 6.1.6.1.12：`ToNumber` 之后 NaN → undefined，其余原样
-    /// 返回（`-0` 也原样保留 —— 9.4.5.3 的 `intIndex = -0` 检查要靠它）。
-    pub fn canonical_numeric_index(&self, heap: &Heap) -> Option<f64> {
-        // 数字索引键（`PropertyKey::Index`）已经是规范索引形式。
-        if let Some(index) = self.array_index() {
-            return Some(index as f64);
-        }
-        let name = self.resolve(heap)?;
-        let number = crate::vm::value::string_numeric_literal(name.trim());
-        if number.is_nan() {
-            None
-        } else {
-            Some(number)
         }
     }
 
@@ -404,7 +402,9 @@ mod tests {
         assert_eq!(canonical_index("4294967295"), None);
     }
 
-    /// 构造时就分好：`intern` 对规范索引给出 `Index`，`"01"` 仍是字符串键。
+    /// 构造时就分好：`intern` 对**规范索引**给出 `Index`；`"01"` 与 `"x"`
+    /// 都是普通字符串键 —— 数值索引（`CanonicalNumericIndexString`）的判定
+    /// 只在整数索引 exotic 对象的上下文里有意义，所以留在调用点（要堆）。
     #[test]
     fn intern_produces_index_keys_for_canonical_indices() {
         let mut heap = Heap::new();
@@ -417,11 +417,26 @@ mod tests {
             PropertyKey::intern(&mut heap, "x"),
             PropertyKey::Str(_)
         ));
+        // 数值索引的判定在调用点做（那里有堆）。
+        assert_eq!(
+            PropertyKey::intern(&mut heap, "01").canonical_numeric_index(&heap),
+            Some(1.0)
+        );
+        assert_eq!(
+            PropertyKey::intern(&mut heap, "1.5").canonical_numeric_index(&heap),
+            Some(1.5)
+        );
+        assert_eq!(
+            PropertyKey::intern(&mut heap, "x").canonical_numeric_index(&heap),
+            None
+        );
     }
 
     /// 驻留是幂等的：同一名字（常用名或动态名）永远同一个键。
     #[test]
     fn interning_is_stable() {
+        // 键是热路径类型：不能变大。
+        assert_eq!(std::mem::size_of::<PropertyKey>(), 16);
         let mut heap = Heap::new();
         let a = PropertyKey::intern(&mut heap, "length");
         let b = PropertyKey::intern(&mut heap, "length");

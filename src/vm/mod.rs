@@ -1320,7 +1320,9 @@ impl VM {
         let pending = match pending {
             Ok(pending) => pending,
             // 拒绝（规范里的 `return false`）→ 定义不成立。
-            Err(_) => return Ok(Some(Value::Bool(false))),
+            Err(e) => {
+                return Ok(Some(Value::Bool(false)));
+            }
         };
         if let Some((element_index, value)) = pending {
             // `IntegerIndexedElementSet` 的 `ToNumber`：可重入。
@@ -2624,13 +2626,23 @@ impl VM {
                 "TypedArray.from: mapfn is not callable".to_string(),
             ));
         }
+        // ES 22.2.2.1 步骤 3–6：`this` 是目标构造器，实例由它的 `@@species`
+        // 决定（`TypedArray.from.call(MyArray, …)` 因此会造出 MyArray）。
+        let ctor = self.typed_array_species_ctor(ctor, module)?;
         let mut items: Vec<Value> = Vec::new();
         // IsArrayLike：先读 length（getter 可抛），有 length 就走下标路径，
         // 否则才取 @@iterator。
         let length = self.get_member(source, &PropertyKey::well_known("length").expect("well-known name"), module)?;
         let array_like = !length.is_undefined();
         if array_like {
-            let len = crate::vm::convert::to_length_throwing(&length)?;
+            // ES 22.2.2.1 步骤 7：`ToLength(Get(arrayLike, "length"))` ——
+            // `length` 可能是对象，它的 `ToNumber` 是可观察操作（用户的
+            // `valueOf` 会跑、`Symbol` 要抛 TypeError）。
+            let len = {
+                let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+                let number = ops.to_number(&length)?;
+                crate::vm::convert::to_length_from_number(number)
+            };
             for i in 0..len {
                 let key = PropertyKey::element(&mut self.heap, i as u64);
                 items.push(self.get_member(source, &key, module)?);
@@ -2661,17 +2673,77 @@ impl VM {
                 acc.push(v);
             }
         }
-        let new_ta = self.construct(ctor, &[Value::Number(items.len() as f64)], module)?;
+        let new_ta = self.construct(&ctor, &[Value::Number(items.len() as f64)], module)?;
+        // ES 22.2.2.1 步骤 10–11：结果必须是 TypedArray，且长度不能比源短。
+        self.check_typed_array_from_result(&new_ta, items.len())?;
         let _root = self.root(&new_ta);
         if let Value::Object(o) = &new_ta {
+            // `IntegerIndexedElementSet` 的 `ToNumber` 是可观察操作（用户的
+            // `valueOf` 会跑、`Symbol` 要抛 TypeError），必须在 VM 侧做。
+            let mut numbers = Vec::with_capacity(items.len());
+            for v in items.iter() {
+                let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+                numbers.push(ops.to_number(v)?);
+            }
             let mut b = o.borrow_mut();
             if let Some(ta) = b.as_typed_array_mut() {
-                for (i, v) in items.iter().enumerate() {
-                    ta.set_element(i, v.clone());
+                for (i, n) in numbers.iter().enumerate() {
+                    ta.set_element(i, Value::Number(*n));
                 }
             }
         }
         Ok(new_ta)
+    }
+
+    /// `@@species` 的查找（ES 22.2.2.1 步骤 3–6 / 22.2.2.2 步骤 2–5）：
+    /// `S = Get(C, @@species)`；`undefined` / `null` → `S = C`；`S` 不可构造
+    /// → TypeError。
+    fn typed_array_species_ctor(
+        &mut self,
+        ctor: &Value,
+        module: &Module,
+    ) -> Result<Value, RuntimeError> {
+        let species = self.get_member(ctor, &crate::vm::symbols::species_symbol_key(), module)?;
+        let species = if species.is_undefined() || species.is_null() {
+            ctor.clone()
+        } else {
+            species
+        };
+        if !self.is_constructor(&species, module) {
+            return Err(RuntimeError::TypeError(
+                "TypedArray.from/of: @@species is not a constructor".to_string(),
+            ));
+        }
+        Ok(species)
+    }
+
+    /// `TypedArray.from` / `of` 的结果校验（ES 22.2.2.1 步骤 10–11 /
+    /// 22.2.2.2 步骤 6–7）。
+    ///
+    /// 自定义的 `@@species` 构造器可能返回**不是** TypedArray 的对象，或者
+    /// 长度比源短的 TypedArray —— 两者都是 TypeError。
+    fn check_typed_array_from_result(
+        &self,
+        result: &Value,
+        source_len: usize,
+    ) -> Result<(), RuntimeError> {
+        let Value::Object(obj_ref) = result else {
+            return Err(RuntimeError::TypeError(
+                "TypedArray.from/of: the constructor did not return an object".to_string(),
+            ));
+        };
+        let borrowed = obj_ref.borrow();
+        let Some(ta) = borrowed.as_typed_array() else {
+            return Err(RuntimeError::TypeError(
+                "TypedArray.from/of: the constructor did not return a TypedArray".to_string(),
+            ));
+        };
+        if ta.length < source_len {
+            return Err(RuntimeError::TypeError(
+                "TypedArray.from/of: the constructor returned a smaller TypedArray".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// `%TypedArray%.of(...items)`（ES 22.2.2.2）：`new C(items.length)` 后写入。
@@ -2681,13 +2753,23 @@ impl VM {
         args: &[Value],
         module: &Module,
     ) -> Result<Value, RuntimeError> {
-        let new_ta = self.construct(ctor, &[Value::Number(args.len() as f64)], module)?;
+        // ES 22.2.2.2 步骤 2–5：同 `from`，实例由 `@@species` 决定。
+        let ctor = self.typed_array_species_ctor(ctor, module)?;
+        let new_ta = self.construct(&ctor, &[Value::Number(args.len() as f64)], module)?;
+        // ES 22.2.2.2 步骤 6–7：同 `from`。
+        self.check_typed_array_from_result(&new_ta, args.len())?;
         let _root = self.root(&new_ta);
         if let Value::Object(o) = &new_ta {
+            // 同 `from`：元素的 `ToNumber` 可观察（`Symbol` 要抛 TypeError）。
+            let mut numbers = Vec::with_capacity(args.len());
+            for v in args.iter() {
+                let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+                numbers.push(ops.to_number(v)?);
+            }
             let mut b = o.borrow_mut();
             if let Some(ta) = b.as_typed_array_mut() {
-                for (i, v) in args.iter().enumerate() {
-                    ta.set_element(i, v.clone());
+                for (i, n) in numbers.iter().enumerate() {
+                    ta.set_element(i, Value::Number(*n));
                 }
             }
         }
@@ -4328,6 +4410,29 @@ pub(crate) fn promise_static_any(
                     .proxy_get(&proxy_val, key, receiver, module)?
                     .unwrap_or(Value::Undefined));
             }
+            // ES 9.4.5.2 `[[Get]]`（整数索引 exotic 对象）：键是**数值索引**
+            // 时**不查原型链** —— 有效整数索引读元素，非整数 / 越界的数值
+            // 索引返回 undefined（原型上的 getter 因此不可达）。
+            {
+                let borrowed = obj_ref.borrow();
+                if borrowed.is_integer_indexed()
+                    && let Some(numeric) = key.canonical_numeric_index(&self.heap)
+                {
+                    let is_element = numeric.fract() == 0.0
+                        && !(numeric == 0.0 && numeric.is_sign_negative())
+                        && numeric >= 0.0
+                        && numeric < borrowed.as_typed_array().map(|ta| ta.length).unwrap_or(0) as f64;
+                    drop(borrowed);
+                    if !is_element {
+                        return Ok(Value::Undefined);
+                    }
+                    let borrowed = obj_ref.borrow();
+                    let Some(ta) = borrowed.as_typed_array() else {
+                        return Ok(Value::Undefined);
+                    };
+                    return Ok(ta.get_element(numeric as usize));
+                }
+            }
             let desc = obj_ref.borrow().property_get(key);
             if let Some(desc) = desc {
                 if desc.is_accessor_descriptor() {
@@ -4366,6 +4471,21 @@ pub(crate) fn promise_static_any(
             if obj_ref.borrow().is_proxy() {
                 let proxy_val = Value::Object(obj_ref);
                 return Ok(self.proxy_has(&proxy_val, key, module)?.unwrap_or(false));
+            }
+            // ES 9.4.5.2 `[[HasProperty]]`（整数索引 exotic 对象）：键是
+            // **数值索引**时，答案是"它是有效整数索引吗"——**不查原型链**
+            //（原型上的属性因此不可见）。
+            {
+                let borrowed = obj_ref.borrow();
+                if borrowed.is_integer_indexed()
+                    && let Some(numeric) = key.canonical_numeric_index(&self.heap)
+                {
+                    let is_element = numeric.fract() == 0.0
+                        && !(numeric == 0.0 && numeric.is_sign_negative())
+                        && numeric >= 0.0
+                        && numeric < borrowed.as_typed_array().map(|ta| ta.length).unwrap_or(0) as f64;
+                    return Ok(is_element);
+                }
             }
             if obj_ref.borrow().has_own_property(key) {
                 return Ok(true);
@@ -4526,6 +4646,140 @@ pub(crate) fn promise_static_any(
             let proxy_val = Value::Object(*obj_ref);
             return self.proxy_set(&proxy_val, key, value, receiver, module);
         }
+        // ES 10.4.5.5 `[[Set]]`（整数索引 exotic 对象）：键是**数值索引**时
+        // 不查原型链 —— receiver 不是对象自己就答 true（步骤 3），是对象自己
+        // 才写元素（步骤 1）。原型上的 setter 因此不可达。
+        {
+            let borrowed = obj_ref.borrow();
+            if borrowed.is_integer_indexed() {
+                drop(borrowed);
+                if let Some(numeric) = key.canonical_numeric_index(&self.heap) {
+                    return Ok(self.set_integer_indexed(
+                        obj, key, numeric, value, receiver, module,
+                    )?);
+                }
+                return self.set_with_receiver_ordinary(obj, key, value, receiver, module);
+            }
+        }
+        self.set_with_receiver_ordinary(obj, key, value, receiver, module)
+    }
+
+    /// `[[Set]]` 的普通路径（ES 10.1.9）：自有属性 → 原型链 → 在 receiver 上创建。
+    ///
+    /// `[[Set]]` 的**整数索引**路径（ES 10.4.5.5，TypedArray）：
+    ///
+    /// 1. `SameValue(O, Receiver)` → `TypedArraySetElement`（写 O 的元素）。
+    /// 2. 否则，索引有效 → `OrdinarySetWithOwnDescriptor`（在 receiver 上定义
+    ///    属性，用元素的数据描述符；receiver 上已有的 accessor / 不可写属性
+    ///    会让整个操作失败）。
+    /// 3. 否则（索引无效）→ 答 true，什么都不做。
+    ///
+    /// 三条路径都**不查原型链** —— 原型上的 setter 因此不可达。
+    fn set_integer_indexed(
+        &mut self,
+        target: &Value,
+        key: &PropertyKey,
+        numeric: f64,
+        value: &Value,
+        receiver: &Value,
+        module: &Module,
+    ) -> Result<bool, RuntimeError> {
+        let Value::Object(target_ref) = target else {
+            return Ok(false);
+        };
+        let (same, valid) = {
+            let borrowed = target_ref.borrow();
+            let length = borrowed.as_typed_array().map(|ta| ta.length).unwrap_or(0);
+            let is_element = numeric.fract() == 0.0
+                && !(numeric == 0.0 && numeric.is_sign_negative())
+                && numeric >= 0.0
+                && numeric < length as f64;
+            let same = match receiver {
+                Value::Object(recv_ref) => Gc::ptr_eq(target_ref, recv_ref),
+                _ => false,
+            };
+            (same, is_element)
+        };
+        if same {
+            // 步骤 1：`TypedArraySetElement` —— 值的 `ToNumber` 可观察。
+            let mut ops = crate::vm::runtime_ops::RuntimeOps::new(self, module);
+            let number = ops.to_number(value)?;
+            let mut borrowed = target_ref.borrow_mut();
+            if let Some(ta) = borrowed.as_typed_array_mut() {
+                ta.set_element(numeric as usize, Value::Number(number));
+            }
+            return Ok(true);
+        }
+        if !valid {
+            // 步骤 3：索引无效（越界 / 非整数）→ 答 true，什么都不做。
+            return Ok(true);
+        }
+        // 步骤 2：receiver 不是这个视图 → `OrdinarySetWithOwnDescriptor`：
+        // 用**元素的数据描述符**（可写）在 receiver 上定义属性 —— 但要先看
+        // receiver 上有没有同名的 accessor / 不可写属性（有 → 答 false），
+        // 也不查原型链（数值索引键不在原型链上）。
+        let Value::Object(recv_ref) = receiver else {
+            return Ok(false);
+        };
+        // receiver 是 Proxy → 它的 `defineProperty` trap 接管
+        // （`CreateDataProperty` 在 Proxy 上要走 trap，而不是直接写属性表）。
+        if recv_ref.borrow().is_proxy() {
+            let descriptor = PropertyDescriptor::data_descriptor(value.clone());
+            let desc_value = crate::vm::convert::descriptor_to_value(
+                &mut self.heap,
+                Some(descriptor),
+            );
+            let key_value = Self::key_to_value(&mut self.heap, key);
+            let trapped = self.proxy_static_trap(
+                "Reflect.defineProperty",
+                &[receiver.clone(), key_value, desc_value],
+                module,
+            )?;
+            return Ok(trapped.map(|v| v.to_boolean()).unwrap_or(true));
+        }
+        {
+            let existing = recv_ref.borrow().property_get(key);
+            if let Some(existing) = existing
+                && (existing.is_accessor_descriptor() || !existing.writable)
+            {
+                return Ok(false);
+            }
+        }
+        // `CreateDataProperty` 在不可扩展的 receiver 上失败 —— 它**不抛**，
+        // 只是答 false（`Reflect.set` 答 false；普通赋值在 strict mode 下
+        // 由调用方把它变成 TypeError）。
+        //
+        // 注意：receiver 可能是**另一个** TypedArray —— 但步骤 2 是
+        // `OrdinarySetWithOwnDescriptor`，它按**普通属性**定义（不走接收者的
+        // 整数索引 exotic 规则），所以这里不能用 `define_property`
+        // （它对 TypedArray 走 `[[DefineOwnProperty]]` 的整数索引分支）。
+        let mut borrowed = recv_ref.borrow_mut();
+        // `CreateDataProperty` **不抛**：定义失败（receiver 不可扩展、属性
+        // 不可写…）只是答 false —— `Reflect.set` 把它答成 false，普通赋值
+        // 在 strict mode 下由调用方变成 TypeError。
+        let defined = borrowed
+            .define_property(
+                &mut self.heap,
+                key.clone(),
+                PropertyDescriptor::data_descriptor(value.clone()),
+            )
+            .unwrap_or(false);
+        Ok(defined)
+    }
+
+    fn set_with_receiver_ordinary(
+        &mut self,
+        obj: &Value,
+        key: &PropertyKey,
+        value: &Value,
+        receiver: &Value,
+        module: &Module,
+    ) -> Result<bool, RuntimeError> {
+        let Value::Object(obj_ref) = obj else {
+            return Err(RuntimeError::TypeError(
+                "Reflect.set: target is not an object".to_string(),
+            ));
+        };
         let own = obj_ref.borrow().property_get(key);
         let own = match own {
             Some(desc) => desc,
@@ -4634,6 +4888,31 @@ pub(crate) fn promise_static_any(
                             "'set' on proxy: trap returned falsish for property '{}'",
                             key.display(&self.heap)
                         )));
+                    }
+                    // 整数索引 exotic 对象（TypedArray）的 `[[Set]]`（ES 10.4.5.5）
+                    // 对**数值索引**键接管整个查找：不查原型链 —— receiver 就是
+                    // 它自己时写元素，否则按 `OrdinarySetWithOwnDescriptor` 在
+                    // receiver 上定义属性（索引无效则什么都不做）。
+                    if owner.borrow().is_integer_indexed()
+                        && let Some(numeric) = key.canonical_numeric_index(&self.heap)
+                    {
+                        let ok = self.set_integer_indexed(
+                            &Value::Object(owner),
+                            &key,
+                            numeric,
+                            &value,
+                            &receiver,
+                            module,
+                        )?;
+                        if !ok {
+                            // 普通赋值失败（receiver 不可扩展、属性不可写…）
+                            // 在 strict mode 下是 TypeError（ES 13.3.2.2）。
+                            return Err(RuntimeError::TypeError(format!(
+                                "Cannot assign to read only property '{}'",
+                                key.display(&self.heap)
+                            )));
+                        }
+                        return Ok(());
                     }
                     if let Some(desc) = owner.borrow().property_get(&key) {
                         found = Some(desc);

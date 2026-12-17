@@ -382,6 +382,11 @@ pub trait JSObject: fmt::Debug {
     // ── Property operations ──
 
     /// Get a property descriptor by key
+    /// `[[GetOwnProperty]]` —— 自有属性的描述符。
+    ///
+    /// `heap` 是必需的：整数索引 exotic 对象（TypedArray）要判定键是不是
+    /// **数值索引**（`CanonicalNumericIndexString`，ES 6.1.6.1.12），而那要
+    /// 把字符串键解析成数字 —— 原子表在堆上。
     fn property_get(&self, key: &PropertyKey) -> Option<PropertyDescriptor>;
 
     /// Set a property value, creating or updating as needed
@@ -1271,7 +1276,7 @@ impl JSObject for OrdinaryObject {
         OrdinaryObject::define_property(self, heap, key, desc)
     }
 
-    fn property_delete(&mut self, _heap: &mut Heap, key: &PropertyKey) -> bool {
+    fn property_delete(&mut self, heap: &mut Heap, key: &PropertyKey) -> bool {
         if self.header.is_frozen() || self.header.is_sealed() {
             return false;
         }
@@ -3474,6 +3479,9 @@ impl JSObject for TypedArrayObject {
     fn is_integer_indexed(&self) -> bool {
         true
     }    fn property_get(&self, key: &PropertyKey) -> Option<PropertyDescriptor> {
+        // ES 9.4.5.1 `[[GetOwnProperty]]`：只有**有效整数索引**才是自有属性。
+        // 数值索引（非规范形式）的 exotic 行为在 VM 的 `object_get_chain` 里
+        // —— 那是 `[[Get]]` 的语义，与"自有属性"是两条不同的路。
         if let Some(index) = Self::canonical_index(key) {
             if index < self.length {
                 return Some(PropertyDescriptor {
@@ -3495,11 +3503,23 @@ impl JSObject for TypedArrayObject {
         key: PropertyKey,
         value: Value,
     ) -> Result<bool, PropertyError> {
-        if let Some(index) = Self::canonical_index(&key) {
-            // An index at or past `length` is not an element: the write is
-            // dropped (ES 10.4.5.5 IntegerIndexedElementSet step 9).
-            self.set_element(index, value);
-            return Ok(index < self.length);
+        // ES 9.4.5.4 `[[Set]]`：键是**数值索引**（`CanonicalNumericIndexString`
+        // 判定，包含 `"-0"` / `"1.5"` 这些非规范形式）时，**不查原型链**，
+        // 直接走 `IntegerIndexedElementSet` —— 原型上的 setter 因此不可达。
+        if let Some(numeric) = key.canonical_numeric_index(heap) {
+            // 非整数 / 负数 / 越界的索引不是元素：写入被丢弃
+            // （ES 10.4.5.5 IntegerIndexedElementSet step 9）。
+            let is_element = numeric.fract() == 0.0
+                && !(numeric == 0.0 && numeric.is_sign_negative())
+                && numeric >= 0.0
+                && numeric < self.length as f64;
+            if is_element {
+                self.set_element(numeric as usize, value);
+            }
+            // ES 10.4.5.5 步骤 3：索引无效 → **答 true**（不是 false）——
+            // 否则调用方会继续沿原型链找 setter，而规范要求数值索引键
+            // 完全不碰原型链。
+            return Ok(true);
         }
         self.base.property_set(heap, key, value)
     }
@@ -3579,16 +3599,23 @@ impl JSObject for TypedArrayObject {
         }
         // 步骤 (j)：有 value 字段就写进去 —— 值的 `ToNumber` 由调用方做
         // （它可观察：用户的 `valueOf` 会跑、Symbol 要抛 TypeError）。
-        Ok(desc.value.as_ref().map(|value| (index as usize, value.clone())))
+        let result = desc.value.as_ref().map(|value| (index as usize, value.clone()));
+        Ok(result)
     }
     fn property_delete(&mut self, heap: &mut Heap, key: &PropertyKey) -> bool {
-        if let Some(index) = Self::canonical_index(key) {
-            // Elements cannot be deleted — only absent ones stay absent.
-            return index >= self.length;
+        // ES 9.4.5.5 `[[Delete]]`：数值索引键的元素删不掉。
+        if let Some(numeric) = key.canonical_numeric_index(heap) {
+            let is_element = numeric.fract() == 0.0
+                && !(numeric == 0.0 && numeric.is_sign_negative())
+                && numeric >= 0.0
+                && numeric < self.length as f64;
+            return !is_element;
         }
         self.base.property_delete(heap, key)
     }
     fn has_own_property(&self, key: &PropertyKey) -> bool {
+        // ES 9.4.5.1 `[[GetOwnProperty]]`：只有有效整数索引才是自有属性
+        // （`[[HasProperty]]` 的数值索引语义在 VM 的 `object_has_property` 里）。
         if let Some(index) = Self::canonical_index(key) {
             return index < self.length;
         }

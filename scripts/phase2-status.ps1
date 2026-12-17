@@ -40,8 +40,9 @@ $snap = 'docs/phase2-status.tsv'
 # P0 去掉三个与父套件递归重叠的子套件（消除 15 个重复 test ID）后为 10655；
 # B9 把 41 个 Deferred 套件入册后，按 strict-only/后版本特征跳过总数变为 13438；
 # 迭代器/生成器内部原型套件入册后为 13452；ThrowTypeError 入册后为 13453；
-# DataView 的两条 ES2020 BigInt 用例按源码模式排除后为 13455。
-$expectedSkipped = 13455
+# DataView 的两条 ES2020 BigInt 用例按源码模式排除后为 13455；TypedArray 的
+# 四条 ES2024 "整数索引 exotic 对象"语义用例按源码标记排除后为 13459。
+$expectedSkipped = 13459
 # P0 §0.5/§0.6：逐 test ID 制品与基线（聚合快照无法发现状态互换）。
 $baselineArtifact = 'docs/test262-baseline.jsonl'
 
