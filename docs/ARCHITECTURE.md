@@ -1,6 +1,6 @@
 # biujs 当前架构
 
-> 按 `c470886` 工作区实现整理（2026-12-12）。本文描述现状，不描述理想形态；
+> 按 2026-12-18 工作区实现整理。本文描述现状，不描述理想形态；
 > 现行改造计划见 [`ARCH-REFACTOR-2026-12-12.md`](ARCH-REFACTOR-2026-12-12.md)
 > （B0–B9；依据 [`REVIEW-2026-12-12.md`](REVIEW-2026-12-12.md)）。
 
@@ -93,7 +93,7 @@ VM 状态主要包括：
 ```rust
 Value {
     Undefined, Null, Bool, Number,
-    String(Rc<String>), Symbol(Rc<SymbolData>),
+    String(Rc<Wtf8Buf>), Symbol(Rc<SymbolData>),
     Object(Gc<Object>),
 }
 ```
@@ -106,8 +106,12 @@ Value {
   + accessor + 稀疏尾），不再在 dense elements 与 properties 之间分叉。
 - 对象层方法只处理单个对象的 own 属性；需要执行 accessor / Proxy trap 的抽象
   操作由 VM 实现，如 `object_get_chain` / `set_member` / `object_has_property`。
-- 已知分叉（B1/B6/B7）：`RuntimeOps` 存在但未被强制使用；`Rc<String>` 是 UTF-8，
-  物理上不能表示孤立代理位；RegExp 直接把 JS 标志映射给 Rust `regex`。
+- RegExp 的内部状态（source、flags、编译后的 matcher）与可观察协议分开：
+  `vm/exotic/regexp.rs` 保存对象状态，`vm/exotic/regexp/protocol.rs` 实现构造、
+  `exec` / `test` 与四个 `@@` 协议；`lastIndex` 是实例上唯一的 ordinary own
+  data property，flags 则用封闭位集表示，避免字符串规范化产生第二套语义。
+- 已知分叉（B1）：`RuntimeOps` 尚未成为所有内建的强制入口；RegExp 已改为独立的
+  JS 语法校验 / Rust 翻译层，不再把 JS flags 直接映射给 Rust `regex`。
 
 ## 6. 堆与 GC
 
@@ -135,6 +139,9 @@ Value {
 - vm → builtins 只剩 `VM::install_builtins` 一处启动安装（C7）；
 - 大部分规范算法与 exotic 实现已下移到 `vm::algorithms` / `vm::exotic`，
   builtins 侧重导出保持 API；
+- RegExp 原型方法通过穷举的 `RegExpOp` 进入 VM 协议层；构造、getter、
+  `exec` 与 `@@match` / `@@search` / `@@split` / `@@replace` 共用同一套
+  `Get` / `Set` / `Invoke` 顺序，不再由字符串形状分派；
 - `LegacyProto` / `LegacyStatic` / `VmTypedArray(&str)` / `ErrorCtor(&str)` 等
   字符串形态已改为穷举枚举。
 

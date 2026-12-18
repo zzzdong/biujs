@@ -91,9 +91,7 @@ impl GlobalBuiltin {
                 crate::vm::symbols::symbol_constructor_from_description(description)
             }
             Self::Date => crate::vm::exotic::date::date_as_function(&mut vm.heap, args),
-            Self::RegExp => {
-                crate::vm::exotic::regexp::regexp_construct_value(&mut vm.heap, args, None)
-            }
+            Self::RegExp => vm.regexp_construct(args, None, module),
             Self::Promise => Err(RuntimeError::TypeError(
                 "Constructor Promise requires 'new'".to_string(),
             )),
@@ -321,6 +319,10 @@ pub(crate) enum NativeEntry {
     /// `DataView.prototype.get*/set*`（ES 24.2.1.1/2）：byteOffset / value 的
     /// ToNumber 可观察且顺序固定（转换 → detached → 越界），必须由 VM 驱动。
     VmDataView(DataViewOp),
+    /// RegExp prototype methods and the four `@@` protocols.  These are
+    /// VM-driven because every one of them may run user code (`exec`,
+    /// getters, replacement callbacks, species constructors).
+    VmRegExp(RegExpOp),
 }
 
 /// `DataView` 的 get / set 方法族。
@@ -346,6 +348,31 @@ pub(crate) enum DateOp {
     Parse,
     Utc,
     Now,
+}
+
+/// RegExp operations whose observable behaviour is defined by the ES
+/// `RegExp.prototype` algorithms.
+///
+/// The four symbol protocols deliberately live in the same identity space as
+/// the ordinary methods: they are one protocol family, not a separate string
+/// dispatch table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RegExpOp {
+    Test,
+    Exec,
+    ToString,
+    GetSource,
+    GetFlags,
+    GetGlobal,
+    GetIgnoreCase,
+    GetMultiline,
+    GetSticky,
+    GetUnicode,
+    GetDotAll,
+    Match,
+    Replace,
+    Search,
+    Split,
 }
 
 /// 内建构造器的身份。`None` 表示没有 `[[Construct]]`，其余变体取代
@@ -453,35 +480,6 @@ pub(crate) enum NativeState {
         id: u64,
         on_rejected: bool,
     },
-    RegExpGetter(RegExpProp),
-}
-
-/// `RegExp.prototype` 的只读取值器身份，取代名字字符串。
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum RegExpProp {
-    Source,
-    Flags,
-    Global,
-    IgnoreCase,
-    Multiline,
-    Sticky,
-    Unicode,
-    DotAll,
-}
-
-impl RegExpProp {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Source => "source",
-            Self::Flags => "flags",
-            Self::Global => "global",
-            Self::IgnoreCase => "ignoreCase",
-            Self::Multiline => "multiline",
-            Self::Sticky => "sticky",
-            Self::Unicode => "unicode",
-            Self::DotAll => "dotAll",
-        }
-    }
 }
 
 impl NativeEntry {
@@ -502,6 +500,7 @@ impl NativeEntry {
             NativeEntry::VmSpecial(op) => vm.special_host(op, this, args, module),
             NativeEntry::VmDate(op) => vm.date_proto_host(op, this, args, module),
             NativeEntry::VmDataView(op) => vm.data_view_host(op, this, args, module),
+            NativeEntry::VmRegExp(op) => vm.regexp_proto_host(op, this, args, module),
             NativeEntry::VmCollection(op) => vm.collection_host(op, this, args, module),
             NativeEntry::ObjectStatic(data) => {
                 vm.object_static_vm(data.name, data.pure, data.coerce, data.desc, args, module)
@@ -860,10 +859,6 @@ pub(crate) enum SpecialOp {
     StringCtor,
     ProxyCtor,
     Species,
-    RegExpMatch,
-    RegExpReplace,
-    RegExpSearch,
-    RegExpSplit,
     FunctionCall,
     FunctionApply,
     FunctionBind,
@@ -1552,9 +1547,6 @@ impl VM {
                     },
                 );
                 Ok(Value::Undefined)
-            }
-            NativeState::RegExpGetter(prop) => {
-                crate::vm::exotic::regexp::regexp_prototype_getter(this, prop.as_str())
             }
             NativeState::PromiseFinally { id, on_rejected } => {
                 let callback = self.state.finally_handlers.get(&id).cloned();

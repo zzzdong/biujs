@@ -50,33 +50,6 @@ pub(crate) fn object_to_locale_string(
     super::dispatch_to_string(vm.heap_mut(), this)
 }
 
-pub(crate) fn regexp_test(
-    _vm: &mut VM,
-    this: &Value,
-    args: &[Value],
-    _module: &Module,
-) -> Result<Value, RuntimeError> {
-    super::regexp::regexp_test(this, args)
-}
-
-pub(crate) fn regexp_exec(
-    vm: &mut VM,
-    this: &Value,
-    args: &[Value],
-    _module: &Module,
-) -> Result<Value, RuntimeError> {
-    super::regexp::regexp_exec(vm.heap_mut(), this, args)
-}
-
-pub(crate) fn regexp_to_string(
-    _vm: &mut VM,
-    this: &Value,
-    _args: &[Value],
-    _module: &Module,
-) -> Result<Value, RuntimeError> {
-    super::regexp::regexp_to_string(this)
-}
-
 pub(crate) fn symbol_to_string(
     _vm: &mut VM,
     this: &Value,
@@ -145,9 +118,6 @@ pub(crate) fn legacy_proto_entry(name: &str) -> Option<VmEntry> {
         "isPrototypeOf" => object_is_prototype_of,
         "propertyIsEnumerable" => object_property_is_enumerable,
         "toLocaleString" => object_to_locale_string,
-        "test" => regexp_test,
-        "exec" => regexp_exec,
-        "toString" => regexp_to_string,
         "slice" => arraybuffer_slice,
         _ => return None,
     })

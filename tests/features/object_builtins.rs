@@ -591,7 +591,7 @@ fn regexp_prototype_accessors_and_locale_string_are_registered() {
                d.hasOwnProperty('writable')) throw new Error('accessor shape ' + names[i]);
          }
          if (RegExp.prototype.source !== '(?:)') throw new Error('empty source');
-         if (RegExp.prototype.global !== false) throw new Error('empty flags');
+         if (RegExp.prototype.global !== undefined) throw new Error('empty flags');
          var re = /ab/gi;
          if (re.global !== true || re.ignoreCase !== true || re.multiline !== false) {
            throw new Error('instance flags');

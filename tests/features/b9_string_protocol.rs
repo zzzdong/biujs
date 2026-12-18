@@ -88,6 +88,22 @@ fn string_protocol_methods_preserve_lone_surrogates() {
     assert_bool(r#""\uD800abc".slice(1) === "abc""#, true);
 }
 
+#[test]
+fn string_protocol_methods_use_getmethod_and_literal_fallback_semantics() {
+    // GetMethod treats null like undefined.  String.match/search then fall
+    // back to RegExpCreate, while replace/split use a literal string search.
+    assert_bool(
+        r#"
+        var r = { toString: function () { return "\\d"; } };
+        r[Symbol.match] = null;
+        "abc".match(r) === null && "ab3c".match(r)[0] === "3"
+        "#,
+        true,
+    );
+    assert_bool(r#""a,b,c".replace(",", "X") === "aXb,c""#, true);
+    assert_bool(r#""a,b,c".replaceAll(",", "X") === "aXbXc""#, true);
+}
+
 fn assert_bool(script: &str, expected: bool) {
     let actual = eval_bool(script);
     assert_eq!(actual, expected, "script: {script}");

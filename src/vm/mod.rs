@@ -20,6 +20,7 @@ pub(crate) mod trace;
 pub(crate) mod utf16;
 pub mod wtf8;
 pub mod regex_translate;
+pub(crate) mod regexp_flags;
 pub mod value;
 
 pub use object::{
@@ -7729,6 +7730,14 @@ pub(crate) fn promise_static_any(
             return Self::proxy_construct(&mut self.heap, target, handler);
         }
 
+        // RegExp construction has observable pattern/flag conversions and a
+        // user-observable `newTarget.prototype` lookup.  Keep the whole
+        // algorithm in the RegExp protocol instead of borrowing the generic
+        // ordinary-constructor path.
+        if matches!(construct, NativeConstruct::RegExp) {
+            return self.regexp_construct(args, new_target, module);
+        }
+
         // ES 9.1.14 `GetPrototypeFromConstructor`: `newTarget.prototype` when
         // it is an object, otherwise the constructor's own `prototype` — which
         // for a plain `new Error(...)` is the same object anyway.
@@ -7777,9 +7786,6 @@ pub(crate) fn promise_static_any(
             NativeConstruct::Function => crate::vm::convert::function_constructor(&mut self.heap, args),
             NativeConstruct::Error(kind) => {
                 crate::vm::convert::error_constructor(&mut self.heap, kind, args)
-            }
-            NativeConstruct::RegExp => {
-                crate::vm::exotic::regexp::regexp_construct_value(&mut self.heap, args, None)
             }
             _ => Err(RuntimeError::TypeError("not a constructor".to_string())),
         }?;

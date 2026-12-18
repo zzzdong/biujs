@@ -35,6 +35,7 @@
 | B7 | RegExp 翻译层 + 入册 | 完成（2026-12-13） | 翻译层 + Early Error 落地；literals/regexp 入册（59/75）；RegExp 大套件因护栏暂缓 |
 | B8 | 数字格式化精确化 | 完成（2026-12-13） | f64 位模式精确十进制；Node 逐行对照一致；Number 套件改善 1 条 |
 | B9 | 剩余内建语义 | 进行中（2026-12-13） | 小项 46 + TypedArray 33 + Proxy 3 + Symbol 8 + equals 2 + for-of/assignment 19 条改善；TA 24 / class 16 待续 |
+| B9-RegExp | 可观察 RegExp 协议 + ES2015 语法层 | 完成（2026-12-18） | RegExp 537→772、literals/regexp 60→73；String 协议无回退；全量 22068/13472/365，98.37% |
 
 ## 下一步
 
@@ -1043,6 +1044,24 @@ pinned test262 的 `key-is-not-canonical-index*` 四条测的是 **ES2024** 的
 21813-13459-633（97.18%，护栏 0/0/3，逐套件与逐 test ID 无回退、+10 对比
 上一轮基线）——TypedArrayConstructors 234→295（+61，94.4%），TypedArray 652
 无回退；基线已刷新。
+
+B9-RegExp（2026-12-18）：按根因把 RegExp 的 273 条失败（RegExp 258 +
+literals/regexp 15）收成一组架构改造，而不是继续补单条算法。① 对象模型：
+`RegExpObject` 只保存 source / flags / matcher，flags 改为封闭位集；`lastIndex`
+是实例上唯一的 ordinary own data property，source / flags / 各布尔 flag 回到
+prototype accessor；顺带修掉 `OrdinaryObject` dictionary `property_set` 更新值
+时把 enumerable / configurable 属性重置成默认值的通用缺陷。② 协议层：新增
+`vm/exotic/regexp/protocol.rs`，用穷举 `RegExpOp` 统一构造、`exec` / `test`、
+`@@match` / `@@search` / `@@split` / `@@replace` 以及 String 原型的委派顺序；
+`GetMethod` 的 null 语义、regexp-like 构造、species、lastIndex 推进、函数式
+replacer、捕获组和替换模板都按规范步骤实现，旧的名字/形状分派与近似字符串
+路径删除。③ 语法层：`regex_translate` 先做 ES2015 Pattern 校验再翻译到
+regex / fancy-regex，补齐控制字符、lookahead、量词、Unicode restricted syntax、
+Annex B identity / octal / class 规则；ES2024 `v` flag 生成用例与依赖宿主
+`print` 的旧用例按版本排除。三级 lib 310 / features 792（1 ignored）/ guards 10 /
+golden 1 全绿；全量 22068-13472-365（98.37%，护栏 0/0/3，墙钟 140.2s），
+逐套件与逐 test ID 无回退；RegExp 537→772、literals/regexp 60→73，另有
+Object +1 / Proxy +3 / class +1；基线已刷新。
 
 ## 每批验收
 

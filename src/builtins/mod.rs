@@ -40,14 +40,10 @@ pub use array::{
 };
 pub use date::{date_as_function, date_construct_value};
 pub use regexp::match_all_matches;
-pub use regexp::{
-    REGEXP_GETTER_PREFIX, REGEXP_SPECIES_NATIVE, is_regexp_receiver, regexp_match,
-    regexp_prototype_getter, regexp_replace, regexp_search, regexp_split,
-};
+pub use regexp::{REGEXP_SPECIES_NATIVE, is_regexp_receiver};
 pub mod typedarray;
 pub mod reflect;
 pub mod proxy;
-pub use regexp::regexp_construct_value;
 pub use boolean::boolean_constructor;
 pub use error::{
     ErrorType, error_constructor, setup_error_prototype, setup_native_error_prototype,
@@ -1085,8 +1081,11 @@ impl Builtins {
         // `regex::Regex`). `RegExp(...)` answers an object whether or not it is
         // called with `new`, so `call_native` can serve both paths.
         let regexp_fn_val = Value::Object(heap.alloc(Object::NativeFunction(
-            NativeFunctionObject::new("RegExp", NativeEntry::Builtin(GlobalBuiltin::RegExp), 0, "RegExp"),
+            NativeFunctionObject::new("RegExp", NativeEntry::Builtin(GlobalBuiltin::RegExp), 2, "RegExp"),
         )));
+        if let Value::Object(constructor) = &regexp_fn_val {
+            heap.realm_mut().register_intrinsic("RegExp", *constructor);
+        }
         regexp::register_regexp_prototype(&self.regexp_prototype, heap);
         // `RegExp[Symbol.species]` (ES 22.2.2.2) is an accessor returning its
         // receiver. Subclasses inherit it, which is what makes

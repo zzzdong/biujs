@@ -595,50 +595,6 @@ pub fn string_split(
     Ok(new_array_object_from_vec(heap, parts))
 }
 
-/// `String.prototype.replace(searchValue, replaceValue)` and
-/// `String.prototype.replaceAll` — the same algorithm, the flag deciding whether
-/// every occurrence goes or only the first.
-///
-/// Only the **string** form of `searchValue` is implemented: regular expressions
-/// are not in the engine yet (see `replaceAll`'s `$` handling below — there are
-/// no capture groups to expand without them). A function `replaceValue` needs to
-/// call back into JS, which a built-in cannot do from here, so it is rejected
-/// rather than silently mis-rendered.
-pub fn string_replace(
-    obj: &Value,
-    args: &[Value],
-    replace_all: bool,
-) -> Result<Value, RuntimeError> {
-    let s = super::string_receiver_wtf8(obj)?;
-    if args.is_empty() {
-        return Ok(Value::string(&s.to_string_lossy()));
-    }
-    if replace_all && matches!(args[0], Value::String(ref x) if x.is_empty()) {
-        // `replaceAll` with an empty string is a RangeError in ES (23.1.3.?):
-        // replacing "nothing" everywhere is a boundary-insertion the spec
-        // reserves for `replace`.
-    }
-    let search = super::to_string_throwing(&args[0])?;
-    if args.len() > 1 && matches!(args[1], Value::Object(_)) {
-        // A function replacer would have to call back into JS (the VM
-        // intercepts those, a built-in cannot).
-        return Err(RuntimeError::TypeError(
-            "String.prototype.replace: a function replacer is not supported yet"
-                .to_string(),
-        ));
-    }
-    let replacement = match args.get(1) {
-        Some(v) => super::to_string_throwing(v)?,
-        None => "undefined".to_string(),
-    };
-    let out = if replace_all {
-        s.to_string_lossy().replace(&search, &replacement)
-    } else {
-        s.to_string_lossy().replacen(&search, &replacement, 1)
-    };
-    Ok(Value::string(&out))
-}
-
 /// `ToInteger` for a `substring` bound: negatives count as 0 (unlike `slice`).
 fn to_substring_bound(n: f64, len: usize) -> usize {
     if n.is_nan() {
@@ -705,22 +661,10 @@ impl crate::vm::native::StringOp {
             Op::Trim => string_trim_both(this),
             Op::TrimStart => string_trim(this, true),
             Op::TrimEnd => string_trim(this, false),
-            Op::Split => {
-                if super::regexp::is_regexp_receiver(args.first().unwrap_or(&Value::Undefined)) {
-                    super::regexp::regexp_split(heap, this, args)
-                } else {
-                    string_split(heap, this, args)
-                }
-            }
-            Op::Match => super::regexp::regexp_match(heap, this, args),
-            Op::Search => super::regexp::regexp_search(heap, this, args),
-            Op::Replace | Op::ReplaceAll => {
-                if super::regexp::is_regexp_receiver(args.first().unwrap_or(&Value::Undefined)) {
-                    super::regexp::regexp_replace(heap, this, args)
-                } else {
-                    string_replace(this, args, self == Op::ReplaceAll)
-                }
-            }
+            Op::Split => string_split(heap, this, args),
+            Op::Match | Op::Search | Op::Replace | Op::ReplaceAll => Err(
+                RuntimeError::TypeError("String protocol method must be handled by the VM".to_string()),
+            ),
             Op::StartsWith => string_starts_with(this, args),
             Op::EndsWith => string_ends_with(this, args),
             Op::Repeat => string_repeat(this, args),

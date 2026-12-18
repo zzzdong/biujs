@@ -1,6 +1,6 @@
 # 阶段二基线快照 —— 由 scripts/phase2-status.sh --update 生成
 # 格式：suite<TAB>passed<TAB>skipped<TAB>failed
-# 最近更新：2026-12-17
+# 最近更新：2026-12-18
 # guards: timeout 0 step-limit 0 memory 3 (TEST262_TIMEOUT_MS=15000 TEST262_STEP_LIMIT=0 TEST262_MEMORY_MB=384)
 language/statements/for-of	623	99	29
 language/statements/for-in	73	34	8
@@ -27,7 +27,7 @@ built-ins/Array	2591	459	31
 built-ins/JSON	132	29	4
 built-ins/WeakSet	77	8	0
 built-ins/Number	299	39	2
-built-ins/Proxy	237	52	22
+built-ins/Proxy	240	52	19
 language/comments	18	34	0
 language/identifier-resolution	7	6	1
 language/reserved-words	24	3	0
@@ -64,16 +64,16 @@ language/function-code	94	123	0
 built-ins/Boolean	48	3	0
 built-ins/Map	153	51	0
 built-ins/TypedArray	652	772	22
-built-ins/Object	3233	152	26
+built-ins/Object	3234	152	25
 built-ins/String	1029	190	4
 language/directive-prologue	0	62	0
 language/keywords	25	0	0
 language/source-text	1	0	0
 language/expressions/assignmenttargettype	305	19	0
 language/expressions/relational	1	0	0
-language/literals/regexp	60	163	15
+language/literals/regexp	73	163	2
 built-ins/Date	546	11	37
-built-ins/RegExp	537	1084	258
+built-ins/RegExp	772	1097	10
 built-ins/encodeURI	31	0	0
 built-ins/isNaN	15	0	0
 built-ins/GeneratorFunction	9	14	0
@@ -92,7 +92,7 @@ language/expressions/property-accessors	19	2	0
 language/expressions/subtraction	31	7	0
 language/expressions/typeof	13	3	0
 language/expressions/void	8	1	0
-language/statements/class	1200	3143	24
+language/statements/class	1201	3143	23
 language/statements/empty	1	1	0
 language/statements/if	47	22	0
 language/statements/throw	13	1	0

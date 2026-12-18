@@ -876,15 +876,6 @@ impl VM {
             Op::ProxyCtor => Err(RuntimeError::TypeError(
                 "Constructor Proxy requires 'new'".to_string(),
             )),
-            Op::RegExpMatch | Op::RegExpReplace | Op::RegExpSearch | Op::RegExpSplit => {
-                let symbol = match op {
-                    Op::RegExpMatch => "match",
-                    Op::RegExpReplace => "replace",
-                    Op::RegExpSearch => "search",
-                    _ => "split",
-                };
-                self.regexp_symbol_method(symbol, this, args, module)
-            }
             Op::FunctionCall | Op::FunctionApply => {
                 if !this.is_callable() {
                     return Err(RuntimeError::TypeError(format!(
@@ -947,9 +938,6 @@ impl VM {
         }
         if op == StringOp::MatchAll {
             return self.try_match_all_method(this, args, module);
-        }
-        if op == StringOp::Split {
-            return self.string_prototype_split(this, args, module);
         }
         crate::vm::convert::require_object_coercible(this)?;
         let text = if matches!(op, StringOp::ToString | StringOp::ValueOf) {
@@ -1134,102 +1122,13 @@ impl VM {
     }
 
     /// ES 7.2.8 `IsRegExp(argument)`.
-    ///
-    /// 先读 `@@match`（可能触发用户 getter 并抛出，必须原样传播）；
-    /// 为 `undefined` 时再按 `[[RegExpMatcher]]` 内部槽判定。
     fn is_regexp(&mut self, value: &Value, module: &Module) -> Result<bool, RuntimeError> {
-        if !matches!(value, Value::Object(_)) {
-            return Ok(false);
-        }
-        let match_method = self.get_member(
-            value,
-            &crate::vm::symbols::match_symbol_key(),
-            module,
-        )?;
-        if !match_method.is_undefined() {
-            return Ok(match_method.to_boolean());
-        }
-        Ok(crate::vm::exotic::regexp::is_regexp_receiver(value))
+        crate::vm::exotic::regexp::protocol::is_regexp(self, value, module)
     }
 
-    /// `String.prototype.split(separator, limit)` (ES 22.1.3.23).
-    ///
-    /// 三个转换的顺序**可观察**，而且每一个都可能跑用户代码，所以整段前导只能在
-    /// 这里做（内建层没有 `module`）：
-    ///
-    /// ```text
-    /// 1. RequireObjectCoercible(this)
-    /// 2. separator 带 @@split  →  Call(splitter, separator, «this, limit»)
-    /// 3. S = ToString(this)          ← 只在没有 @@split 时（`this-value-tostring-error`）
-    /// 4. lim = ToUint32(limit)       ← 在 ToString(separator) **之前**
-    /// 5. R = ToString(separator)     ← 在 lim == 0 检查**之前**
-    /// 6. lim == 0 → []
-    /// 7. separator === undefined → [S]
-    /// ```
-    ///
-    /// 第 4/5 步的先后由 `limit-touint32-error` / `separator-tostring-error`
-    /// 两条用例钉住；第 3 步之前做协议查找由 `this-value-tostring-error` 钉住。
-    pub(crate) fn string_prototype_split(
-        &mut self,
-        this: &Value,
-        args: &[Value],
-        module: &Module,
-    ) -> Result<Value, RuntimeError> {
-        crate::vm::convert::require_object_coercible(this)?;
-        let separator = args.first().cloned().unwrap_or(Value::Undefined);
-        // `@@split` 只对**对象**分隔符查找（ES 22.1.3.23 第 2 步 "If separator
-        // is not Object, then …"）：原语分隔符不会走到原型上的 getter，
-        // `cstm-split-on-{string,number,boolean}-primitive` 正是断言这一点 ——
-        // 以前对 `","` 也会做 `GetMethod`，把 `String.prototype[Symbol.split]`
-        // 上的 getter 触发了一次。
-        if matches!(separator, Value::Object(_)) {
-            let splitter =
-                self.get_member(&separator, &crate::vm::symbols::split_symbol_key(), module)?;
-            if splitter.is_callable() {
-                let limit = args.get(1).cloned().unwrap_or(Value::Undefined);
-                return self.invoke(&splitter, separator, &[this.clone(), limit], module);
-            }
-        }
-        let text = self.to_string_wtf8(this, module)?;
-        let lim = match args.get(1) {
-            None | Some(Value::Undefined) => u32::MAX,
-            Some(value) => {
-                let primitive = match value {
-                    Value::Object(_) => {
-                        self.to_primitive(value, "number", module)?
-                    }
-                    other => other.clone(),
-                };
-                crate::vm::convert::to_uint32_number(crate::vm::convert::to_number_throwing(&primitive)?)
-            }
-        };
-        let separator_text = self.to_string_wtf8(&separator, module)?;
-        if lim == 0 {
-            return Ok(self.new_array_from_vec(Vec::new()));
-        }
-        if separator.is_undefined() {
-            return Ok(self.new_array_from_vec(vec![Value::string_from_wtf8(text)]));
-        }
-        let parts: Vec<Value> = crate::vm::algorithms::string::split_wtf8(&text, &separator_text, lim)
-            .into_iter()
-            .map(Value::string_from_wtf8)
-            .collect();
-        Ok(self.new_array_from_vec(parts))
-    }
-
-    /// 一个普通数组值 —— `map` / `filter` / `split` 这类"造结果数组"的收口点。
-    fn new_array_from_vec(&mut self, values: Vec<Value>) -> Value {
-        Value::Object(self.heap.alloc(crate::vm::gc::Object::Array(
-            crate::vm::object::ArrayObject::from_vec(values),
-        )))
-    }
-
-    /// `String.prototype.replace(searchValue, replacer)` when the replacer is a
-    /// **function** — the everyday `s.replace(/re/g, fn)` shape.
-    ///
-    /// The builtin layer cannot call user code, so the whole substitution runs
-    /// here: find the matches, call the replacer with
-    /// `(match, group…, offset, input)`, and splice its `ToString` in.
+    /// Dispatch the String methods that participate in the RegExp symbol
+    /// protocols.  The algorithms live with the RegExp protocol so their
+    /// conversion and invocation order cannot drift apart.
     pub(crate) fn try_string_callback_method(
         &mut self,
         this: &Value,
@@ -1237,232 +1136,14 @@ impl VM {
         args: &[Value],
         module: &Module,
     ) -> Result<Option<Value>, RuntimeError> {
-        // ── 第一步：`@@match` / `@@replace` / `@@search` / `@@split` 协议 ──
-        //
-        // ES 21.1.3.x 的第 2 步：参数上若有对应的方法就**由它接管**，
-        // `"ab".replace({ [Symbol.replace](s, r) { … } }, "x")` 与
-        // `"ab".replace(/a/, "x")` 走的是同一条路（后者由
-        // `RegExp.prototype[@@replace]` 实现）。以前四个方法都是"看参数形状"
-        // 直接强转字符串，自定义对象上的 `@@replace` 完全看不到。
-        use StringProtocolOp as P;
-        // ES 21.1.3.x 第 1 步：RequireObjectCoercible(this) 必须先于一切
-        // （包括 GetMethod(regexp, @@match)）。以前 /./ 编译失败会先抛
-        // TypeError，恰好掩盖了这里的缺失；翻译层修好后暴露出来。
-        crate::vm::convert::require_object_coercible(this)?;
-        let symbol_key = match op {
-            P::Match => crate::vm::symbols::match_symbol_key(),
-            P::Search => crate::vm::symbols::search_symbol_key(),
-            P::Split => crate::vm::symbols::split_symbol_key(),
-            P::Replace | P::ReplaceAll => crate::vm::symbols::replace_symbol_key(),
+        let result = match op {
+            StringProtocolOp::Match => self.string_match(this, args, module)?,
+            StringProtocolOp::Search => self.string_search(this, args, module)?,
+            StringProtocolOp::Replace => self.string_replace(this, args, module)?,
+            StringProtocolOp::Split => self.string_split(this, args, module)?,
+            StringProtocolOp::ReplaceAll => self.string_replace_all(this, args, module)?,
         };
-        let search = args.first().cloned().unwrap_or(Value::Undefined);
-        // GetMethod only applies to an **object** argument (ES 2024 text:
-        // "If regexp is not Object, then […]"). A primitive goes straight to
-        // `ToString` / `RegExpCreate`, so a `Symbol.match` getter planted on
-        // `String.prototype` must not be consulted for `"a,b".match(",")`.
-        if matches!(search, Value::Object(_)) {
-            let protocol = self.get_member(&search, &symbol_key, module)?;
-            if protocol.is_callable() {
-                let mut call_args = vec![this.clone()];
-                call_args.extend(args.iter().skip(1).cloned());
-                return Ok(Some(self.invoke(&protocol, search, &call_args, module)?));
-            }
-        }
-        // `match` / `search` 在参数没有对应方法时按规范 `RegExpCreate(参数)`
-        // 再走一次（`"abc".match("b")` 等价于 `"abc".match(/b/)`）。
-        if matches!(op, P::Match | P::Search) {
-            // S = ToString(this) 先算（可跑用户 toString，Symbol 抛 TypeError），
-            // 再 RegExpCreate(searchValue)，最后 Invoke(rx, @@match/@@search, «S»)
-            // 传入的是原语字符串 S，而非 this 对象本身。
-            let s = self.to_string_wtf8(this, module)?;
-            let pattern = if matches!(search, Value::Object(_)) {
-                let primitive = self.to_primitive(&search, "string", module)?;
-                Value::string_from_wtf8(crate::vm::convert::to_string_throwing_wtf8(&primitive)?)
-            } else {
-                search.clone()
-            };
-            let created =
-                crate::vm::exotic::regexp::regexp_construct_value(&mut self.heap, &[pattern], None)?;
-            let protocol = self.get_member(&created, &symbol_key, module)?;
-            let mut call_args = vec![Value::string_from_wtf8(s)];
-            call_args.extend(args.iter().skip(1).cloned());
-            return Ok(Some(self.invoke(&protocol, created, &call_args, module)?));
-        }
-        if !matches!(op, P::Replace | P::ReplaceAll) {
-            return Ok(None);
-        }
-        // 走到这里说明 `replace` / `replaceAll` 的参数是没有 `@@replace` 的
-        // 普通值 → 按字符串字面量替换（`split` 的字面量路径则由 builtins 里
-        // 的实现处理）。
-        // ES 21.1.3.14 顺序：ToString(this) → ToString(searchValue) →
-        // (replaceValue 不可调用时) ToString(replaceValue) → 找匹配 → 替换。
-        // 所有强制转换都走 VM 的 ToString（可跑用户 toString，Symbol 抛 TypeError）。
-        let text = self.to_string_wtf8(this, module)?;
-        let search = args.first().cloned().unwrap_or(Value::Undefined);
-        let replace_value = args.get(1).cloned().unwrap_or(Value::Undefined);
-        let search_text = self.to_string_wtf8(&search, module)?;
-        let functional_replace = replace_value.is_callable();
-        let replacement_text = if functional_replace {
-            None
-        } else {
-            Some(self.to_string_wtf8(&replace_value, module)?)
-        };
-        let mut global = op == P::ReplaceAll;
-
-        // 走到这里时 searchValue 没有可调用的 @@replace，按规范它是一个
-        // 字符串模板（ToPrimitive 已在上面走完）。匹配与拼接都按 UTF-16
-        // 码元进行，不能把 WTF-8 主串先损失成 UTF-8。
-        let length = text.len_units();
-        let mut matches: Vec<(usize, usize)> = Vec::new();
-        if search_text.is_empty() {
-            if global {
-                for at in 0..=length {
-                    matches.push((at, at));
-                }
-            } else {
-                matches.push((0, 0));
-            }
-        } else {
-            let mut from = 0usize;
-            while let Some(at) = text.find_units(&search_text, from) {
-                let end = at + search_text.len_units();
-                matches.push((at, end));
-                if !global {
-                    break;
-                }
-                from = end;
-            }
-        }
-
-        let mut out = crate::vm::wtf8::Wtf8Buf::empty();
-        let mut last = 0usize;
-        for (start, end) in matches {
-            out.push_wtf8(&text.slice_units(last, start));
-            let replacement = if let Some(replacement) = &replacement_text {
-                replacement.clone()
-            } else {
-                let call_args: Vec<Value> = vec![
-                    Value::string_from_wtf8(text.slice_units(start, end)),
-                    Value::Number(start as f64),
-                    Value::string_from_wtf8(text.clone()),
-                ];
-                let replaced = self.invoke(&replace_value, Value::Undefined, &call_args, module)?;
-                self.to_string_wtf8(&replaced, module)?
-            };
-            out.push_wtf8(&replacement);
-            last = end;
-        }
-        out.push_wtf8(&text.slice_units(last, length));
-        Ok(Some(Value::string_from_wtf8(out)))
-    }
-
-    /// `RegExp.prototype[@@match/@@replace/@@search/@@split]` (ES 22.2.5.6 …
-    /// 22.2.5.11), reached both from `String.prototype.{match,replace,search,split}`
-    /// (which dispatch through these symbols) and from an explicit
-    /// `re[Symbol.split](s)`.
-    ///
-    /// `this` is the regexp, `args[0]` the string (`ToString`, which can run
-    /// user code). The pure parts are delegated to the shape-based builtins
-    /// (`regexp_match` / `regexp_replace` / …, which take the string as the
-    /// receiver and the regexp as the first argument); only the callable
-    /// replacement needs the VM, because it has to invoke user code per match.
-    fn regexp_symbol_method(
-        &mut self,
-        symbol: &str,
-        this: &Value,
-        args: &[Value],
-        module: &Module,
-    ) -> Result<Value, RuntimeError> {
-        let is_regexp = matches!(this, Value::Object(o)
-            if matches!(o.borrow().kind(), crate::vm::property::ObjectKind::RegExp));
-        if !is_regexp {
-            return Err(RuntimeError::TypeError(format!(
-                "RegExp.prototype[Symbol.{symbol}] called on a non-RegExp receiver"
-            )));
-        }
-        let string_arg = args.first().cloned().unwrap_or(Value::Undefined);
-        // `ToString(S)` — a user `toString` runs here; Symbol throws TypeError.
-        let text_wtf8 = self.to_string_wtf8(&string_arg, module)?;
-        let text = match text_wtf8.as_str() {
-            Some(s) => s.to_string(),
-            None => text_wtf8.to_string_lossy().into_owned(),
-        };
-        let receiver = Value::string(&text);
-        match symbol {
-            "match" => {
-                crate::vm::exotic::regexp::regexp_match(&mut self.heap, &receiver, std::slice::from_ref(this))
-            }
-            "search" => {
-                crate::vm::exotic::regexp::regexp_search(&mut self.heap, &receiver, std::slice::from_ref(this))
-            }
-            "split" => {
-                let mut call_args = vec![this.clone()];
-                if let Some(limit) = args.get(1) {
-                    call_args.push(limit.clone());
-                }
-                crate::vm::exotic::regexp::regexp_split(&mut self.heap, &receiver, &call_args)
-            }
-            _ => self.regexp_symbol_replace(this, &text, args.get(1), module),
-        }
-    }
-
-    /// `RegExp.prototype[@@replace](string, replaceValue)` (ES 22.2.5.8): the
-    /// callable-replacement half needs this frame, the string half is
-    /// `regexp_replace`'s `$` substitution.
-    fn regexp_symbol_replace(
-        &mut self,
-        this: &Value,
-        text: &str,
-        replace_value: Option<&Value>,
-        module: &Module,
-    ) -> Result<Value, RuntimeError> {
-        let replace_value = replace_value.cloned().unwrap_or(Value::Undefined);
-        if !(replace_value.is_callable()) {
-            return crate::vm::exotic::regexp::regexp_replace(
-                &mut self.heap,
-                &Value::string(text),
-                &[this.clone(), replace_value],
-            );
-        }
-        // 函数式 replacer：逐个匹配回调，参数是
-        // (matched, ...captures, position, string)（ES 22.2.5.8 step 14.c）。
-        let (matcher, global) = {
-            let Value::Object(obj_ref) = this else {
-                return Err(RuntimeError::TypeError("not a RegExp".to_string()));
-            };
-            let borrowed = obj_ref.borrow();
-            let re = borrowed
-                .as_regexp()
-                .ok_or_else(|| RuntimeError::TypeError("not a RegExp".to_string()))?;
-            (re.compiled.clone(), re.flags.contains('g'))
-        };
-        let _root_replacer = self.root(&replace_value);
-        let _root_receiver = self.root(this);
-        let mut out = String::new();
-        let mut last = 0usize;
-        for captures in matcher.captures_iter(text) {
-            let whole = captures.get(0).expect("a match implies group 0");
-            out.push_str(&text[last..whole.start()]);
-            let mut call_args: Vec<Value> = vec![Value::string(whole.as_str())];
-            for i in 1..captures.len() {
-                call_args.push(match captures.get(i) {
-                    Some(m) => Value::string(m.as_str()),
-                    None => Value::Undefined,
-                });
-            }
-            call_args.push(Value::Number(whole.start() as f64));
-            call_args.push(Value::string(text));
-            let replacement = self
-                .invoke(&replace_value, Value::Undefined, &call_args, module)?
-                .to_js_string_primitive();
-            out.push_str(&replacement);
-            last = whole.end();
-            if !global {
-                break;
-            }
-        }
-        out.push_str(&text[last..]);
-        Ok(Value::string(&out))
+        Ok(Some(result))
     }
 
     fn integrity_key_value(&mut self, key: &PropertyKey) -> Value {

@@ -2328,11 +2328,14 @@ impl VM {
                 let flags = match constant_at(module, immd(&flags, "MakeRegExp flags")?, "MakeRegExp flags")? {
                     Constant::String(v) => v.to_string(),
                 };
-                let proto = Some(Value::Object(self.builtin_proto("RegExp")));
-                let value = crate::vm::exotic::regexp::regexp_construct_value(
+                let flags = crate::vm::regexp_flags::RegExpFlags::parse(&flags)
+                    .map_err(RuntimeError::SyntaxError)?;
+                let proto = self.builtin_proto("RegExp");
+                let value = crate::vm::exotic::regexp::regexp_alloc(
                     &mut self.heap,
-                    &[Value::string(&source), Value::string(&flags)],
-                    proto,
+                    source,
+                    flags,
+                    Some(proto),
                 )?;
                 self.set_value(dst, value)?;
             }

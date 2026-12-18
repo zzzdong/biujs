@@ -1225,13 +1225,27 @@ impl JSObject for OrdinaryObject {
         // 字典模式
         if let Some(dict) = self.dict.as_mut() {
             if let Some(desc) = dict.get(&key) {
+                if desc.is_accessor_descriptor() {
+                    return Err(PropertyError::type_error(
+                        "Cannot assign to accessor property",
+                    ));
+                }
                 if !desc.writable {
                     return Err(PropertyError::type_error("Cannot assign to read-only property"));
                 }
             } else if !self.header.is_extensible() {
                 return Err(PropertyError::type_error("Cannot add property to non-extensible object"));
             }
-            dict.insert(key, PropertyDescriptor::data_descriptor(value));
+            // Updating a value preserves the property's attributes. Replacing
+            // it with the default descriptor silently made every non-enumerable
+            // or non-configurable property enumerable/configurable after its
+            // first assignment (RegExp's `lastIndex` was the visible symptom).
+            let mut updated = dict
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| PropertyDescriptor::data_descriptor(Value::Undefined));
+            updated.value = value;
+            dict.insert(key, updated);
             return Ok(true);
         }
 
@@ -2755,8 +2769,8 @@ impl DateObject {
 
 delegate_js_object!(DateObject, base, ObjectKind::Date, "Date");
 
-/// A `RegExp` instance (ES 22.2): the source text, the flags, the mutable
-/// `lastIndex`, and the compiled matcher.
+/// A `RegExp` instance (ES 22.2): the source text, the flags, and the
+/// compiled matcher.
 ///
 /// The matcher is either `regex::Regex` or `fancy_regex::Regex` (for
 /// backreference patterns), so the engine does not carry its own pattern
@@ -2766,11 +2780,8 @@ delegate_js_object!(DateObject, base, ObjectKind::Date, "Date");
 #[derive(Debug)]
 pub struct RegExpObject {
     /// The pattern as written (`source`).
-    pub source: String,
-    pub flags: String,
-    /// `lastIndex`: where a `g`/`y` search resumes. Only meaningful with those
-    /// flags, but it is always readable.
-    pub last_index: f64,
+    pub(crate) source: String,
+    pub(crate) flags: crate::vm::regexp_flags::RegExpFlags,
     /// Compiled matcher. Construction fails with a SyntaxError instead of
     /// leaving an unusable object (B7).
     pub compiled: crate::vm::regex_translate::CompiledRegex,
@@ -2778,29 +2789,45 @@ pub struct RegExpObject {
 }
 
 impl RegExpObject {
-    pub fn new(
+    pub(crate) fn new(
         source: String,
-        flags: String,
+        flags: crate::vm::regexp_flags::RegExpFlags,
         prototype: Option<Gc<Object>>,
     ) -> Result<Self, String> {
         let mut base = OrdinaryObject::with_class_name("RegExp");
         base.set_prototype(prototype);
-        let compiled = crate::vm::regex_translate::build(&source, &flags)?;
+        let flags_text = flags.as_str();
+        let compiled = crate::vm::regex_translate::build(&source, &flags_text)?;
+        // `lastIndex` is the one ordinary own data property of a RegExp
+        // instance.  It deliberately lives in the ordinary property table,
+        // not in a parallel numeric slot: assignments may store any value and
+        // the coercion to an integer happens later, in RegExpBuiltinExec.
+        let last_index = PropertyKey::well_known("lastIndex").expect("lastIndex is well-known");
+        base.install_descriptors([(
+            last_index,
+            PropertyDescriptor {
+                value: Value::Number(0.0),
+                writable: true,
+                enumerable: false,
+                configurable: false,
+                getter: None,
+                setter: None,
+            },
+        )]);
         Ok(Self {
             source,
             flags,
-            last_index: 0.0,
             compiled,
             base,
         })
     }
 
     pub fn is_global(&self) -> bool {
-        self.flags.contains('g')
+        self.flags.global()
     }
 
     pub fn is_sticky(&self) -> bool {
-        self.flags.contains('y')
+        self.flags.sticky()
     }
 }
 
@@ -2808,50 +2835,7 @@ impl JSObject for RegExpObject {
     fn kind(&self) -> ObjectKind {
         ObjectKind::RegExp
     }
-
-
     fn property_get(&self, key: &PropertyKey) -> Option<PropertyDescriptor> {
-        // `lastIndex`, `source`, `flags` and the boolean flag reads are the
-        // object's own state, not properties: `lastIndex` in particular has to
-        // be writable *through* to the matcher, which a property copy of it
-        // would not be.
-        {
-            let slot = if key.is("lastIndex") {
-                Some((Value::Number(self.last_index), true))
-            } else if key.is("source") {
-                Some((Value::string(&self.source), false))
-            } else if key.is("flags") {
-                Some((Value::string(&self.flags), false))
-            } else if key.is("global") {
-                Some((Value::Bool(self.is_global()), false))
-            } else if key.is("sticky") {
-                Some((Value::Bool(self.is_sticky()), false))
-            } else if key.is("ignoreCase") {
-                Some((Value::Bool(self.flags.contains('i')), false))
-            } else if key.is("multiline") {
-                Some((Value::Bool(self.flags.contains('m')), false))
-            } else if key.is("dotAll") {
-                Some((Value::Bool(self.flags.contains('s')), false))
-            } else if key.is("unicode") {
-                Some((Value::Bool(self.flags.contains('u')), false))
-            } else if key.is("hasIndices") {
-                Some((Value::Bool(self.flags.contains('d')), false))
-            } else {
-                None
-            };
-            if let Some((value, writable)) = slot {
-                return Some(PropertyDescriptor {
-                    value,
-                    writable,
-                    // All of them are non-enumerable in ES, which is what keeps
-                    // `Object.keys(/a/)` empty.
-                    enumerable: false,
-                    configurable: false,
-                    getter: None,
-                    setter: None,
-                });
-            }
-        }
         self.base.property_get(key)
     }
     fn property_set(
@@ -2860,16 +2844,6 @@ impl JSObject for RegExpObject {
         key: PropertyKey,
         value: Value,
     ) -> Result<bool, PropertyError> {
-        if key.is("lastIndex") {
-            self.last_index = value.to_number_primitive();
-            return Ok(true);
-        }
-        if ["source", "flags", "global", "sticky", "ignoreCase", "multiline", "dotAll", "unicode", "hasIndices"]
-            .iter()
-            .any(|name| key.is(name))
-        {
-            return Err(PropertyError::type_error("Cannot assign to read only property"));
-        }
         self.base.property_set(heap, key, value)
     }
     fn define_property(
