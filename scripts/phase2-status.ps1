@@ -42,7 +42,9 @@ $snap = 'docs/phase2-status.tsv'
 # 迭代器/生成器内部原型套件入册后为 13452；ThrowTypeError 入册后为 13453；
 # DataView 的两条 ES2020 BigInt 用例按源码模式排除后为 13455；TypedArray 的
 # 四条 ES2024 "整数索引 exotic 对象"语义用例按源码标记排除后为 13459。
-$expectedSkipped = 13459
+# RegExp 批次再排除 12 条 ES2024 `v` flag 生成用例与 1 条依赖宿主 `print`
+# 的旧用例后为 13472。
+$expectedSkipped = 13472
 # P0 §0.5/§0.6：逐 test ID 制品与基线（聚合快照无法发现状态互换）。
 $baselineArtifact = 'docs/test262-baseline.jsonl'
 

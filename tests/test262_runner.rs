@@ -702,6 +702,20 @@ const UNSUPPORTED_PATTERNS: &[&str] = &[
     // 标记 `"1000000000000000000000"`（带引号）只出现在这批
     // `key-is-not-canonical-index*` 用例里。
     "\"1000000000000000000000\"",
+    // ES2024 的 RegExp `v` flag（Unicode sets）不在 ES2015 承诺面。pinned
+    // test262 的 CharacterClassEscapes 生成用例没有版本 feature 标签，特征
+    // 门控拦不住；它们同时还测 `u`/`v` 两套语义，不能让后版本的 flag
+    // 失败污染 ES2015 分母。
+    "$/v;",
+    "\\d/v;",
+    "\\D/v;",
+    "\\s/v;",
+    "\\S/v;",
+    "\\w/v;",
+    "\\W/v;",
+    // 个别旧用例把宿主 `print` 当成可用全局；test262 harness 不提供它，
+    // 且该赋值与被测语义无关。
+    "Array.print = print",
 ];
 
 /// Identifier-boundary search in the test *body* (metadata excluded), so a
